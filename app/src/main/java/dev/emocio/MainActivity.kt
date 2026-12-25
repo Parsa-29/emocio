@@ -293,11 +293,36 @@ class MainActivity : Activity() {
                 else -> R.string.preview
             }, 17) { load(Screen.SAMPLE, Action.PREPARE) }
         }
-        val runtime = block(top = 25)
-        runtime.label(getString(R.string.runtime), 15, bold = true, center = true)
-        runtime.label(getString(when (DeviceCheck.agentStatus) {
+        val agent = getString(when (DeviceCheck.agentStatus) {
             AgentStatus.UNTESTED -> R.string.unchecked
-        }), 14, GRAY, top = 5, center = true)
+        })
+        val lab = report.lab
+        if (lab == null) {
+            val runtime = block(top = 25)
+            runtime.label(getString(R.string.runtime), 15, bold = true, center = true)
+            runtime.label(agent, 14, GRAY, top = 5, center = true)
+        } else {
+            val card = block(14, card = true)
+            card.label(getString(R.string.lab_title), 16, bold = true)
+            card.labRow(R.string.lab_linux, lab.linux)
+            card.labRow(R.string.lab_git, lab.git)
+            card.labRow(R.string.lab_docker, lab.docker, R.string.lab_docker_passed)
+            card.labRow(R.string.lab_codex, lab.codex)
+            card.label(getString(R.string.lab_agent, agent), 14, GRAY, top = 14)
+        }
+    }
+
+    private fun LinearLayout.labRow(name: Int, status: LabStatus, passed: Int = R.string.lab_passed) {
+        val (result, color) = when (status) {
+            LabStatus.PASSED -> passed to MINT
+            LabStatus.FAILED -> R.string.lab_failed to ALERT
+            LabStatus.UNTESTED -> R.string.unchecked to GRAY
+            LabStatus.SERVER -> R.string.lab_server to MINT
+            LabStatus.CLI_ONLY -> R.string.lab_cli_only to WHITE
+        }
+        val row = block(top = 10, horizontal = true)
+        row.label(getString(name), 14, GRAY, weight = 1f)
+        row.label(getString(result), 14, color, weight = 1.6f, bold = true).gravity = Gravity.END
     }
 
     private fun sample() = with(content) {

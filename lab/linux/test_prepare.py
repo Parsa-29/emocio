@@ -1,0 +1,86 @@
+"""Exercise the preparation step using small archives and no network."""
+import hashlib
+import io
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import prepare
+
+
+def archive(files):
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as package:
+        for name, content in files.items():
+            member = tarfile.TarInfo(name)
+            member.size = len(content)
+            package.addfile(member, io.BytesIO(content))
+    return data.getvalue()
+
+
+class PrepareTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.work = Path(temp.name)
+        self.lock = self.work / "packages.lock"
+        self.files = {
+            "main/aarch64/shared.apk": archive({"lib/common": b"base"}),
+            "community/aarch64/qemu.apk": archive({
+                "usr/bin/qemu-system-aarch64": b"qemu", "usr/lib/q": b"lib",
+                "usr/bin/extra": b"omit",
+            }),
+            "main/aarch64/guest.apk": archive({"lib/common": b"guest"}),
+            "codex-0.180.0-linux-arm64.tgz": archive({
+                "package/vendor/aarch64-unknown-linux-musl/bin/codex": b"cli",
+            }),
+        }
+        self.lock.write_text("".join(
+            f"{group} {hashlib.sha256(self.files[name]).hexdigest()} {name}\n"
+            for group, name in zip(("qg", "q", "g", "cli"), self.files)
+        ))
+        download = patch.object(prepare, "download", side_effect=self.fake_download)
+        self.download = download.start()
+        self.addCleanup(download.stop)
+
+    def fake_download(self, url, dest):
+        base = ("https://registry.npmjs.org/@openai/codex/-/" if url.endswith(".tgz")
+                else "https://dl-cdn.alpinelinux.org/alpine/v3.22/")
+        self.assertTrue(url.startswith(base))
+        dest.write_bytes(self.files[url[len(base):]])
+
+    def test_prepare_and_rebuild_from_cache(self):
+        for _ in range(2):
+            prepare.prepare(self.work, self.lock)
+            self.assertEqual(self.download.call_count, 4)
+            self.assertEqual((self.work / "guest/lib/common").read_bytes(), b"guest")
+            self.assertTrue((self.work / "guest/opt").is_dir())
+            self.assertTrue((self.work / "guest/usr/local/bin").is_dir())
+            self.assertEqual((self.work / "codex").read_bytes(), b"cli")
+            self.assertEqual((self.work / "codex").stat().st_mode & 0o777, 0o755)
+            with tarfile.open(self.work / "q.tar") as packed:
+                files = {item.name: packed.extractfile(item).read()
+                         for item in packed if item.isfile()}
+            self.assertEqual(files, {"lib/common": b"base", "usr/lib/q": b"lib",
+                                     "usr/bin/qemu-system-aarch64": b"qemu"})
+
+    def test_corrupt_download_never_enters_cache(self):
+        self.files["main/aarch64/shared.apk"] = b"bad"
+        with self.assertRaisesRegex(ValueError, "shared.apk"):
+            prepare.prepare(self.work, self.lock)
+        self.assertFalse((self.work / "mirror/main/aarch64/shared.apk").exists())
+
+    def test_corrupt_cached_archive_blocks_extraction(self):
+        cli = self.work / "codex-download/codex-0.180.0-linux-arm64.tgz"
+        cli.parent.mkdir()
+        cli.write_bytes(b"bad")
+        with patch("subprocess.run") as run, self.assertRaisesRegex(ValueError, "codex"):
+            prepare.prepare(self.work, self.lock)
+        run.assert_not_called()
+        self.assertEqual(self.download.call_count, 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

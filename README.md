@@ -28,11 +28,22 @@ Replace `emulator-5580` with the serial of the intended emulator. Our test profi
 
 The initial resource check is local. The sample is a deterministic edit. Git, Docker, real AI agents, sleeping devices and remote jobs have not been validated on a physical phone. The 1 MiB free-space guard is just for this tiny exercise.
 
+## Linux inside the emulator
+
+Install the debug APK first. On macOS with the dedicated ARM64 AVD running, use the [offline lab](lab/linux/README.md) to boot Linux inside Android, make two Git commits, run the sample in Docker and check the local Codex protocol. The Mac prepares files and runs ADB. QEMU and the entire guest workload run on the emulator.
+
+```sh
+tools/linux-lab.sh emulator-5580
+```
+
+Reopen the app and check the device report. Scroll down to the ADB results. The APK only reads a local summary in debug mode on a detected emulator. It cannot yet provision or start the VM. The sample edit uses a fixed replacement. Model access and hardware compatibility remain untested.
+
 ## Verification
 
 ```sh
 ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 python3 -I -B lab/test_verify.py -v
+python3 -B -m unittest discover -s lab/linux
 ```
 
 Run the following on a dedicated emulator with no other Android target connected. Gradle can uninstall the test application and its data, so reinstall the APK for a manual demo afterward.

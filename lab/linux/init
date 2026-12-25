@@ -1,0 +1,14 @@
+#!/bin/sh
+set -e
+/bin/busybox --install -s /bin
+export PATH=/bin
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+for i in virtio_mmio virtio_blk crc32c_generic crc16 mbcache jbd2 ext4; do insmod "/$i.ko"; done
+for i in 1 2 3 4 5; do [ -b /dev/vda ] && break; sleep 1; done
+mount -t ext4 /dev/vda /newroot
+cp /codex_check.py /newroot/opt/codex_check.py
+cp /probe.sh /newroot/boot-lab
+for i in dev proc sys; do mount --move "/$i" "/newroot/$i"; done
+exec switch_root /newroot /bin/sh /boot-lab

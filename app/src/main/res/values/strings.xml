@@ -18,6 +18,17 @@
     <string name="device_note">Hardware readings alone cannot confirm agent support.</string>
     <string name="unchecked">Not tested</string>
     <string name="runtime">Git, Docker &amp; AI agent</string>
+    <string name="lab_title">Lab results imported via ADB</string>
+    <string name="lab_linux" translatable="false">Linux</string>
+    <string name="lab_git" translatable="false">Git commit</string>
+    <string name="lab_docker" translatable="false">Docker</string>
+    <string name="lab_codex" translatable="false">Codex</string>
+    <string name="lab_docker_passed" translatable="false">PASS 6</string>
+    <string name="lab_passed">Passed</string>
+    <string name="lab_failed">Failed</string>
+    <string name="lab_cli_only">CLI only</string>
+    <string name="lab_server" translatable="false">CLI + app-server</string>
+    <string name="lab_agent">AI agent · %1$s</string>
     <string name="preview">Review sample fix</string>
     <string name="continue_sample">Resume sample</string>
     <string name="result">View saved change</string>

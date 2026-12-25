@@ -18,6 +18,11 @@
     <string name="device_note">აგენტის მუშაობა ცალკე უნდა შემოწმდეს.</string>
     <string name="unchecked">ჯერ არ შემოწმებულა</string>
     <string name="runtime">Git, Docker და AI აგენტი</string>
+    <string name="lab_title">ADB-ით მიღებული ტესტის შედეგები</string>
+    <string name="lab_passed">წარმატებულია</string>
+    <string name="lab_failed">ვერ შესრულდა</string>
+    <string name="lab_cli_only">მხოლოდ CLI</string>
+    <string name="lab_agent">AI აგენტი · %1$s</string>
     <string name="preview">ნახე შესწორება</string>
     <string name="continue_sample">გააგრძელე ცდა</string>
     <string name="result">ნახე ცვლილება</string>

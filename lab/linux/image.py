@@ -1,0 +1,74 @@
+"""Assemble an offline ARM64 disk and a tiny initramfs from verified Alpine packages."""
+import gzip
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tarfile
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+WORK = HERE.parents[1] / 'build/linux'
+ROOT = WORK / 'guest'
+
+
+def image():
+    # Alpine ARM64 wraps a gzipped Linux Image in an EFI zboot header.
+    kernel = (ROOT / 'boot/vmlinuz-virt').read_bytes()
+    if kernel[4:8] == b'zimg':
+        start, length = struct.unpack_from('<II', kernel, 8)
+        kernel = gzip.decompress(kernel[start:start + length])
+    if kernel[56:60] != b'ARMd':
+        raise ValueError("unexpected ARM64 Image header")
+    (WORK / 'Image').write_bytes(kernel)
+    # Local single-purpose OCI rootfs. The checks and candidate are mounted read-only.
+    with tarfile.open(ROOT / 'opt/python.tar', 'w', format=tarfile.GNU_FORMAT) as archive:
+        for name in ('lib/ld-musl-aarch64.so.1', 'lib/libc.musl-aarch64.so.1',
+                     'usr/bin/python3.12', 'usr/lib/libpython3.12.so.1.0',
+                     'usr/lib/python3.12/encodings', 'usr/lib/python3.12/os.py',
+                     'etc/passwd', 'etc/group', 'tmp', 'dev', 'proc', 'sys'):
+            archive.add(ROOT / name, arcname=name)
+        libdir = 'usr/lib/python3.12/lib-dynload'
+        archive.add(ROOT / libdir, arcname=libdir, recursive=False)
+        for so in (ROOT / 'usr/lib').glob('libz.so*'):
+            archive.add(so, arcname='usr/lib/' + so.name)
+    shutil.copyfile(WORK / 'codex', ROOT / 'usr/local/bin/codex')
+    (ROOT / 'usr/local/bin/codex').chmod(0o755)
+    for name in ('checkout/shipping.py', 'control/verify.py'):
+        shutil.copyfile(HERE.parent / name, ROOT / 'opt' / Path(name).name)
+    (ROOT / 'etc/os-release').write_text('NAME="Alpine Linux"\nID=alpine\nVERSION_ID=3.22\n')
+    sdk = Path(os.getenv("ANDROID_HOME", Path.home() / "Library/Android/sdk"))
+    env = os.environ.copy()
+    conf = sdk / 'platform-tools/mke2fs.conf'
+    if conf.exists():
+        env['MKE2FS_CONFIG'] = str(conf)
+    target = WORK / 'linux.ext4'
+    target.write_bytes(b'')
+    subprocess.run(['mke2fs', '-q', '-t', 'ext4', '-F', '-m', '0', '-b', '4096', '-d',
+                    str(ROOT), str(target), '1280M'], env=env, check=True)
+
+
+def initrd(boot):
+    for name in ('bin', 'dev', 'sys', 'proc', 'newroot'):
+        (boot / name).mkdir(exist_ok=True)
+    shutil.copy(ROOT / 'bin/busybox.static', boot / 'bin/busybox')
+    (boot / 'bin/sh').symlink_to('busybox')
+    mods = next((ROOT / 'lib/modules').iterdir())
+    for name in ('virtio_mmio', 'virtio_blk', 'crc32c_generic', 'crc16', 'mbcache', 'jbd2', 'ext4'):
+        mod = next(mods.rglob(name + '.ko.gz'))
+        (boot / (name + '.ko')).write_bytes(gzip.decompress(mod.read_bytes()))
+    for f in ('init', 'probe.sh', 'codex_check.py'):
+        shutil.copyfile(HERE / f, boot / f)
+        (boot / f).chmod(0o755)
+    listing = '\n'.join(str(p.relative_to(boot)) for p in sorted(boot.rglob('*'))) + '\n'
+    with (WORK / 'initrd').open('wb') as dest:
+        subprocess.run(['cpio', '-o', '-H', 'newc'], cwd=boot, input=listing.encode(), stdout=dest, check=True)
+
+
+if __name__ == '__main__':
+    if '--initrd-only' not in sys.argv:
+        image()
+    with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+        initrd(Path(tmp))
