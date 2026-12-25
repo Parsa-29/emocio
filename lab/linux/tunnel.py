@@ -1,0 +1,190 @@
+"""Guest-only CONNECT proxy. Android independently checks every destination."""
+from contextlib import suppress
+from http.client import HTTPSConnection, HTTPException
+import os
+import re
+import socket
+import ssl
+import struct
+import threading
+
+
+# Each frame is a kind, positive stream ID and byte count, all in network order.
+HEADER = struct.Struct("!BIH")
+OPEN, READY, DATA, CLOSE = 1, 2, 3, 4
+LIMIT = 16384
+ALLOWED = {b"auth.openai.com:443", b"chatgpt.com:443", b"api.openai.com:443",
+           b"auth0.openai.com:443"}
+
+
+def connect_request(sock):
+    header = bytearray()
+    while len(header) < 8192:
+        block = sock.recv(8192 - len(header))
+        if not block:
+            break
+        header.extend(block)
+        if b"\r\n\r\n" in header:
+            head, _, pending = header.partition(b"\r\n\r\n")
+            parts = bytes(head).split(b"\r\n", 1)[0].split(b" ")
+            if (len(parts) == 3 and parts[0] == b"CONNECT" and parts[1] in ALLOWED
+                    and parts[2] in (b"HTTP/1.0", b"HTTP/1.1")):
+                return parts[1], pending
+            break
+    return None, None
+
+
+class Proxy:
+    def __init__(self, fd):
+        self.fd = fd
+        self.writer = threading.Lock()
+        self.lock = threading.Lock()
+        self.slots = threading.BoundedSemaphore(8)
+        self.clients = {}
+        self.sequence = 0
+        self.closed = False
+
+    def send(self, kind, stream, body=b""):
+        data = memoryview(HEADER.pack(kind, stream, len(body)) + body)
+        with self.writer:
+            while data:
+                size = os.write(self.fd, data)
+                if not size:
+                    raise EOFError()
+                data = data[size:]
+
+    def read(self, count):
+        data = bytearray()
+        while len(data) < count:
+            block = os.read(self.fd, count - len(data))
+            if not block:
+                raise EOFError()
+            data.extend(block)
+        return bytes(data)
+
+    def receive(self):
+        try:
+            while True:
+                kind, stream, size = HEADER.unpack(self.read(HEADER.size))
+                if not ((kind == DATA and 0 < size <= LIMIT)
+                        or (kind in (READY, CLOSE) and size == 0)):
+                    break
+                body = self.read(size)
+                with self.lock:
+                    client = self.clients.get(stream)
+                    if kind == CLOSE:
+                        self.clients.pop(stream, None)
+                if client is None:  # Late frame for a disconnected client.
+                    continue
+                sock, ready = client
+                try:
+                    if kind == READY and not ready.is_set():
+                        sock.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                        ready.set()
+                    elif kind == DATA and ready.is_set():
+                        sock.sendall(body)
+                    elif kind == CLOSE:
+                        if not ready.is_set():
+                            sock.sendall(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
+                        sock.shutdown(socket.SHUT_RDWR)
+                    else:
+                        break
+                except OSError:
+                    with suppress(OSError):
+                        sock.shutdown(socket.SHUT_RDWR)
+                finally:
+                    if kind == CLOSE:
+                        ready.set()
+        except (EOFError, OSError):
+            pass
+        finally:
+            with self.lock:
+                self.closed = True
+                for sock, ready in self.clients.values():
+                    with suppress(OSError):
+                        sock.shutdown(socket.SHUT_RDWR)
+                    ready.set()
+                self.clients.clear()
+
+    def accept(self, sock):
+        if self.closed or not self.slots.acquire(False):
+            sock.close()
+            return
+        threading.Thread(target=self.forward, args=(sock,), daemon=True).start()
+
+    def forward(self, sock):
+        stream = None
+        try:
+            sock.settimeout(10)
+            host, pending = connect_request(sock)
+            if not host:
+                sock.sendall(b"HTTP/1.1 403 Forbidden\r\n\r\n")
+                return
+            ready = threading.Event()
+            with self.lock:
+                if self.closed or self.sequence == 0x7fffffff:
+                    return
+                self.sequence += 1
+                stream = self.sequence
+                self.clients[stream] = sock, ready
+            self.send(OPEN, stream, host)
+            if not ready.wait(20):
+                return
+            with self.lock:
+                if stream not in self.clients:
+                    return
+            if pending:
+                self.send(DATA, stream, pending)
+            while True:
+                try:
+                    data = sock.recv(LIMIT)
+                except socket.timeout:
+                    continue  # The server can still be streaming a response.
+                if not data:
+                    return
+                self.send(DATA, stream, data)
+        except (OSError, EOFError):
+            pass
+        finally:
+            with self.lock:
+                active = self.clients.pop(stream, None)
+            sock.close()
+            if active:
+                with suppress(OSError, EOFError):
+                    self.send(CLOSE, stream)
+            self.slots.release()
+
+    def serve(self, listener):
+        with listener:
+            while not self.closed:
+                client, _ = listener.accept()
+                self.accept(client)
+
+
+def start():
+    proxy = Proxy(os.open("/dev/vport0p1", os.O_RDWR))
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(8)
+    url = f"http://127.0.0.1:{listener.getsockname()[1]}"
+    threading.Thread(target=proxy.receive, daemon=True).start()
+    threading.Thread(target=proxy.serve, args=(listener,), daemon=True).start()
+    return url
+
+
+def probe(url):
+    """Verify the TLS handshake and hostname without transmitting an account request."""
+    match = re.fullmatch(r"http://127\.0\.0\.1:([0-9]{1,5})", url)
+    if not match or not 0 < int(match[1]) < 65536:
+        return False
+    try:
+        conn = HTTPSConnection("127.0.0.1", int(match[1]), timeout=15,
+                               context=ssl.create_default_context())
+        try:
+            conn.set_tunnel("auth.openai.com", 443)
+            conn.connect()
+            return True
+        finally:
+            conn.close()
+    except (OSError, HTTPException):
+        return False

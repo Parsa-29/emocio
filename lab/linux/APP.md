@@ -1,29 +1,36 @@
-# The in-app Linux session
+# In-app Linux with an optional Codex task
 
-## Boundary
+## Local boundary
 
-The host builds a debug APK and installs it on Emocio_API_36. The UI runs on Android under dev.emocio. Starting, stopping and restarting a session do not use an ADB shell, a computer-side VM, a cloud account or Android root. The guest has no NIC, host mount, forwarding rule or shared Docker socket. This experiment targets a 4 KiB page ARM64 Android 16 emulator. Other devices and unattended background operation are untested.
+This is a debug prototype for the dedicated 4 KiB page ARM64 Android 16 emulator. The Mac builds and installs the application. The app starts Linux as its own Android UID. No computer-side VM, shell-provisioned image, root, background service or inbound TCP port is involved. The older ADB developer lab remains offline.
 
-## Build and boot
+The system image is a QEMU snapshot. A second, 128 MiB ext4 volume in private no-backup storage contains the guest Git repository. The app verifies the bundled seed on first creation only. A different size or a mount failure stops the session and preserves the existing disk. Guest boot distinguishes both drives by serial. Docker state, tool caches and login credentials do not share the project volume. A synchronous mount and an atomic file replacement protect the sample. On boot the sole writer can recover a verified change interrupted between file replacement and commit. Shutdown syncs and unmounts the volume. Clearing app data, test-runner uninstall and device reset remove it. This is local persistence without a backup or disk encryption supplied by Emocio.
 
-- Gradle calls `package_runtime.py` for debug builds. It reuses the Alpine and Codex archives in `build/linux` after SHA-256 verification. The Android guest is built from a fresh tree and excludes the developer lab's sample verifier. The Android NDK provides the host-side launcher compiler and ELF inspection tool.
-- Android installs the launcher, musl loader, QEMU and its dependency closure in the APK's [native library directory](https://developer.android.com/ndk/guides/abis). The launcher ties QEMU's lifetime to the app using a parent death signal. The Android host library advertises that io_uring is unavailable, so QEMU uses its fallback backend. Android protection settings stay unchanged.
-- `RuntimeFiles.kt` streams compressed resources to the app's private no-backup directory, verifies lengths and hashes and replaces each file atomically. It checks existing files on each start. Stop leaves installed base images on disk. The next start recovers incomplete files. An app uninstall removes these local data.
-- `LocalRuntime.kt` starts QEMU directly using two software-emulated vCPUs and 1536 MiB of guest RAM. Only links to packaged libraries are created in writable storage. Changes to the guest disk live in a temporary snapshot. Stop terminates the VM and discards the active session.
+## Network and identity
 
-## Reading the card
+QEMU keeps `-nic none`. A guest-only loopback CONNECT proxy transports opaque TLS streams through virtio serial to an Android client of an app-private Unix socket. The debug manifest adds INTERNET. Both ends allow only auth.openai.com, auth0.openai.com, chatgpt.com and api.openai.com on 443. The relay uses Android DNS, checks the resolved public IPv4 address and connects directly to that address. No LAN, IPv6, cleartext web browsing, remote Git or container network is provided. A validated TLS handshake with auth.openai.com is the startup connectivity probe. It says nothing about account privileges, credits or future availability.
 
-`GuestEvents.kt` accepts a strict order of events from the current process. The guest performs a local Git commit on a disposable text file. Docker uses the local image, a non-root container, a read-only filesystem, no capabilities and no network. It verifies that Python sums the integers from 1 to 100 to get 5050. The signed-out Codex service runs under an unprivileged guest UID. A monitor checks the Docker Unix socket and Codex account state every 20 seconds. A failed check, lost heartbeat or process exit invalidates readiness.
+The app checks Codex CLI 0.180.0 under an unprivileged guest UID. It uses the [official app-server protocol](https://learn.chatgpt.com/docs/app-server) with [ChatGPT device login](https://developers.openai.com/codex/auth/). The OpenAI page is fixed, the code appears in a secure window, and raw guest replies are excluded from Android logs. The user enters the code directly on the official page. The session uses ephemeral credentials and a tmpfs home. The UI confirms the login ID and account type before enabling a task. Use a trusted test AVD. A debug build is inspectable by a developer with ADB access.
 
-There is no external control API, interactive terminal or AI request in this test. The six Python sample tests described in the developer lab are independent. Do not combine the two results into a phone compatibility score.
+## What a successful run means
 
-## Verification on Emocio_API_36
+A startup check creates a temporary Git commit. Separately the workspace displays its own persistent commit. A local Docker image runs Python without networking, writable root, capabilities or root credentials. The guest first checks that the original shipping fixture still fails at the threshold. A user action starts one ephemeral read-only Codex thread with a fixed question and the original exercise. Model requests use account allowance. There is no free-form terminal or arbitrary project access.
 
-Android 16, ARM64, 4 KiB pages, 4 virtual cores and 4 GB configured memory. ADB installed the debug APK, simulated UI taps and observed the app and its logs. No guest image, launch command or success report was supplied over ADB.
+Only the final answer of the matching completed turn is eligible. The code must match the known correction byte for byte after Markdown and newline normalization. The guest checks both 9999 and 10000 tetri inside the container before saving the actual candidate and committing it. Unexpected answers cannot replace the file. A restored correction is shown as saved, without claiming that a new model turn ran.
 
-| UI action | Linux | Git | Docker container | Codex CLI | Both services ready |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Install and start | 15.6 s | 16.2 s | 32.0 s | 34.9 s | 39.5 s |
-| Start Linux after Stop | 18.8 s | 19.4 s | 45.2 s | 55.3 s | 70.9 s |
+## Reproduce on Emocio_API_36
 
-Times are from the app's start event and exclude Android's APK installation. These two observations show variability in software emulation and do not predict phone performance. Three subsequent live checks passed on the initial session. Stop removed the child process. The second start had a new child PID and commit hash, with identical base disk inode, timestamp and size. The release build, physical devices, an authenticated agent and sustained service in the background remain untested.
+Run the verification commands in the root README before login. Use a fresh APK install. Record the short workspace hash and compare it after Stop and restart, then after an Android force-stop and cold launch. Check the QEMU process belongs to the app UID. Never record a sign-in code or export account data. The app mirrors only the validated shipping fixture for the independent host verifier. Check the current guest state first and confirm the export matches it.
+
+```sh
+test "$(adb -s emulator-5580 emu avd name | head -1 | tr -d '\r')" = Emocio_API_36 || exit 1
+mkdir -p build/proof
+adb -s emulator-5580 exec-out run-as dev.emocio cat no_backup/trial-proof/shipping.py > build/proof/shipping.py
+python3 -I -B lab/control/verify.py build/proof/shipping.py
+```
+
+The original fails at 10000. Expect PASS 6 only for the model correction. The old manual exercise checked by `tools/check-sample.sh` is unrelated. Real phone performance, unattended operation and long-term retention have not been evaluated.
+
+## Local emulator evidence
+
+On Emocio_API_36, the debug APK cold install reached READY in 21.2 seconds and established TLS after another 1.1 seconds. QEMU and the Android process shared UID 10224. The initial guest repository at `c74e92865f` and the original file bytes survived an orderly restart and an Android force-stop followed by a cold launch. The two runs took 19.7 and 23.9 seconds to reach READY. The account flow returned a real device code. A separate test of cancellation returned to the signed-out UI. The checks before authorization covered 38 JVM tests, four Android tests, 55 lab tests and six host verifier tests. Lint reported no issues. The separate manual sample passed six host cases. These observations do not establish authenticated model execution or predict timing on a physical device.

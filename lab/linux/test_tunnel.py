@@ -1,0 +1,119 @@
+"""Offline protocol checks. The socket pairs stand in for both sides of QEMU."""
+import socket
+import ssl
+import struct
+import threading
+import unittest
+from unittest.mock import patch
+
+import tunnel
+
+
+def read(sock, count):
+    data = bytearray()
+    while len(data) < count:
+        part = sock.recv(count - len(data))
+        if not part:
+            raise EOFError()
+        data.extend(part)
+    return bytes(data)
+
+
+def frame(kind, stream, body=b""):
+    return struct.pack("!BIH", kind, stream, len(body)) + body
+
+
+class TunnelTest(unittest.TestCase):
+    def setUp(self):
+        port, self.peer = self.pair()
+        self.proxy = tunnel.Proxy(port.fileno())
+        self.reader = threading.Thread(target=self.proxy.receive, daemon=True)
+        self.reader.start()
+        self.addCleanup(self.stop)
+
+    def pair(self):
+        a, b = socket.socketpair()
+        b.settimeout(2)
+        self.addCleanup(a.close)
+        self.addCleanup(b.close)
+        return a, b
+
+    def stop(self):
+        self.peer.shutdown(socket.SHUT_RDWR)
+        self.reader.join(2)
+        self.assertFalse(self.reader.is_alive())
+
+    def request(self, line):
+        local, client = self.pair()
+        self.proxy.accept(local)
+        client.sendall(line + b"\r\nHost: ignored\r\n\r\n")
+        return client
+
+    def open(self, host):
+        client = self.request(b"CONNECT " + host + b" HTTP/1.1")
+        kind, stream, length = struct.unpack("!BIH", read(self.peer, 7))
+        self.assertEqual((kind, read(self.peer, length)), (1, host))
+        ack = frame(2, stream)
+        self.peer.sendall(ack[:3])
+        self.peer.sendall(ack[3:])
+        self.assertIn(b"200", client.recv(256))
+        return client, stream
+
+    def test_streams_are_independent_and_binary_safe(self):
+        a, first = self.open(b"chatgpt.com:443")
+        b, second = self.open(b"auth.openai.com:443")
+        self.assertNotEqual(first, second)
+        b.sendall(b"\x00\r\n")
+        self.assertEqual(read(self.peer, 10), frame(3, second, b"\x00\r\n"))
+        self.peer.sendall(frame(3, first, b"\xff") + frame(4, second))
+        self.assertEqual(read(a, 1), b"\xff")
+        self.assertEqual(b.recv(1), b"")
+        a.shutdown(socket.SHUT_RDWR)
+        self.assertEqual(read(self.peer, 7), frame(4, first))
+
+    def test_never_accepts_non_connect_or_other_authorities(self):
+        for line in (b"GET / HTTP/1.1", b"CONNECT chatgpt.com:80 HTTP/1.1",
+                     b"CONNECT chatgpt.com.evil:443 HTTP/1.1",
+                     b"CONNECT 10.0.2.2:443 HTTP/1.0"):
+            self.assertIn(b"403", self.request(line).recv(256))
+        self.open(b"api.openai.com:443")
+
+    def test_header_limit_without_terminator(self):
+        local, client = self.pair()
+        self.proxy.accept(local)
+        client.sendall(b"x" * 8192)
+        self.assertIn(b"403", client.recv(256))
+
+    def test_bounded_concurrency_includes_incomplete_requests(self):
+        for _ in range(8):
+            local, _client = self.pair()
+            self.proxy.accept(local)
+        local, ninth = self.pair()
+        self.proxy.accept(local)
+        self.assertEqual(ninth.recv(1), b"")
+
+    def test_failed_dial_does_not_report_success(self):
+        client = self.request(b"CONNECT chatgpt.com:443 HTTP/1.1")
+        _, stream, length = struct.unpack("!BIH", read(self.peer, 7))
+        read(self.peer, length)
+        self.peer.sendall(frame(4, stream))
+        self.assertIn(b"502", client.recv(256))
+
+    def test_oversize_frame_fails_closed(self):
+        client, stream = self.open(b"auth0.openai.com:443")
+        self.peer.sendall(struct.pack("!BIH", 3, stream, 65535))
+        self.assertEqual(client.recv(1), b"")
+
+    @patch("tunnel.HTTPSConnection")
+    def test_probe_requires_trusted_tls_via_loopback(self, connection):
+        proxy = "http://127.0.0.1:9010"
+        self.assertFalse(tunnel.probe("http://10.0.2.2:9010"))
+        connection.assert_not_called()
+        self.assertTrue(tunnel.probe(proxy))
+        self.assertEqual(connection.call_args.args, ("127.0.0.1", 9010))
+        context = connection.call_args.kwargs["context"]
+        self.assertTrue(context.check_hostname)
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+        connection.return_value.set_tunnel.assert_called_once_with("auth.openai.com", 443)
+        connection.return_value.connect.side_effect = ssl.SSLError()
+        self.assertFalse(tunnel.probe(proxy))

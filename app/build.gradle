@@ -46,6 +46,7 @@ def packageRuntime = tasks.register('packageRuntime', Exec) {
         include '*.py', 'init', 'session.sh', 'packages.lock', 'launch.c'
         exclude 'test_*.py'
     })
+    inputs.file(rootProject.file('lab/checkout/shipping.py'))
     outputs.dir(rootProject.file('build/one-tap'))
     commandLine 'python3', '-B', 'lab/linux/package_runtime.py'
     if (gradle.startParameter.offline) args '--offline'

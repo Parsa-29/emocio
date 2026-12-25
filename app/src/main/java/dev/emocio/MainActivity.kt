@@ -1,6 +1,10 @@
 package dev.emocio
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.view.WindowManager
 import android.content.Context
 import android.content.res.Configuration
 import android.content.res.ColorStateList
@@ -108,7 +112,10 @@ class MainActivity : Activity() {
     }
 
     private fun showRuntime(state: LocalState) {
+        val secure = WindowManager.LayoutParams.FLAG_SECURE
+        if (state.agent.code != null) window.addFlags(secure) else window.clearFlags(secure)
         scroll.keepScreenOn = when (state.phase) {
+            LocalPhase.READY -> state.agent.status in setOf(AgentPhase.LOGIN, AgentPhase.CODE, AgentPhase.RUNNING)
             LocalPhase.INSTALLING, LocalPhase.BOOTING, LocalPhase.GIT,
             LocalPhase.DOCKER, LocalPhase.CODEX, LocalPhase.STOPPING -> true
             else -> false
@@ -394,6 +401,7 @@ class MainActivity : Activity() {
         private val progress = ProgressBar(this@MainActivity, null, android.R.attr.progressBarStyleHorizontal)
         private val body: LinearLayout
         private var phase: LocalPhase? = null
+        private var currentAgent: AgentState? = null
         private var installTitle = R.string.local_installing
 
         init {
@@ -415,7 +423,8 @@ class MainActivity : Activity() {
                 title.text = getString(installTitle, progress.progress)
             }
             // Keep the same Stop button and scroll position throughout the installation.
-            if (phase == state.phase && phase != LocalPhase.FAILED) return
+            if (phase == state.phase && phase != LocalPhase.FAILED && currentAgent == state.agent) return
+            currentAgent = state.agent
             phase = state.phase
             body.removeAllViews()
             val failed = phase == LocalPhase.FAILED || phase == LocalPhase.NO_SPACE
@@ -459,8 +468,9 @@ class MainActivity : Activity() {
                 }
                 !stopping -> {
                     if (!installing) checks(state.phase)
-                    body.label(getString(R.string.local_no_job), 14, GRAY, top = 14)
-                    body.action(R.string.local_stop, 18) { LocalRuntime.stop() }
+                    if (phase == LocalPhase.READY) showAgent(state.agent)
+                    else body.label(getString(R.string.local_no_job), 14, GRAY, top = 14)
+                    body.action(R.string.local_stop, 10, primary = phase != LocalPhase.READY) { LocalRuntime.stop() }
                 }
             }
             if (!failed) body.label(getString(R.string.local_caution), 13, GRAY, top = 14)
@@ -479,7 +489,59 @@ class MainActivity : Activity() {
             check(0, R.string.lab_linux, R.string.local_running)
             check(1, R.string.lab_git, R.string.lab_passed)
             check(2, R.string.lab_docker, R.string.local_container)
-            check(3, R.string.lab_codex, R.string.local_signed_out)
+            if (current != LocalPhase.READY) check(3, R.string.lab_codex, R.string.local_signed_out)
+        }
+
+        private fun showAgent(agent: AgentState) = with(body) {
+            val signedIn = agent.allows("LOGOUT") || agent.status in setOf(AgentPhase.RUNNING, AgentPhase.LOGOUT)
+            statusRow(R.string.lab_codex, if (signedIn) R.string.agent_signed_in else R.string.local_signed_out,
+                if (signedIn) MINT else GRAY)
+            val net = when (agent.status) {
+                AgentPhase.CHECKING -> R.string.local_checking
+                AgentPhase.OFFLINE -> R.string.agent_offline
+                else -> R.string.agent_online
+            }
+            statusRow(R.string.agent_network, net, if (net == R.string.agent_online) MINT else GRAY)
+            if (agent.commit.isNotEmpty()) label("shipping.py  ·  " + agent.commit.take(10), 13, GRAY, top = 14, mono = true)
+            if (agent.fixed) {
+                label(getString(if (agent.status == AgentPhase.SAVED) R.string.agent_saved else R.string.agent_file),
+                    14, MINT, top = 9, bold = true)
+                label("total > 10000  →  total >= 10000", 13, WHITE, top = 6, mono = true)
+            }
+            val message = when (agent.status) {
+                AgentPhase.LOGIN -> R.string.agent_wait
+                AgentPhase.CODE -> R.string.agent_code
+                AgentPhase.LOGIN_ERROR -> R.string.agent_login_error
+                AgentPhase.RUNNING -> R.string.agent_running
+                AgentPhase.TASK_ERROR -> R.string.agent_task_error
+                AgentPhase.RESULT_ERROR -> R.string.agent_result_error
+                AgentPhase.LOGOUT, AgentPhase.CANCELLING -> R.string.agent_logging_out
+                else -> null
+            }
+            if (message != null) label(getString(message), 14, WHITE, top = 14)
+            agent.code?.let {
+                label(it, 25, MINT, top = 13, mono = true, center = true, bold = true).apply {
+                    isSaveEnabled = false
+                    importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+                }
+                action(R.string.agent_open, 12) {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://auth.openai.com/codex/device")))
+                    } catch (_: ActivityNotFoundException) {
+                        android.widget.Toast.makeText(this@MainActivity, R.string.agent_code,
+                            android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            if (agent.allows("RUN")) label(getString(R.string.agent_task), 14, WHITE, top = 12)
+            fun button(command: String, id: Int, primary: Boolean = true) {
+                if (agent.allows(command)) action(id, 10, primary) { LocalRuntime.send(command) }
+            }
+            button("LOGIN", R.string.agent_login)
+            button("CANCEL", R.string.agent_cancel, false)
+            button("PROBE", R.string.agent_probe, agent.status == AgentPhase.OFFLINE)
+            button("RUN", R.string.agent_run)
+            button("LOGOUT", R.string.agent_logout, false)
         }
     }
 

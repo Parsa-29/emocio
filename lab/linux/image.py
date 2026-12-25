@@ -14,6 +14,31 @@ WORK = HERE.parents[1] / 'build/linux'
 ROOT = WORK / 'guest'
 
 
+def filesystem_env():
+    sdk = Path(os.getenv("ANDROID_HOME", Path.home() / "Library/Android/sdk"))
+    env = os.environ.copy()
+    conf = sdk / 'platform-tools/mke2fs.conf'
+    if conf.exists():
+        env['MKE2FS_CONFIG'] = str(conf)
+    return env
+
+
+def workspace_seed(target):
+    # Build an empty, journaled data volume separately from the disposable guest OS.
+    target.write_bytes(b'')
+    subprocess.run(['mke2fs', '-q', '-t', 'ext4', '-j', '-F', '-m', '0', '-b', '4096', '-I', '256',
+                    str(target), '128M'], env=filesystem_env(), check=True)
+
+
+def install_session_files(scripts, opt):
+    if any((opt / name).exists() for name in ('shipping.py', 'verify.py')):
+        raise ValueError("Refusing to reuse developer lab files in the app guest")
+    shutil.copyfile(scripts / 'codex_check.py', opt / 'codex_protocol.py')
+    for name in ('agent.py', 'tunnel.py', 'workspace.py'):
+        shutil.copyfile(scripts / name, opt / name)
+    shutil.copyfile(scripts.parent / 'checkout/shipping.py', opt / 'fixture.py')
+
+
 def image(session=False):
     # Alpine ARM64 wraps a gzipped Linux Image in an EFI zboot header.
     kernel = (ROOT / 'boot/vmlinuz-virt').read_bytes()
@@ -37,23 +62,15 @@ def image(session=False):
     shutil.copyfile(WORK / 'codex', ROOT / 'usr/local/bin/codex')
     (ROOT / 'usr/local/bin/codex').chmod(0o755)
     if session:
-        # prepare() constructs a fresh package tree for the Android runtime.
-        if any((ROOT / 'opt' / name).exists() for name in ('shipping.py', 'verify.py')):
-            raise ValueError("Do not package the host sample or verifier into the guest")
-        shutil.copyfile(HERE / 'codex_check.py', ROOT / 'opt/codex_protocol.py')
+        install_session_files(HERE, ROOT / 'opt')
     else:
         for name in ('checkout/shipping.py', 'control/verify.py'):
             shutil.copyfile(HERE.parent / name, ROOT / 'opt' / Path(name).name)
     (ROOT / 'etc/os-release').write_text('NAME="Alpine Linux"\nID=alpine\nVERSION_ID=3.22\n')
-    sdk = Path(os.getenv("ANDROID_HOME", Path.home() / "Library/Android/sdk"))
-    env = os.environ.copy()
-    conf = sdk / 'platform-tools/mke2fs.conf'
-    if conf.exists():
-        env['MKE2FS_CONFIG'] = str(conf)
     target = WORK / 'linux.ext4'
     target.write_bytes(b'')
     subprocess.run(['mke2fs', '-q', '-t', 'ext4', '-F', '-m', '0', '-b', '4096', '-d',
-                    str(ROOT), str(target), '1280M'], env=env, check=True)
+                    str(ROOT), str(target), '1280M'], env=filesystem_env(), check=True)
 
 
 def initrd(boot, session=False):
@@ -66,6 +83,8 @@ def initrd(boot, session=False):
         mod = next(mods.rglob(name + '.ko.gz'))
         (boot / (name + '.ko')).write_bytes(gzip.decompress(mod.read_bytes()))
     scripts = {'probe.sh': 'session.sh', 'codex_check.py': 'session.py'} if session else {}
+    if session:
+        (boot / 'app-session').touch()
     for f in ('init', 'probe.sh', 'codex_check.py'):
         shutil.copyfile(HERE / scripts.get(f, f), boot / f)
         (boot / f).chmod(0o755)

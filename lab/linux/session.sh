@@ -1,6 +1,6 @@
 #!/bin/sh
 [ "$$" = 1 ] || exit 1
-# PID 1 on the disposable guest disk. The Android process stops the VM directly.
+# PID 1 on the disposable guest OS. Only the workspace survives a restart.
 exec </dev/null 2>/dev/null
 /bin/busybox --install -s
 export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin HOME=/root GIT_PAGER=cat
@@ -8,13 +8,17 @@ export DOCKER_HOST=unix:///run/docker.sock
 set -eu
 stage=linux
 trap 'echo "AC FAILED $stage"; poweroff -f' EXIT
-mkdir -p /root /tmp /dev/pts /dev/shm /run
+mkdir -p /root /tmp /dev/pts /dev/shm /run /home /workspace
 chmod 1777 /tmp
 mount -t devpts devpts /dev/pts
 mount -t tmpfs tmpfs /dev/shm
 mount -t tmpfs tmpfs /run
+mount -t tmpfs -o nodev,nosuid,mode=0755 tmpfs /home
 mount -t cgroup2 none /sys/fs/cgroup
 mount --make-rprivate /
+stage=workspace
+mount -t ext4 -o nodev,nosuid,sync "$WORKSPACE_DEVICE" /workspace
+stage=linux
 ln -s /proc/self/fd /dev/fd
 ip link set lo up
 kernel="$(uname -m) $(uname -r)"
@@ -22,6 +26,7 @@ kernel="$(uname -m) $(uname -r)"
 echo "AC LINUX $kernel"
 
 stage=git
+# Keep this throwaway health check outside the user's persistent repository.
 git init -q -b main /work
 cd /work
 echo "Emocio" > sample.txt
@@ -72,3 +77,9 @@ mkdir -m 700 /home/codex-lab /home/codex-lab/.codex
 chown 65534:65534 /home/codex-lab /home/codex-lab/.codex
 stage=session
 python3 -B -S /opt/codex_check.py
+stage=shutdown
+sync
+umount /workspace
+echo "AC STOPPED"
+trap - EXIT
+poweroff -f

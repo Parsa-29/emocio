@@ -5,6 +5,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.security.MessageDigest
@@ -12,20 +13,23 @@ import java.util.zip.GZIPInputStream
 
 class NoRuntimeSpace : IOException()
 
-/** Install one immutable disk generation at a time, validating cached bytes on every start. */
+/** Verify immutable files on every start. Verify the mutable workspace seed only at creation. */
 class RuntimeFiles(private val root: File, private val available: () -> Long) {
     private data class Asset(val name: String, val bytes: Long, val digest: String)
 
     fun install(manifest: String, open: (String) -> InputStream, progress: (Int) -> Unit) {
+        val base = listOf("Image", "initrd", "linux.ext4")
+        val workspace = "workspace.ext4"
         val assets = manifest.trim().lines().map { row ->
             val fields = row.split(" ")
-            require(fields.size == 3 && fields[0] in setOf("Image", "initrd", "linux.ext4"))
+            require(fields.size == 3)
             require(fields[2].matches(Regex("[0-9a-f]{64}")))
             Asset(fields[0], fields[1].toLong(), fields[2]).also {
                 require(it.bytes in 1..2_147_483_648L)
             }
         }
-        require(assets.map { it.name } == listOf("Image", "initrd", "linux.ext4"))
+        val names = assets.map { it.name }
+        require(names == base || names == base + workspace)
         val total = assets.sumOf { it.bytes }
         val part = File(root, "install.part")
         Files.deleteIfExists(part.toPath())
@@ -51,7 +55,15 @@ class RuntimeFiles(private val root: File, private val available: () -> Long) {
                 }
                 return count == asset.bytes && hash.digest().joinToString("") { "%02x".format(it) } == asset.digest
             }
-            val cached = file.length() == asset.bytes && file.inputStream().use { matches(it, null) }
+            val seed = asset.name == workspace
+            val cached = if (seed) {
+                val exists = Files.exists(file.toPath(), NOFOLLOW_LINKS)
+                if (exists && (!Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS) || file.length() != asset.bytes))
+                    throw IOException("Invalid workspace disk")
+                exists
+            } else {
+                file.length() == asset.bytes && file.inputStream().use { matches(it, null) }
+            }
             if (!cached) {
                 if (available() < asset.bytes + reserve) throw NoRuntimeSpace()
                 try {
@@ -63,12 +75,18 @@ class RuntimeFiles(private val root: File, private val available: () -> Long) {
                             }
                         }
                     }
-                    Files.move(part.toPath(), file.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+                    if (seed) {
+                        // One app-private writer. Same directory, no overwrite, no hard link on Android.
+                        Files.move(part.toPath(), file.toPath())
+                    } else {
+                        Files.move(part.toPath(), file.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+                    }
                 } finally {
                     Files.deleteIfExists(part.toPath())
                 }
             }
             completed += asset.bytes
+            if (seed && cached) progress(100)
         }
         File(root, "installed").writeText(manifest)
     }

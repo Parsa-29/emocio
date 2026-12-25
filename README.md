@@ -1,14 +1,16 @@
 # Emocio
 
-A local Android prototype that runs an offline ARM64 Linux VM on the Emocio emulator. The debug APK contains the runtime. A separate sample code change is also available. Switch between English and Georgian from the top bar. No account, network permission, remote service or API key is required.
+Emocio boots an ARM64 Linux guest from an Android debug APK. A private Git project persists across sessions. The guest can reach the OpenAI services required for ChatGPT device login and one Codex exercise. Select English or Georgian from the top bar. Only Emocio_API_36 is a supported test target.
 
-## One tap after APK installation
+## Run from the app
 
-On the dedicated ARM64 emulator, open Emocio and tap **Install and start** or **დააყენე და გაუშვი**. Keep the app open and allow 1.5 GiB of free storage after installing the APK. The app verifies the local disk and starts Linux, creates a Git commit, runs a Python container through Docker Engine and starts a signed-out Codex app-server. The card advances only on results from the current VM. No computer, ADB session, downloaded code, Android root or login is needed for the button to work.
+1. Allow 1.7 GiB of free storage after installation. Open Emocio, tap **Install and start** or **დააყენე და გაუშვი**, and keep the app open. Updating an older test APK can temporarily need extra space while replacing the OS image.
+2. The app checks Linux, Git, Docker, Codex and TLS to OpenAI. Git and Docker work offline. The separate 128 MiB workspace keeps the shipping exercise and its commits. **Stop** syncs and unmounts the volume. **Start Linux** opens it again. Uninstalling or clearing app data removes it.
+3. For the online exercise, tap **Sign in with ChatGPT**. Use the code only at [OpenAI device login](https://auth.openai.com/codex/device) in a trusted browser. Never send it to another person. See the [Codex sign-in guide](https://developers.openai.com/codex/auth/) if device login is disabled. This debug build keeps credentials for the running session only.
+4. Tap **Run sample with Codex** to send the bundled shipping function and one instruction to Codex using your ChatGPT allowance. This button never submits automatically. The model provides the proposed code, the guest checks its exact contents and runs two boundary checks in an isolated Docker container, then saves and commits it. A solved workspace shows the stored correction and prevents a duplicate submission.
+5. **Sign out** ends the Codex login. A Linux restart also needs a new login. No Android root, external daemon, ADB provisioning, API key, or host project is needed.
 
-Use **Stop** to end the VM. Its temporary changes, including the test commit, are discarded. **Start Linux** revalidates and reuses the disk. An interrupted installation is safe to retry. The VM has no network adapter and exposes no port. A running Codex service does not mean an AI task has run.
-
-See [in-app runtime details](lab/linux/APP.md) for the process tree, storage and readiness checks.
+See [runtime and verification](lab/linux/APP.md) for limits, persistence, and host verification. The older offline sample below remains independent of the Codex exercise.
 
 ## Developer setup
 
@@ -44,7 +46,7 @@ Install the debug APK first. On macOS with the dedicated ARM64 AVD running, use 
 tools/linux-lab.sh emulator-5580
 ```
 
-The older lab stores a transcript in `build/linux/vm.log`. On supported emulators the live in-app card supersedes imported lab summaries. The APK never starts this developer script. Model access and physical hardware compatibility remain untested.
+The older lab stores a transcript in `build/linux/vm.log`. On supported emulators the live in-app card supersedes imported lab summaries. The APK never starts this developer script. The developer lab never requests a model turn. Physical phone compatibility is untested.
 
 ## Verification
 

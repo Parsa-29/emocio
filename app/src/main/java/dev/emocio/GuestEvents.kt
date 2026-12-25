@@ -4,7 +4,8 @@ enum class LocalPhase {
     IDLE, INSTALLING, BOOTING, GIT, DOCKER, CODEX, READY, STOPPING, STOPPED, FAILED, NO_SPACE
 }
 
-data class LocalState(val phase: LocalPhase, val percent: Int = 0, val detail: String = "")
+data class LocalState(val phase: LocalPhase, val percent: Int = 0, val detail: String = "",
+                    val agent: AgentState = AgentState())
 
 /** Only ordered markers from the live child process can advance the runtime card. */
 class GuestEvents {
@@ -20,7 +21,7 @@ class GuestEvents {
     fun accept(line: String): LocalPhase? {
         if (!line.startsWith("AC ")) return null
         if (step == expected.size && line == "AC ALIVE") return null
-        check(step < expected.size && expected[step].first.matches(line)) { line.take(120) }
+        check(step < expected.size && expected[step].first.matches(line)) { "Invalid boot event" }
         return expected[step++].second
     }
 }

@@ -1,11 +1,14 @@
-"""Keep an offline Codex app-server alive alongside the guest Docker daemon."""
+"""Bounded commands between Android and the in-guest services. Never echo RPC data."""
 from http.client import HTTPResponse
+import os
+import queue
+import select
 import signal
 import socket
 import subprocess
+import threading
 import time
-
-from codex_protocol import check, request
+import tty
 
 
 def ping_docker():
@@ -19,46 +22,161 @@ def ping_docker():
                 raise RuntimeError("Docker ping failed")
 
 
-def monitor(server):
-    # Bound blocking stdio reads. A timeout exits to PID 1's failure trap.
-    signal.alarm(90)
-    try:
-        check(server)
-        seq = 3
-        while True:
+class Trial:
+    def __init__(self, client, proxy, repo, emit):
+        self.client, self.proxy, self.repo, self.emit = client, proxy, repo, emit
+        self.authenticated = False
+        self.saving = threading.Lock()
+        self.stopping = False
+
+    def stop(self):
+        # Only wait for a publication already in flight. The model and Docker
+        # have no access to the volume when they are interrupted.
+        with self.saving:
+            self.stopping = True
+
+    def execute(self, command):
+        if command == "PROBE":
+            import tunnel
+            self.emit("AC ONLINE" if tunnel.probe(self.proxy) else "AC OFFLINE")
+        elif command == "LOGIN" and not self.authenticated:
+            try:
+                ok = self.client.login(lambda code: self.emit("AC CODE " + code))
+                self.authenticated = ok and self.client.signed_in()
+                if self.client.cancel.is_set() is True:
+                    if not self.client.logout():
+                        raise RuntimeError("cancel failed")
+                    self.authenticated = False
+                    self.emit("AC SIGNED_OUT")
+                else:
+                    self.emit("AC SIGNED_IN" if self.authenticated else "AC LOGIN_ERROR")
+            except Exception:
+                self.emit("AC LOGIN_ERROR")
+        elif command == "LOGOUT":
+            if not self.client.logout():
+                raise RuntimeError("logout failed")
+            self.authenticated = False
+            self.emit("AC SIGNED_OUT")
+        elif command == "RUN" and self.authenticated:
+            try:
+                original = self.repo.pending()
+                candidate = self.client.solve(original)
+            except Exception:
+                self.emit("AC TASK_ERROR")
+                return
+            try:
+                with self.saving:
+                    if not self.stopping:
+                        self.repo.apply(candidate)
+                        self.emit(self.repo.evidence())
+            except Exception:
+                self.emit("AC RESULT_ERROR")
+        else:
+            raise ValueError("unexpected command")
+
+
+def emit(line):
+    print(line, flush=True)
+
+
+def control(serial, client, proxy, repo):
+    events = queue.Queue()
+    trial = Trial(client, proxy, repo, events.put)
+    ping_docker()
+    emit("AC READY")
+    emit(repo.evidence())
+    active = None
+    next_check = time.monotonic() + 20
+
+    def run(command):
+        try:
+            trial.execute(command)
+        except Exception:
+            events.put("AC FAILED command")
+        finally:
+            events.put(None)
+
+    def start(command):
+        nonlocal active, expires
+        active = command
+        expires = time.monotonic() + {"LOGIN": 960, "RUN": 420}.get(command, 60)
+        if command == "LOGIN":
+            client.cancel.clear()
+        threading.Thread(target=run, args=(command,), daemon=True).start()
+
+    expires = 0
+    start("PROBE")
+    buffer = b""
+    while client.server.poll() is None:
+        while not events.empty():
+            event = events.get()
+            if event is None:
+                active = None
+            else:
+                emit(event)
+        now = time.monotonic()
+        if active and now >= expires:
+            raise TimeoutError()
+        if now >= next_check:
             ping_docker()
-            if server.poll() is not None:
-                raise RuntimeError("Codex exited")
-            signal.alarm(0)
-            print("AC READY" if seq == 3 else "AC ALIVE", flush=True)
-            time.sleep(20)
-            signal.alarm(15)
-            reply = request(server, seq, "account/read", {"refreshToken": False})
-            if "account" not in reply or reply["account"] is not None:
-                raise RuntimeError("unexpected account")
-            seq += 1
-    finally:
-        signal.alarm(0)
+            if not active:
+                signal.alarm(40)
+                try:
+                    if client.signed_in() != trial.authenticated:
+                        raise RuntimeError("account changed")
+                finally:
+                    signal.alarm(0)
+            emit("AC ALIVE")
+            next_check = now + 20
+        if not select.select([serial], [], [], 0.25)[0]:
+            continue
+        buffer += os.read(serial, 128)
+        if len(buffer) > 128:
+            raise ValueError("invalid command")
+        while b"\n" in buffer:
+            raw, buffer = buffer.split(b"\n", 1)
+            command = raw.strip().decode("ascii")
+            if command == "STOP":
+                trial.stop()
+                return
+            if command == "CANCEL":
+                if active == "LOGIN":
+                    client.cancel.set()
+                continue
+            if active:
+                raise ValueError("busy")
+            start(command)
+    raise RuntimeError("Codex exited")
 
 
 def main():
-    # Only this monitor needs the root-only Docker socket. Codex inherits no credentials.
+    from workspace import Workspace, container_check
+    from agent import Agent
+    import tunnel
+
     home = "/home/codex-lab"
-    options = dict(user=65534, group=65534, extra_groups=[], cwd=home,
-                   env={"HOME": home, "CODEX_HOME": home + "/.codex",
-                        "PATH": "/usr/local/bin:/usr/bin:/bin"},
-                   text=True, stderr=subprocess.DEVNULL)
     version = subprocess.check_output(["codex", "--version"], timeout=90,
-                                      stdin=subprocess.DEVNULL, **options).strip()
+        user=65534, group=65534, extra_groups=[], cwd=home,
+        env={"HOME": home, "CODEX_HOME": home + "/.codex",
+             "PATH": "/usr/local/bin:/usr/bin:/bin"}, text=True,
+        stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL).strip()
     if version != "codex-cli 0.180.0":
         raise RuntimeError("unexpected Codex version")
-    print("AC CODEX", version, flush=True)
-    with subprocess.Popen(["codex", "app-server"], stdin=subprocess.PIPE,
-                          stdout=subprocess.PIPE, **options) as server:
-        try:
-            monitor(server)
-        finally:
-            server.kill()
+    emit("AC CODEX " + version)
+    repo = Workspace()
+    # Negative control exercises the same isolated runner before spending a model turn.
+    container_check(repo.original.decode(), expected="500 500")
+    serial = os.open("/dev/ttyAMA0", os.O_RDWR | os.O_NOCTTY)
+    tty.setraw(serial)
+    proxy = tunnel.start()
+    client = Agent(proxy)
+    try:
+        if client.initialize():
+            raise RuntimeError("unexpected credentials at boot")
+        control(serial, client, proxy, repo)
+    finally:
+        client.close()
+        os.close(serial)
 
 
 if __name__ == "__main__":

@@ -28,7 +28,7 @@ object LocalRuntime {
 
     fun available(context: Context): Boolean =
         context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 &&
-            DeviceCheck.isVirtual(Build.HARDWARE, Build.MODEL, Build.FINGERPRINT) &&
+            Build.VERSION.SDK_INT == 36 && DeviceCheck.isVirtual(Build.HARDWARE, Build.MODEL, Build.FINGERPRINT) &&
             Build.SUPPORTED_ABIS.firstOrNull() == "arm64-v8a" &&
             Os.sysconf(OsConstants._SC_PAGESIZE) == 4096L &&
             File(context.applicationInfo.nativeLibraryDir, "liblaunch.so").isFile
@@ -49,12 +49,35 @@ object LocalRuntime {
         current = session
         publish(LocalState(LocalPhase.INSTALLING))
         worker.execute {
-            val result = session.run { next ->
+            val result = session.run({ line, fixture -> guest(session, line, fixture) }) { next ->
                 main.post { if (current === session && !session.cancelled) publish(next) }
             }
             main.post {
                 current = null
-                publish(if (session.cancelled) LocalState(LocalPhase.STOPPED) else result)
+                publish(result)
+            }
+        }
+    }
+
+    fun send(command: String) {
+        val session = current ?: return
+        if (state.phase != LocalPhase.READY || !state.agent.allows(command)) return
+        publish(state.copy(agent = state.agent.request(command)))
+        session.send(command)
+    }
+
+    private fun guest(session: Session, line: String, fixture: String) {
+        main.post {
+            if (session !== current || session.cancelled || state.phase != LocalPhase.READY) return@post
+            try {
+                val agent = state.agent.receive(line, fixture)
+                if (agent.status == AgentPhase.LOGOUT && state.agent.status == AgentPhase.CANCELLING)
+                    session.send("LOGOUT")
+                if (line.startsWith("AC WORK ")) session.exportSample(line)
+                Log.i(TAG, "Agent ${agent.status} ${agent.commit.take(10)} fixed=${agent.fixed}")
+                publish(state.copy(agent = agent))
+            } catch (_: IllegalStateException) {
+                session.abort()
             }
         }
     }
@@ -76,9 +99,53 @@ private class Session(context: Context) {
     private val root = File(context.noBackupFilesDir, "runtime")
     private val native = File(context.applicationInfo.nativeLibraryDir)
 
+    private val commands = Executors.newSingleThreadExecutor()
+    private val proof = RunStore(File(context.noBackupFilesDir, "trial-proof"))
+
+    // An independent host check can read only the byte-validated exercise via run-as.
+    // Never feed the exported copy back into the runtime.
+    fun exportSample(line: String) {
+        val sample = java.util.Base64.getDecoder().decode(line.substringAfterLast(' ')).decodeToString()
+        try {
+            commands.execute {
+                try {
+                    proof.write(sample)
+                } catch (_: IOException) {
+                    Log.w(TAG, "Sample export failed")
+                }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            // Already exiting.
+        }
+    }
+
+    private val tunnel = CodexTunnel(File(root, "net.sock"))
+    @Volatile private var ready = false
+
+    fun send(command: String) {
+        try {
+            commands.execute {
+                val process = child ?: return@execute
+                try {
+                    process.outputStream.write((command + "\n").toByteArray())
+                    process.outputStream.flush()
+                } catch (_: IOException) {
+                    abort()
+                }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            // Already exiting.
+        }
+    }
+
+    fun abort() { child?.destroyForcibly() }
+
     fun stop() {
         cancelled = true
-        child?.destroyForcibly()
+        if (ready) {
+            deadline = SystemClock.uptimeMillis() + 30_000
+            send("STOP")
+        } else abort()
     }
 
     private fun checkRunning() {
@@ -88,7 +155,7 @@ private class Session(context: Context) {
     private fun asset(name: String) = assets.open("runtime/$name")
     private fun text(name: String) = asset(name).bufferedReader().use { it.readText() }
 
-    fun run(report: (LocalState) -> Unit): LocalState {
+    fun run(guest: (String, String) -> Unit, report: (LocalState) -> Unit): LocalState {
         val timer = Executors.newSingleThreadScheduledExecutor()
         try {
             val started = SystemClock.uptimeMillis()
@@ -102,8 +169,11 @@ private class Session(context: Context) {
             }
             checkRunning()
             report(LocalState(LocalPhase.BOOTING))
+            val fixture = assets.open("shipping.py").bufferedReader().use { it.readText() }
+            Files.deleteIfExists(File(root, "net.sock").toPath())
             val process = launch()
             child = process
+            tunnel.start()
             checkRunning()
             val events = GuestEvents()
             deadline = SystemClock.uptimeMillis() + 480_000
@@ -113,26 +183,50 @@ private class Session(context: Context) {
                     process.destroyForcibly()
                 }
             }, 5, 5, TimeUnit.SECONDS)
-            var lastLine = ""
+            var stopped = false
+            var reason = "Startup"
             process.inputStream.bufferedReader().useLines { lines ->
                 lines.forEach { line ->
-                    checkRunning()
-                    lastLine = line.take(180)
-                    Log.i(TAG, "${SystemClock.uptimeMillis() - started}ms $lastLine")
-                    val phase = events.accept(line)
-                    if (phase == LocalPhase.READY || line == "AC ALIVE")
-                        deadline = SystemClock.uptimeMillis() + 85_000
-                    if (phase != null) report(LocalState(phase))
+                    if (cancelled && !ready) throw InterruptedException()
+                    if (line == "AC STOPPED" && cancelled) {
+                        stopped = true
+                        Log.i(TAG, "Workspace unmounted")
+                    } else if (!cancelled && line.startsWith("AC ")) {
+                        if (ready && line != "AC ALIVE") {
+                            if (line.startsWith("AC FAILED")) throw IOException()
+                            guest(line, fixture)
+                        } else {
+                            if (line.matches(Regex("AC FAILED [a-z-]{1,24}")))
+                                reason = line.removePrefix("AC FAILED ")
+                            val phase = events.accept(line)
+                            if (phase == LocalPhase.READY || line == "AC ALIVE") {
+                                ready = true
+                                deadline = SystemClock.uptimeMillis() + 85_000
+                            }
+                            if (phase != null) {
+                                reason = phase.name
+                                report(LocalState(phase))
+                            }
+                            // Only ordered, fully validated boot and heartbeat markers reach Logcat.
+                            Log.i(TAG, "${SystemClock.uptimeMillis() - started}ms $line")
+                        }
+                    }
                 }
             }
-            throw IOException("QEMU ${process.waitFor()} $lastLine")
+            val exit = process.waitFor()
+            if (cancelled && (!ready || stopped)) return LocalState(LocalPhase.STOPPED)
+            Log.e(TAG, "VM exit $exit at $reason")
+            return LocalState(LocalPhase.FAILED, detail = if (timedOut) "Timeout" else reason)
         } catch (e: NoRuntimeSpace) {
             return LocalState(LocalPhase.NO_SPACE)
         } catch (e: Exception) {
-            if (!cancelled) Log.e(TAG, "Session ended", e)
-            return LocalState(LocalPhase.FAILED, detail = if (timedOut) "Timeout" else e.message.orEmpty())
+            if (cancelled && !ready) return LocalState(LocalPhase.STOPPED)
+            Log.e(TAG, "Session ended (${e.javaClass.simpleName})")
+            return LocalState(LocalPhase.FAILED, detail = if (timedOut) "Timeout" else "")
         } finally {
             timer.shutdownNow()
+            commands.shutdownNow()
+            tunnel.close()
             child?.let {
                 if (it.isAlive) it.destroyForcibly()
                 it.waitFor()
@@ -165,7 +259,12 @@ private class Session(context: Context) {
             "-smp", "2", "-m", "1536", "-nic", "none", "-kernel", "Image", "-initrd", "initrd",
             "-append", "console=ttyAMA0 earlycon panic=1 loglevel=4",
             "-device", "virtio-rng-device", "-drive", "file=linux.ext4,if=none,id=os,format=raw,snapshot=on",
-            "-device", "virtio-blk-device,drive=os"
+            "-device", "virtio-blk-device,drive=os,serial=emocio-os",
+            "-drive", "file=workspace.ext4,if=none,id=work,format=raw,cache=writethrough",
+            "-device", "virtio-blk-device,drive=work,serial=emocio-work",
+            "-chardev", "socket,id=tunnel,path=net.sock,server=on,wait=off",
+            "-device", "virtio-serial-device",
+            "-device", "virtserialport,chardev=tunnel,name=ac.net,nr=1"
         )
         return ProcessBuilder(cmd).directory(root).redirectErrorStream(true).apply {
             environment().apply {

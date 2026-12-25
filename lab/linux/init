@@ -6,8 +6,33 @@ mount -t devtmpfs devtmpfs /dev
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 for i in virtio_mmio virtio_blk crc32c_generic crc16 mbcache jbd2 ext4; do insmod "/$i.ko"; done
-for i in 1 2 3 4 5; do [ -b /dev/vda ] && break; sleep 1; done
-mount -t ext4 /dev/vda /newroot
+if [ -f /app-session ]; then
+    # Virtio discovery order can change. Never boot the mutable workspace as root.
+    for i in 1 2 3 4 5; do
+        os_disk=
+        workspace_disk=
+        for disk in /sys/block/vd*; do
+            [ -r "$disk/serial" ] || continue
+            case "$(cat "$disk/serial")" in
+                emocio-os) os_disk="/dev/${disk##*/}" ;;
+                emocio-work) workspace_disk="/dev/${disk##*/}" ;;
+            esac
+        done
+        [ -b "$os_disk" ] && [ -b "$workspace_disk" ] && break
+        sleep 1
+    done
+    if [ ! -b "$os_disk" ] || [ ! -b "$workspace_disk" ]; then
+        echo "AC FAILED disks"
+        poweroff -f
+        exit 1
+    fi
+    export WORKSPACE_DEVICE="$workspace_disk"
+else
+    # The standalone developer lab has a single disk.
+    os_disk=/dev/vda
+    for i in 1 2 3 4 5; do [ -b "$os_disk" ] && break; sleep 1; done
+fi
+mount -t ext4 "$os_disk" /newroot
 cp /codex_check.py /newroot/opt/codex_check.py
 cp /probe.sh /newroot/boot-lab
 for i in dev proc sys; do mount --move "/$i" "/newroot/$i"; done

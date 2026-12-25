@@ -79,6 +79,7 @@ def build():
                 raise FileNotFoundError(f"Missing offline package {name}")
     prepare.prepare(image.WORK, lock)
     image.image(session=True)
+    image.workspace_seed(image.WORK / 'workspace.ext4')
     with tempfile.TemporaryDirectory(dir=image.WORK) as tmp:
         image.initrd(Path(tmp), session=True)
     with tempfile.TemporaryDirectory(dir=OUT.parent) as tmp:
@@ -87,7 +88,8 @@ def build():
         for path in (assets, native):
             path.mkdir(parents=True)
         native_files(native, assets)
-        rows = [pack(image.WORK / name, assets) for name in ('Image', 'initrd', 'linux.ext4')]
+        rows = [pack(image.WORK / name, assets)
+                for name in ('Image', 'initrd', 'linux.ext4', 'workspace.ext4')]
         (assets / 'manifest.txt').write_text('\n'.join(rows) + '\n')
         if OUT.exists():
             shutil.rmtree(OUT)

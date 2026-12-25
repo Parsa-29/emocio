@@ -45,6 +45,61 @@ class RuntimeTest {
     }.toByteArray().inputStream()
     private val digest = MessageDigest.getInstance("SHA-256").digest(sample).joinToString("") { "%02x".format(it) }
     private val spec = listOf("Image", "initrd", "linux.ext4").joinToString("\n") { "$it ${sample.size} $digest" }
+    private val withWorkspace = "$spec\nworkspace.ext4 ${sample.size} $digest"
+
+    @Test fun workspaceIsSeededOnceAndSurvivesBaseRepair() {
+        val files = RuntimeFiles(tmp.root) { Long.MAX_VALUE }
+        val disk = File(tmp.root, "workspace.ext4")
+        files.install(spec, { pack(sample) }) {}
+        files.install(withWorkspace, { name ->
+            assertEquals("workspace.ext4.acimg", name)
+            pack(sample)
+        }) {}
+        assertArrayEquals(sample, disk.readBytes())
+        val changed = sample.reversedArray()
+        disk.writeBytes(changed)
+        File(tmp.root, "linux.ext4").writeBytes(changed)
+        files.install(withWorkspace, { name ->
+            assertEquals("linux.ext4.acimg", name)
+            pack(sample)
+        }) {}
+        assertArrayEquals(changed, disk.readBytes())
+        assertArrayEquals(sample, File(tmp.root, "linux.ext4").readBytes())
+    }
+
+    @Test fun invalidWorkspaceSeedIsNotPublishedAndBadDiskIsNeverReplaced() {
+        val files = RuntimeFiles(tmp.root) { Long.MAX_VALUE }
+        val disk = File(tmp.root, "workspace.ext4")
+        files.install(spec, { pack(sample) }) {}
+        assertThrows(java.io.IOException::class.java) {
+            files.install(withWorkspace, { pack(sample.reversedArray()) }) {}
+        }
+        assertFalse(disk.exists())
+        assertFalse(File(tmp.root, "install.part").exists())
+        disk.writeText("truncated")
+        assertThrows(java.io.IOException::class.java) {
+            files.install(withWorkspace, { error("must not reseed") }) {}
+        }
+        assertEquals("truncated", disk.readText())
+    }
+
+    @Test fun workspaceMustNotClobberADiskCreatedDuringInstallation() {
+        val files = RuntimeFiles(tmp.root) { Long.MAX_VALUE }
+        val disk = File(tmp.root, "workspace.ext4")
+        files.install(spec, { pack(sample) }) {}
+        assertThrows(java.io.IOException::class.java) {
+            files.install(withWorkspace, { disk.writeText("existing"); pack(sample) }) {}
+        }
+        assertEquals("existing", disk.readText())
+        assertFalse(File(tmp.root, "install.part").exists())
+    }
+
+    @Test fun freeSpaceCheckIncludesNewWorkspace() {
+        val files = RuntimeFiles(tmp.root) { 192L * 1024 * 1024 + 3 * sample.size }
+        assertThrows(NoRuntimeSpace::class.java) {
+            files.install(withWorkspace, { error("must preflight all missing disks") }) {}
+        }
+    }
 
     @Test fun incompleteManifestCannotLeaveAnUncheckedCachedDisk() {
         val files = RuntimeFiles(tmp.root) { Long.MAX_VALUE }
