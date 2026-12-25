@@ -7,3 +7,5 @@ Run `./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` and `py
 The APK uses the single fixture in `lab/checkout`. Keep the verifier outside the APK. The file content is the source of truth for recovery. Compare exact bytes before treating a change as applied. Report device checks, local sample results, host verification and actual agent support separately. Never include emulator runs in physical compatibility reports.
 
 For the optional ARM64 emulator lab, run `python3 -B -m unittest discover -s lab/linux` and follow [lab/linux/README.md](lab/linux/README.md) on Emocio_API_36 only. Keep the guest offline. A Codex handshake alone does not verify a model turn.
+
+For the one-tap flow use the debug APK on the ARM64 Emocio_API_36 emulator. Verify a fresh install, the app UID, the live Docker and Codex checks, Stop and restart. Never use a shell-launched VM or an imported summary as evidence of in-app startup. Keep guest disks and packaged binaries under ignored build directories.

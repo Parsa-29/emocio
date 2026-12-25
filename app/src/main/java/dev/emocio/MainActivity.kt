@@ -19,6 +19,7 @@ import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.LinearLayout.LayoutParams
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import java.io.File
@@ -47,6 +48,9 @@ class MainActivity : Activity() {
     private lateinit var scroll: ScrollView
     private lateinit var content: LinearLayout
     private lateinit var report: DeviceReport
+    private var freeStorage: TextView? = null
+    private var localAvailable = false
+    private var localCard: RuntimeCard? = null
     private var screen = Screen.INTRO
     private var stage = Stage.EMPTY
     private var busy = false
@@ -92,6 +96,46 @@ class MainActivity : Activity() {
         load(last?.let { Screen.valueOf(it) })
     }
 
+    override fun onStart() {
+        super.onStart()
+        LocalRuntime.observe(::showRuntime)
+        showRuntime(LocalRuntime.state)
+    }
+
+    override fun onStop() {
+        LocalRuntime.detach(::showRuntime)
+        super.onStop()
+    }
+
+    private fun showRuntime(state: LocalState) {
+        scroll.keepScreenOn = when (state.phase) {
+            LocalPhase.INSTALLING, LocalPhase.BOOTING, LocalPhase.GIT,
+            LocalPhase.DOCKER, LocalPhase.CODEX, LocalPhase.STOPPING -> true
+            else -> false
+        }
+        localCard?.show(state)
+        if (localAvailable && screen != Screen.INTRO) {
+            when (state.phase) {
+                LocalPhase.BOOTING, LocalPhase.READY, LocalPhase.STOPPED,
+                LocalPhase.FAILED, LocalPhase.NO_SPACE -> refreshStorage()
+                else -> Unit
+            }
+        }
+    }
+
+    // Recheck the space used by the guest without rebuilding the screen or interrupting Stop.
+    private fun refreshStorage() {
+        val app = applicationContext
+        worker.execute {
+            val snapshot = DeviceReport.read(app)
+            runOnUiThread {
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                report = snapshot
+                freeStorage?.text = capacity(snapshot.free)
+            }
+        }
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("screen", screen.name)
         super.onSaveInstanceState(outState)
@@ -104,6 +148,7 @@ class MainActivity : Activity() {
         val previous = stage
         worker.execute {
             val snapshot = DeviceReport.read(app)
+            val available = LocalRuntime.available(app)
             var message: Int? = null
             val next = try {
                 val source = app.assets.open("shipping.py").bufferedReader().use { it.readText() }
@@ -125,12 +170,14 @@ class MainActivity : Activity() {
                 if (isDestroyed || isFinishing) return@runOnUiThread
                 busy = false
                 report = snapshot
+                localAvailable = available
                 stage = next
                 error = if (stage == Stage.CONFLICT) R.string.conflict else message
                 screen = when {
                     error != null -> Screen.REPORT
                     target == Screen.SAMPLE && stage == Stage.EMPTY -> Screen.REPORT
                     target != null -> target
+                    localAvailable && LocalRuntime.state.phase != LocalPhase.IDLE -> Screen.INTRO
                     stage == Stage.PREPARED -> Screen.SAMPLE
                     stage == Stage.APPLIED -> Screen.REPORT
                     else -> Screen.INTRO
@@ -214,6 +261,8 @@ class MainActivity : Activity() {
     }
 
     private fun render() {
+        localCard = null
+        freeStorage = null
         content.removeAllViews()
         content.brand()
         when (screen) {
@@ -221,6 +270,7 @@ class MainActivity : Activity() {
             Screen.REPORT -> summary()
             Screen.SAMPLE -> sample()
         }
+        localCard?.show(LocalRuntime.state)
         scroll.scrollTo(0, 0)
     }
 
@@ -245,6 +295,14 @@ class MainActivity : Activity() {
 
     private fun intro() = with(content) {
         val h = resources.configuration.screenHeightDp
+        if (localAvailable) {
+            spacer(0.7f)
+            if (h >= 560) art((h * 0.23f).roundToInt().coerceAtMost(220))
+            localCard = RuntimeCard(block(14, card = true))
+            action(R.string.start, 8, primary = false) { load(Screen.REPORT) }
+            spacer(1f)
+            return@with
+        }
         spacer(0.7f)
         art((h * 0.34f).roundToInt().coerceIn(148, 294))
         label(getString(R.string.title), if (ka) 27 else 33, top = 9, bold = true, center = true)
@@ -255,10 +313,10 @@ class MainActivity : Activity() {
         spacer(0.4f)
     }
 
-    private fun LinearLayout.metric(name: Int, value: String) {
+    private fun LinearLayout.metric(name: Int, value: String): TextView {
         val col = block(weight = 1f)
         col.label(getString(name), if (ka) 12 else 13, GRAY)
-        col.label(value, if (value.length > 12) 16 else 19, top = 5, bold = true)
+        return col.label(value, if (value.length > 12) 16 else 19, top = 5, bold = true)
     }
 
     private fun capacity(bytes: Long?) = bytes?.let { DeviceCheck.displayBytes(it, resources.configuration.locales[0]) }
@@ -269,6 +327,7 @@ class MainActivity : Activity() {
             label(getString(R.string.device_title), if (ka) 22 else 26, bold = true, weight = 1f)
             action(R.string.again, primary = false, compact = true) { load(Screen.REPORT) }
         }
+        if (localAvailable) localCard = RuntimeCard(block(14, card = true))
         val details = block(18, card = true)
         details.label(getString(if (report.virtual) R.string.virtual else R.string.device), 14, MINT, bold = true)
         details.block(top = 17, horizontal = true).apply {
@@ -277,7 +336,7 @@ class MainActivity : Activity() {
         }
         details.block(top = 18, horizontal = true).apply {
             metric(R.string.ram, capacity(report.ram))
-            metric(R.string.space, capacity(report.free))
+            freeStorage = metric(R.string.space, capacity(report.free))
         }
         details.label(getString(if (report.virtual) R.string.virtual_note else R.string.device_note), 13, GRAY, top = 17)
         val demo = block(14, card = true)
@@ -291,8 +350,9 @@ class MainActivity : Activity() {
                 Stage.APPLIED -> R.string.result
                 Stage.PREPARED -> R.string.continue_sample
                 else -> R.string.preview
-            }, 17) { load(Screen.SAMPLE, Action.PREPARE) }
+            }, 17, primary = !localAvailable) { load(Screen.SAMPLE, Action.PREPARE) }
         }
+        if (localAvailable) return@with
         val agent = getString(when (DeviceCheck.agentStatus) {
             AgentStatus.UNTESTED -> R.string.unchecked
         })
@@ -320,9 +380,107 @@ class MainActivity : Activity() {
             LabStatus.SERVER -> R.string.lab_server to MINT
             LabStatus.CLI_ONLY -> R.string.lab_cli_only to WHITE
         }
+        statusRow(name, result, color)
+    }
+
+    private fun LinearLayout.statusRow(name: Int, result: Int, color: Int) {
         val row = block(top = 10, horizontal = true)
         row.label(getString(name), 14, GRAY, weight = 1f)
         row.label(getString(result), 14, color, weight = 1.6f, bold = true).gravity = Gravity.END
+    }
+
+    private inner class RuntimeCard(card: LinearLayout) {
+        private val title: TextView
+        private val progress = ProgressBar(this@MainActivity, null, android.R.attr.progressBarStyleHorizontal)
+        private val body: LinearLayout
+        private var phase: LocalPhase? = null
+        private var installTitle = R.string.local_installing
+
+        init {
+            card.label(getString(R.string.local_offline), 13, MINT, bold = true)
+            title = card.label("", if (ka) 21 else 24, top = 8, bold = true)
+            card.addView(progress, LayoutParams(MATCH_PARENT, 12.dp).apply { topMargin = 12.dp })
+            body = card.block()
+        }
+
+        fun show(state: LocalState) {
+            val installing = state.phase == LocalPhase.INSTALLING
+            if (installing) {
+                if (phase != state.phase) {
+                    installTitle = if (LocalRuntime.installed(applicationContext)) R.string.local_verifying
+                        else R.string.local_installing
+                }
+                progress.isIndeterminate = false
+                progress.progress = state.percent.coerceIn(0, 100)
+                title.text = getString(installTitle, progress.progress)
+            }
+            // Keep the same Stop button and scroll position throughout the installation.
+            if (phase == state.phase && phase != LocalPhase.FAILED) return
+            phase = state.phase
+            body.removeAllViews()
+            val failed = phase == LocalPhase.FAILED || phase == LocalPhase.NO_SPACE
+            val idle = phase == LocalPhase.IDLE || phase == LocalPhase.STOPPED
+            val stopping = phase == LocalPhase.STOPPING
+            title.setTextColor(if (failed) ALERT else WHITE)
+            title.accessibilityLiveRegion = if (installing) View.ACCESSIBILITY_LIVE_REGION_NONE
+                else View.ACCESSIBILITY_LIVE_REGION_POLITE
+            // The live check rows convey boot progress without a continuous render loop.
+            progress.visibility = if (installing) View.VISIBLE else View.GONE
+
+            when (state.phase) {
+                LocalPhase.IDLE -> title.setText(R.string.local_title)
+                LocalPhase.INSTALLING -> Unit
+                LocalPhase.BOOTING -> title.setText(R.string.local_booting)
+                LocalPhase.GIT -> title.setText(R.string.local_git)
+                LocalPhase.DOCKER -> title.setText(R.string.local_docker)
+                LocalPhase.CODEX -> title.setText(R.string.local_codex)
+                LocalPhase.READY -> title.setText(R.string.local_ready)
+                LocalPhase.STOPPING -> title.setText(R.string.local_stopping)
+                LocalPhase.STOPPED -> title.setText(R.string.local_stopped)
+                LocalPhase.FAILED -> title.setText(R.string.local_failed)
+                LocalPhase.NO_SPACE -> title.setText(R.string.local_no_space)
+            }
+            when {
+                idle -> {
+                    val installed = LocalRuntime.installed(applicationContext)
+                    body.label(getString(R.string.local_summary), 15, GRAY, top = 12)
+                    if (!installed) body.label(getString(R.string.local_storage), 14, WHITE, top = 12)
+                    body.action(if (installed) R.string.local_start else R.string.local_install, 18) {
+                        LocalRuntime.start(applicationContext)
+                    }
+                }
+                failed -> {
+                    val reason = if (phase == LocalPhase.NO_SPACE) {
+                        getString(if (LocalRuntime.installed(applicationContext)) R.string.local_reclaim
+                            else R.string.local_storage)
+                    } else state.detail.take(160).replace(Regex("[\\p{C}\\s]+"), " ").trim()
+                    if (reason.isNotEmpty()) body.label(reason, 14, GRAY, top = 12)
+                    body.action(R.string.local_retry, 18) { LocalRuntime.start(applicationContext) }
+                }
+                !stopping -> {
+                    if (!installing) checks(state.phase)
+                    body.label(getString(R.string.local_no_job), 14, GRAY, top = 14)
+                    body.action(R.string.local_stop, 18) { LocalRuntime.stop() }
+                }
+            }
+            if (!failed) body.label(getString(R.string.local_caution), 13, GRAY, top = 14)
+        }
+
+        private fun checks(current: LocalPhase) {
+            val active = listOf(LocalPhase.BOOTING, LocalPhase.GIT, LocalPhase.DOCKER,
+                LocalPhase.CODEX, LocalPhase.READY).indexOf(current)
+            fun check(index: Int, name: Int, passed: Int) {
+                when {
+                    index < active -> body.statusRow(name, passed, MINT)
+                    index == active -> body.statusRow(name, R.string.local_checking, WHITE)
+                    else -> body.statusRow(name, R.string.local_waiting, GRAY)
+                }
+            }
+            check(0, R.string.lab_linux, R.string.local_running)
+            check(1, R.string.lab_git, R.string.lab_passed)
+            check(2, R.string.lab_docker, R.string.local_container)
+            check(3, R.string.lab_codex, R.string.local_signed_out)
+        }
     }
 
     private fun sample() = with(content) {

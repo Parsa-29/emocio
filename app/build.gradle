@@ -16,6 +16,16 @@ android {
     }
     bundle { language { enableSplit = false } }
     sourceSets.main.assets.srcDir('../lab/checkout')
+    sourceSets.debug.assets.srcDir(rootProject.file('build/one-tap/assets'))
+    sourceSets.debug.jniLibs.srcDir(rootProject.file('build/one-tap/jniLibs'))
+    sourceSets.debug.jniLibs.srcDir(rootProject.file('build/android-host'))
+    androidResources { noCompress += 'acimg' }
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            keepDebugSymbols += '**/*.so'
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -28,4 +38,30 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
     androidTestImplementation 'androidx.test:runner:1.6.2'
     androidTestImplementation 'junit:junit:4.13.2'
+}
+
+def packageRuntime = tasks.register('packageRuntime', Exec) {
+    workingDir rootProject.projectDir
+    inputs.files(rootProject.fileTree('lab/linux') {
+        include '*.py', 'init', 'session.sh', 'packages.lock', 'launch.c'
+        exclude 'test_*.py'
+    })
+    outputs.dir(rootProject.file('build/one-tap'))
+    commandLine 'python3', '-B', 'lab/linux/package_runtime.py'
+    if (gradle.startParameter.offline) args '--offline'
+}
+
+def androidHost = tasks.register('androidHost', Exec) {
+    def sdk = android.sdkDirectory
+    def compiler = new File(sdk, 'ndk/27.1.12297006/toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android26-clang')
+    def output = rootProject.file('build/android-host/arm64-v8a/libandroidhost.so')
+    def source = rootProject.file('lab/linux/android_host.c')
+    inputs.file(source)
+    outputs.file(output)
+    doFirst { output.parentFile.mkdirs() }
+    commandLine compiler, '-O2', '-fPIC', '-shared', '-nostdlib', '-fno-stack-protector', source, '-o', output
+}
+
+tasks.configureEach {
+    if (name == 'preDebugBuild') dependsOn packageRuntime, androidHost
 }

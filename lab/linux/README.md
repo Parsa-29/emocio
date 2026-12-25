@@ -1,6 +1,6 @@
 # ARM64 emulator lab
 
-This development experiment runs inside the dedicated Android emulator under the ADB shell UID. Android stays unrooted. A disposable Linux guest has its own kernel and root user. The APK has no privileged runtime or networking code. Its debug device report shows the last locally imported test, which is a convenience for developers and can be edited by anyone with debug access.
+This development experiment runs inside the dedicated Android emulator under the ADB shell UID. Android stays unrooted. A disposable Linux guest has its own kernel and root user. The current APK also has an independent in-app runtime. The developer lab below is optional. Its summary is not evidence of live startup.
 
 ## Reproduce
 
@@ -39,4 +39,4 @@ Codex logged that a system bubblewrap executable was missing and it would use it
 
 ## Limitations
 
-The emulator lab checks developer-mode feasibility. It does not measure phone battery use, sustained background execution or performance on real devices. The next product milestone is to launch a packaged runtime under the app's own UID on the emulator, without an ADB shell. Keep phone compatibility ratings separate.
+The emulator lab checks developer-mode feasibility. It does not measure phone battery use, sustained background execution or performance on real devices. See the [in-app instructions](../../README.md) to launch the separate packaged runtime under the app's own UID. Keep phone compatibility ratings separate.

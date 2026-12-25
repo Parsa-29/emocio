@@ -14,7 +14,7 @@ WORK = HERE.parents[1] / 'build/linux'
 ROOT = WORK / 'guest'
 
 
-def image():
+def image(session=False):
     # Alpine ARM64 wraps a gzipped Linux Image in an EFI zboot header.
     kernel = (ROOT / 'boot/vmlinuz-virt').read_bytes()
     if kernel[4:8] == b'zimg':
@@ -36,8 +36,14 @@ def image():
             archive.add(so, arcname='usr/lib/' + so.name)
     shutil.copyfile(WORK / 'codex', ROOT / 'usr/local/bin/codex')
     (ROOT / 'usr/local/bin/codex').chmod(0o755)
-    for name in ('checkout/shipping.py', 'control/verify.py'):
-        shutil.copyfile(HERE.parent / name, ROOT / 'opt' / Path(name).name)
+    if session:
+        # prepare() constructs a fresh package tree for the Android runtime.
+        if any((ROOT / 'opt' / name).exists() for name in ('shipping.py', 'verify.py')):
+            raise ValueError("Do not package the host sample or verifier into the guest")
+        shutil.copyfile(HERE / 'codex_check.py', ROOT / 'opt/codex_protocol.py')
+    else:
+        for name in ('checkout/shipping.py', 'control/verify.py'):
+            shutil.copyfile(HERE.parent / name, ROOT / 'opt' / Path(name).name)
     (ROOT / 'etc/os-release').write_text('NAME="Alpine Linux"\nID=alpine\nVERSION_ID=3.22\n')
     sdk = Path(os.getenv("ANDROID_HOME", Path.home() / "Library/Android/sdk"))
     env = os.environ.copy()
@@ -50,7 +56,7 @@ def image():
                     str(ROOT), str(target), '1280M'], env=env, check=True)
 
 
-def initrd(boot):
+def initrd(boot, session=False):
     for name in ('bin', 'dev', 'sys', 'proc', 'newroot'):
         (boot / name).mkdir(exist_ok=True)
     shutil.copy(ROOT / 'bin/busybox.static', boot / 'bin/busybox')
@@ -59,8 +65,9 @@ def initrd(boot):
     for name in ('virtio_mmio', 'virtio_blk', 'crc32c_generic', 'crc16', 'mbcache', 'jbd2', 'ext4'):
         mod = next(mods.rglob(name + '.ko.gz'))
         (boot / (name + '.ko')).write_bytes(gzip.decompress(mod.read_bytes()))
+    scripts = {'probe.sh': 'session.sh', 'codex_check.py': 'session.py'} if session else {}
     for f in ('init', 'probe.sh', 'codex_check.py'):
-        shutil.copyfile(HERE / f, boot / f)
+        shutil.copyfile(HERE / scripts.get(f, f), boot / f)
         (boot / f).chmod(0o755)
     listing = '\n'.join(str(p.relative_to(boot)) for p in sorted(boot.rglob('*'))) + '\n'
     with (WORK / 'initrd').open('wb') as dest:

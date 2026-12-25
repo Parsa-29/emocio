@@ -1,0 +1,26 @@
+package dev.emocio
+
+enum class LocalPhase {
+    IDLE, INSTALLING, BOOTING, GIT, DOCKER, CODEX, READY, STOPPING, STOPPED, FAILED, NO_SPACE
+}
+
+data class LocalState(val phase: LocalPhase, val percent: Int = 0, val detail: String = "")
+
+/** Only ordered markers from the live child process can advance the runtime card. */
+class GuestEvents {
+    private var step = 0
+    private val expected = listOf(
+        Regex("AC LINUX aarch64 6\\.12\\.123-0-virt") to LocalPhase.GIT,
+        Regex("AC GIT [0-9a-f]{40}") to LocalPhase.DOCKER,
+        Regex("AC DOCKER 28\\.3\\.3") to LocalPhase.CODEX,
+        Regex("AC CODEX codex-cli 0\\.180\\.0") to null,
+        Regex("AC READY") to LocalPhase.READY
+    )
+
+    fun accept(line: String): LocalPhase? {
+        if (!line.startsWith("AC ")) return null
+        if (step == expected.size && line == "AC ALIVE") return null
+        check(step < expected.size && expected[step].first.matches(line)) { line.take(120) }
+        return expected[step++].second
+    }
+}
