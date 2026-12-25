@@ -1,0 +1,7 @@
+# Emocio development
+
+Use the project README for setup. Work on a feature branch, write a failing test first and keep this prototype local. Get approval for new dependencies, remote writes and pushes.
+
+Run `./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` and `python3 -I -B lab/test_verify.py -v`. For storage and UI changes run `./gradlew :app:connectedDebugAndroidTest` on a dedicated emulator and exercise the UI. Validate the saved file with `tools/check-sample.sh <emulator-serial>`.
+
+The APK uses the single fixture in `lab/checkout`. Keep the verifier outside the APK. The file content is the source of truth for recovery. Compare exact bytes before treating a change as applied. Report device checks, local sample results, host verification and actual agent support separately. Never include emulator runs in physical compatibility reports.

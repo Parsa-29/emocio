@@ -1,0 +1,11 @@
+<resources>
+    <style name="Theme.Emocio" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">#0B1018</item>
+        <item name="android:colorAccent">#65F3CA</item>
+        <item name="android:statusBarColor">#0B1018</item>
+        <item name="android:navigationBarColor">#0B1018</item>
+    </style>
+    <color name="launcher_background">#0B1018</color>
+    <string name="app_name" translatable="false">Emocio</string>
+</resources>
