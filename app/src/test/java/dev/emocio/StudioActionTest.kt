@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class StudioActionTest {
+    @Test fun manualPairingIsOnlyForCodex() {
+        assertEquals("emocio pair codex", StudioAction.PAIR.command("codex"))
+        assertEquals("emocio unpair codex", StudioAction.UNPAIR.command("codex"))
+        assertNull(StudioAction.PAIR.command("claude"))
+        assertNull(StudioAction.UNPAIR.command("codex; echo"))
+    }
+
     @Test fun fixedCommandsRefuseExtraArguments() {
         for (action in listOf(StudioAction.LIST, StudioAction.WHERE, StudioAction.PLAN,
             StudioAction.DIFF, StudioAction.SPACE, StudioAction.TOOLS)) {

@@ -22,6 +22,18 @@ class Projects(unittest.TestCase):
         self.assertEqual(cmd.returncode == 0, success, cmd.stdout+cmd.stderr)
         return cmd.stdout
 
+    def test_prepare_is_idempotent_and_respects_active(self):
+        self.ac("prepare")
+        self.assertEqual(self.ac("where").strip(),str(self.base/"starter"))
+        self.assertIn("sample.py",self.ac("diff") + " ".join(p.name for p in (self.base/"starter").iterdir()))
+        (self.base/"starter"/"sample.py").write_text("edited")
+        self.ac("new","other")
+        self.ac("prepare")
+        self.assertEqual(self.ac("where").strip(),str(self.base/"other"))
+        self.assertEqual((self.base/"starter"/"sample.py").read_text(),"edited")
+        self.ac("pair","claude",success=False)
+        self.ac("container",success=False)
+
     def test_cli_present(self):
         self.assertTrue(CLI.is_file())
 

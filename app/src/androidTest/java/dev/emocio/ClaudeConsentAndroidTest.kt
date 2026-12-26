@@ -15,18 +15,20 @@ class ClaudeConsentAndroidTest {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
         val choices = mutableListOf<Boolean>()
         try {
-            for (status in ClaudeStatus.values()) {
+            for (profile in LoginProfile.entries) for (status in ClaudeStatus.values()) {
                 val enable = status == ClaudeStatus.OFF
                 inst.runOnMainSync {
-                    val dialog = activity.confirmClaude(status) { choices.add(it) }
-                    val message = if (enable) R.string.claude_warning else R.string.claude_forget
+                    val dialog = activity.confirmClaude(status, profile) { choices.add(it) }
+                    val message = if (profile == LoginProfile.SHELL) {
+                        if (enable) R.string.claude_warning else R.string.claude_forget
+                    } else if (enable) R.string.studio_login_warning else R.string.studio_login_forget
                     assertEquals(activity.getString(message),
                         requireNotNull(dialog.findViewById<TextView>(android.R.id.message)).text.toString())
                     dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
                 }
                 inst.runOnMainSync {
                     assertTrue(choices.isEmpty())
-                    val dialog = activity.confirmClaude(status) { choices.add(it) }
+                    val dialog = activity.confirmClaude(status, profile) { choices.add(it) }
                     val action = if (enable) R.string.claude_enable else R.string.claude_delete
                     val positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
                     assertEquals(activity.getString(action), positive.text.toString())

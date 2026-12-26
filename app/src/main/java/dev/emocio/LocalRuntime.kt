@@ -418,7 +418,8 @@ private class Session(private val context: android.app.Application, private val 
     }
 
     private val tunnel = CodexTunnel(File(root, "net.sock"), terminal)
-    private val claude = if (terminal) ClaudeConnection(context, File(root, "auth.sock")) else null
+    private val profiles = if (terminal) LoginProfile.entries else emptyList()
+    private val logins = profiles.map { ClaudeConnection(context, File(root, it.socket), it) }
     val pty = if (terminal) TerminalConnection(File(root, "pty.sock")) {
         // A failing transport still needs a clean unmount.
         Handler(Looper.getMainLooper()).post { if (child?.isAlive == true && !cancelled) stop() }
@@ -473,14 +474,14 @@ private class Session(private val context: android.app.Application, private val 
             Files.deleteIfExists(File(root, "net.sock").toPath())
             if (terminal) {
                 Files.deleteIfExists(File(root, "pty.sock").toPath())
-                Files.deleteIfExists(File(root, "auth.sock").toPath())
+                profiles.forEach { Files.deleteIfExists(File(root, it.socket).toPath()) }
             }
             val limits = DeviceReport.limits(context) ?: return LocalState(LocalPhase.FAILED, detail = "memory")
             val boot = SystemClock.elapsedRealtime()
             val process = launch(limits)
             child = process
             tunnel.start()
-            claude?.start()
+            logins.forEach { it.start() }
             pty?.start()
             val events = GuestEvents(terminal, limits)
             deadline = SystemClock.uptimeMillis() + 480_000
@@ -538,7 +539,7 @@ private class Session(private val context: android.app.Application, private val 
         } finally {
             timer.shutdownNow()
             commands.shutdownNow()
-            claude?.close()
+            logins.forEach { it.close() }
             pty?.close()
             tunnel.close()
             child?.let {
@@ -583,10 +584,14 @@ private class Session(private val context: android.app.Application, private val 
             "-device", "virtserialport,chardev=tunnel,name=ac.net,nr=1"
         ) + if (terminal) listOf(
             "-chardev", "socket,id=pty,path=pty.sock,server=on,wait=off",
-            "-device", "virtserialport,chardev=pty,name=ac.pty,nr=2",
-            "-chardev", "socket,id=claude,path=auth.sock,server=on,wait=off",
-            "-device", "virtserialport,chardev=claude,name=ac.auth,nr=3"
-        ) else emptyList()
+            "-device", "virtserialport,chardev=pty,name=ac.pty,nr=2"
+        ) + profiles.flatMap { profile ->
+            val name = profile.socket.removeSuffix(".sock")
+            listOf(
+                "-chardev", "socket,id=$name,path=${profile.socket},server=on,wait=off",
+                "-device", "virtserialport,chardev=$name,name=ac.$name,nr=${profile.port}"
+            )
+        } else emptyList()
         return ProcessBuilder(cmd).directory(root).redirectErrorStream(true).apply {
             environment().apply {
                 clear()

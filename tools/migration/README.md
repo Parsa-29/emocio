@@ -53,3 +53,27 @@ python3 -I -B tools/migration/test_cli.py -v
 The vault demo creates temporary recipient material and a synthetic value, uses OpenSSL CMS authenticated encryption, verifies restoration and rejection of a modified envelope, then removes the temporary directory. It accepts no real credentials and never prints the value. This tests a temporary local cycle only. It supplies no phone key management, secure erasure or persistent secret storage.
 
 The tests use generated projects and local directories. Guest installation, actual browser delivery, agent authentication and physical hardware need separate checks.
+
+## Reviewed two-way sync in the loopback lab
+
+Use only synthetic text files in a private, disposable profile. The return path sends a terminal control record through the existing encrypted PTY. The record can remain in terminal history and the downloaded JSON is **unencrypted**. Anyone controlling the shell could also emit a record. Never accept an unexpected download or treat its digest as proof of origin.
+
+1. Keep the original `--plain` folder unchanged as the common baseline. The export report lists selected files, hashes, omission counts and the SHA-256 of the exact browser payload. Compare this last value in **Upload reviewed folder** and the terminal's **Ready** response. Check `emocio inbox` before `emocio receive demo`. This creates a new project. For a regular checkout, add `--compare-git` to `export --plain` to compare HEAD, index and working hashes for each selected file. Only working bytes travel. For already deleted paths use the local Git layers above.
+2. After a disconnect, check the inbox first. If nothing is pending, select the same folder, check **Resume an interrupted upload** and send. The guest compares hashes for each 12,000-byte block. The browser sends the suffix starting at the first missing or damaged block. Stopping Linux discards the partial buffer.
+3. Pause edits on both sides. In the paired loopback terminal select the same project. List **every** approved path relative to its root, including deleted files. Check each hash or missing marker before confirming.
+
+```sh
+emocio use demo
+emocio snapshot sample.py check.py
+emocio snapshot sample.py check.py --confirm
+```
+
+4. Compare both guest digests with the one displayed in the browser. Click **Save snapshot**. If interrupted, start again at step 3. Use the guest digest as PIN on the Mac. For the demo above, run the following from the Emocio repository.
+
+```sh
+migration sync "$lab/demo" "$lab/merged" --base "$lab/reviewed" \
+  --snapshot "$HOME/Downloads/emocio-snapshot.json" --sha256 PIN
+```
+
+5. Compare `base_sha256` to the original export and inspect `hashes`, `from_mac`, `from_android`, `deleted` and `conflicts`. Repeat the command with `--approve APPROVAL` using the preview's `approval` value. Changed inputs invalidate the approval. Divergent edits and edit/delete conflicts block publication and leave both versions untouched. Resolve them manually before repeating. One-sided deletion omits the file from the merged copy. A missing selection, extra path or damaged snapshot is rejected.
+6. The result is a fresh Mac directory of the selected files only. Review it before uploading it under a **new** Android project name. Use the verified merged folder as the next baseline and a separate working copy on the Mac. A fully deleted selection yields an empty directory and cannot be uploaded. Additions need a new explicit baseline. This workflow never overwrites the original tree, runs imported code, synchronizes Git history or watches files in the background.

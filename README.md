@@ -4,7 +4,7 @@ Emocio boots an ARM64 Linux guest from an Android debug APK. The private workspa
 
 ## Agent Studio
 
-Open **Start Linux terminal → Open terminal → Studio** to select a project, inspect tools, or launch Codex and Claude Code. Check each command before sending it to an empty prompt. The two Studio profiles are ephemeral and separate from the saved login of the original shell. The guest can now use the bundled Git and Python without installing packages.
+Open **Start Linux terminal → Open terminal → Studio** to select a project, inspect tools, or launch Codex and Claude Code. Check each command before sending it to an empty prompt. Studio logins are temporary by default. Each has a separate opt-in Keystore record, independent of the original shell. A fresh terminal initializes the synthetic starter project. See [remote pairing, project sync, MCP and Docker](docs/remote-workflows.md). The guest can now use the bundled Git and Python without installing packages.
 
 [Studio walkthrough and verification status](docs/studio.md) · [Project transfer](tools/migration/README.md) · [Skills and instructions](tools/harness/README.md) · [Physical pilot checklist](docs/phone-pilot.md)
 

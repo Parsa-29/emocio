@@ -1,5 +1,6 @@
 """Offline, explicit file handoff. No project commands run during discovery or import."""
 import argparse
+import base64
 import hashlib
 import io
 import json
@@ -18,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lab/linux"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "harness"))
 from github_repo import ASSIGNMENT, SECRET, SENSITIVE
 import migrate as harness
+import project_sync
 
 MIB = 1024 * 1024
 MAX_BYTES = 4 * MIB
@@ -256,6 +258,8 @@ def verify(raw, expected):
 def export(args):
     require(not args.destination.resolve().is_relative_to(args.source.resolve()),
             "export outside the selected project")
+    require(not args.compare_git or (args.plain and not args.harness),
+            "compare Git in a selected plain export")
     names = args.file
     if args.harness:
         require(not names and not args.git_state, "choose harness or selected files")
@@ -281,12 +285,92 @@ def export(args):
     report = {"files": sorted(names), "bytes": size}
     if args.plain:
         require(size <= 256 * 1024 and len(names) <= 64, "browser handoff limit")
+        selected = {name: entries["work/" + name] for name in names}
+        report["sha256"] = digest(project_sync.encode(selected))
+        report["hashes"] = {name: digest(data) for name, data in selected.items()}
+        if args.compare_git:
+            layers = git_layers(args.source, names)
+            layers.update(entries)
+            report["git_hashes"] = {
+                name: {layer: digest(layers[key]) if key in layers else None
+                       for layer in ("head", "index", "work") for key in [layer + "/" + name]}
+                for name in names}
+        if not args.harness:
+            report["skipped"] = plan(args.source)["skipped"]
         publish_tree(args.destination, entries, False)
     else:
         raw = pack(entries, args.git_state)
         publish_file(args.destination, raw)
         report["sha256"] = digest(raw)
     return report
+
+
+def sync(args):
+    """A reviewed, fresh copy of the shared selection. Both source trees stay intact."""
+    for source in (args.base, args.source):
+        require(source.is_dir() and not source.is_symlink(), "choose two stable project directories")
+        require(not args.destination.resolve().is_relative_to(source.resolve()), "use a separate destination")
+    raw = read(args.snapshot.parent, args.snapshot.name, 393216)
+    require(digest(raw) == args.sha256, "snapshot digest mismatch")
+    rows = json.loads(raw)
+    require(isinstance(rows, list) and 1 <= len(rows) <= 64)
+    remote = {}
+    for entry in rows:
+        require(isinstance(entry, list) and len(entry) == 2)
+        name, encoded = entry
+        require(isinstance(name, str) and (encoded is None or isinstance(encoded, str)))
+        remote[name] = None if encoded is None else base64.b64decode(encoded, validate=True)
+    check_names(list(remote))
+    require(raw == project_sync.encode(remote), "invalid snapshot")
+
+    # Every missing file needs an explicit tombstone. A truncated selection cannot delete files.
+    baseline = {}
+    for path in args.base.rglob("*"):
+        require(not path.is_symlink(), "unsafe baseline")
+        if not path.is_dir():
+            name = str(path.relative_to(args.base))
+            require(name in remote, "snapshot omits approved paths")
+            baseline[name] = read(args.base, name, 262144)
+    require(baseline.keys() == remote.keys(), "paths differ from the approved selection")
+    result = {"base_sha256": digest(project_sync.encode(baseline)), "snapshot_sha256": args.sha256,
+              "conflicts": [], "deleted": [], "from_mac": [], "from_android": [], "hashes": {}}
+    merged = {}
+    for name, phone in sorted(remote.items()):
+        original = baseline[name]
+        try:
+            mac = read(args.source, name, 262144)
+        except FileNotFoundError:
+            mac = None
+        for data in (original, phone, mac):
+            if data is not None:
+                check_text(data)
+        result["hashes"][name] = {key: digest(data) if data is not None else None
+                                  for key, data in (("base", original), ("mac", mac), ("android", phone))}
+        if mac == phone:
+            chosen = mac
+        elif mac == original:
+            result["from_android"].append(name)
+            chosen = phone
+        elif phone == original:
+            result["from_mac"].append(name)
+            chosen = mac
+        else:
+            result["conflicts"].append(name)
+            continue
+        if chosen is None:
+            result["deleted"].append(name)
+        else:
+            merged[name] = chosen
+    if not result["conflicts"] and merged:
+        result["sha256"] = digest(project_sync.encode(merged))
+    if not result["conflicts"]:
+        paths = [str(path.resolve()) for path in (args.source, args.base, args.destination)]
+        result["approval"] = digest(json.dumps([paths, result], sort_keys=True).encode())
+    if args.approve is not None:
+        require(not result["conflicts"], "conflicts remain, both versions preserved")
+        require(args.approve == result["approval"], "review expired, compare files again")
+        publish_tree(args.destination, {"work/" + k: v for k, v in merged.items()}, False)
+    return result
 
 
 def transfer(raw, target, limit):
@@ -393,21 +477,26 @@ def vault_demo():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
-    for cmd in ("scan", "plan", "export", "verify", "transfer", "import", "demo", "vault-demo"):
+    for cmd in ("scan", "plan", "sync", "export", "verify", "transfer", "import", "demo", "vault-demo"):
         p = sub.add_parser(cmd)
         if cmd == "demo":
             p.add_argument("action", choices=("init", "validate"))
             p.add_argument("--approve", action="store_true")
         if cmd != "vault-demo":
             p.add_argument("source", type=Path)
-        if cmd in ("export", "transfer", "import"):
+        if cmd in ("sync", "export", "transfer", "import"):
             p.add_argument("destination", type=Path)
+        if cmd == "sync":
+            p.add_argument("--base", type=Path, required=True)
+            p.add_argument("--snapshot", type=Path, required=True)
+            p.add_argument("--approve", metavar="PREVIEW_DIGEST")
         if cmd == "export":
             p.add_argument("--file", action="append", default=[])
             p.add_argument("--plain", action="store_true")
             p.add_argument("--git-state", action="store_true")
+            p.add_argument("--compare-git", action="store_true")
             p.add_argument("--harness", action="store_true")
-        if cmd in ("verify", "transfer", "import"):
+        if cmd in ("sync", "verify", "transfer", "import"):
             p.add_argument("--sha256", required=True)
         if cmd == "transfer":
             p.add_argument("--max-chunks", type=int)
@@ -420,6 +509,8 @@ def main():
         return scan(args.source)
     if args.cmd == "plan":
         return plan(args.source)
+    if args.cmd == "sync":
+        return sync(args)
     if args.cmd == "export":
         return export(args)
     raw = read(args.source.parent, args.source.name, MAX_ARCHIVE)

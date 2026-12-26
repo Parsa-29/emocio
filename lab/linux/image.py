@@ -84,9 +84,10 @@ def initrd(boot, session=False):
         (boot / (name + '.ko')).write_bytes(gzip.decompress(mod.read_bytes()))
     scripts = {'probe.sh': 'session.sh', 'codex_check.py': 'session.py'} if session else {}
     if session:
-        for name in ('terminal.py', 'claude_sync.py', 'terminal.sh', 'setup-claude', 'emocio', 'agent-session', 'project-user.py'):
+        for name in ('terminal.py', 'claude_sync.py', 'terminal.sh', 'setup-claude', 'emocio', 'agent-session', 'project-user.py', 'project_sync.py', 'container_check.py'):
             shutil.copyfile(HERE / name, boot / name)
         shutil.copyfile(HERE.parents[1] / 'tools/harness/migrate.py', boot / 'harness.py')
+        shutil.copyfile(HERE.parents[1] / 'tools/emocio-mcp/mcp.py', boot / 'mcp.py')
         (boot / 'app-session').touch()
     for f in ('init', 'probe.sh', 'codex_check.py'):
         shutil.copyfile(HERE / scripts.get(f, f), boot / f)

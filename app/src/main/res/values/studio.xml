@@ -25,4 +25,6 @@
     <string name="studio_send">Send command</string>
     <string name="studio_logout">Sign out</string>
     <string name="studio_worktree">New Git worktree</string>
+    <string name="studio_pair">Start Codex and show pairing code</string>
+    <string name="studio_unpair">Stop Codex background server</string>
 </resources>

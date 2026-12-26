@@ -32,6 +32,25 @@ def read(fd, length):
 
 
 class TerminalTest(unittest.TestCase):
+    def test_private_code_is_consumed_once(self):
+        from pathlib import Path
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'code'
+            path.write_bytes(b'example')
+            self.assertEqual(terminal.private_frame(path), frame(4, b'example'))
+            self.assertEqual(terminal.private_frame(path), b'')
+            path.symlink_to(Path(root))
+            self.assertEqual(terminal.private_frame(path), b'')
+
+    def test_waits_for_detached_writer_before_checkpoint(self):
+        with patch.object(terminal, 'guest_jobs', side_effect=[[9999], [9999], []]), \
+                patch('os.kill') as kill:
+            self.assertTrue(terminal.quiesce())
+            kill.assert_called_with(9999, terminal.signal.SIGKILL)
+        with patch.object(terminal, 'guest_jobs', return_value=[9999]), patch('os.kill'):
+            self.assertFalse(terminal.quiesce(timeout=0))
+
     def setUp(self):
         self.master, self.slave = os.openpty()
         tty.setraw(self.slave)

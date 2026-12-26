@@ -9,27 +9,36 @@ import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+// Fixed private ports and distinct handshakes, also defined in lab/linux/claude_sync.py.
+internal enum class LoginProfile(val id: String, val socket: String, val port: Int, val hello: Char) {
+    SHELL("claude", "auth.sock", 3, 'C'),
+    STUDIO_CLAUDE("studio-claude", "auth4.sock", 4, 'A'),
+    STUDIO_CODEX("studio-codex", "auth5.sock", 5, 'X');
+
+    val alias = "emocio-$id-v1"
+    val purpose = "dev.emocio/$id/v1".toByteArray()
+}
+
 internal object ClaudeEnvelope {
     const val LIMIT = 65536
     private const val IV = 12
     private const val TAG = 16
     const val MAX_SIZE = IV + TAG + LIMIT
-    private val purpose = "dev.emocio/claude/v1".toByteArray()
 
-    fun seal(key: SecretKey, data: ByteArray): ByteArray {
+    fun seal(key: SecretKey, data: ByteArray, profile: LoginProfile = LoginProfile.SHELL): ByteArray {
         require(data.size <= LIMIT)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key)
         check(cipher.iv.size == IV)
-        cipher.updateAAD(purpose)
+        cipher.updateAAD(profile.purpose)
         return cipher.iv + cipher.doFinal(data)
     }
 
-    fun open(key: SecretKey, data: ByteArray): ByteArray {
+    fun open(key: SecretKey, data: ByteArray, profile: LoginProfile = LoginProfile.SHELL): ByteArray {
         require(data.size in IV + TAG..MAX_SIZE)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG * 8, data, 0, IV))
-        cipher.updateAAD(purpose)
+        cipher.updateAAD(profile.purpose)
         return cipher.doFinal(data, IV, data.size - IV)
     }
 }

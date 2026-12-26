@@ -51,16 +51,25 @@ cmd=${1:-help}
 [ "$#" -eq 0 ] || shift
 case "$cmd" in
     help) cat <<'HELP'
-emocio new NAME | clone OWNER/REPO | list | use NAME | where
+emocio prepare | new NAME | clone OWNER/REPO | list | use NAME | where
 emocio plan | tools | space | install PACKAGE
 emocio diff | branch NAME | commit FILE MESSAGE | rollback
 emocio login|logout|status|run|remote codex|claude
+emocio pair codex | unpair codex
+emocio mcp status | enable [--demo] --confirm | probe | disable
+emocio snapshot FILE ... [--confirm] | container --confirm
 emocio worktree NAME | network [only HOST ... | off | default]
 emocio restore MANAGER --confirm | harness --help
 emocio inbox | receive NAME | discard --confirm
 Use Ctrl+C to stop a foreground session. Project selection survives restart.
 HELP
         exit;;
+    prepare)
+        if [ -f "$root/.active" ]; then exec sh "$0" where; fi
+        # Publish starter files and repository together, never reseed an existing disk.
+        [ ! -e "$root/starter" ] || fail 'Select an existing project with emocio use NAME'
+        exec sh "$0" seed starter;;
+    mcp) projectuser python3 -I -S -B /run/emocio/mcp.py "$@"; exit;;
     harness)
         if [ -d /run/incoming ] && [ ! -L /run/incoming ]; then
             chgrp -R acwork /run/incoming
@@ -105,7 +114,7 @@ HELP
         trap - EXIT
         rm -rf /run/incoming
         use "$name"; exit;;
-    clone|new)
+    clone|new|seed)
         repo=${1:-}
         name=${repo##*/}
         valid "$name" || fail 'Invalid project name'
@@ -120,6 +129,12 @@ HELP
             git -c http.followRedirects=false -c core.hooksPath=/dev/null clone --depth=1 -- "https://github.com/$owner/$name.git" "$scratch"
         else
             git init --shared=group -q -b main "$scratch"
+            if [ "$cmd" = seed ]; then
+                printf 'def total(price, quantity):\n    return price * quantity\n' > "$scratch/sample.py"
+                printf 'from sample import total\nassert total(5, 3) == 15\n' > "$scratch/check.py"
+                git -C "$scratch" add -- sample.py check.py
+                git -C "$scratch" -c user.name=Emocio -c user.email=local@example.invalid commit -qm 'Starter calculator'
+            fi
         fi
         if [ "$root" = /projects ]; then
             chgrp -R acwork "$scratch"
@@ -200,7 +215,11 @@ case "$cmd" in
     rollback)
         [ -z "$(gitlocal status --porcelain)" ] || fail 'Save or review local edits first'
         gitlocal revert --no-edit HEAD;;
-    login|logout|run|remote|status)
+    snapshot) projectuser python3 -I -S -B /run/emocio/project_sync.py "$@";;
+    container)
+        [ "${1:-}" = --confirm ] && [ "$root" = /projects ] || fail 'Review sample.py and check.py, then use container --confirm'
+        exec python3 -I -S -B /run/emocio/container_check.py client;;
+    login|logout|run|remote|status|pair|unpair)
         case "${1:-}" in codex|claude) agent=$1;; *) fail 'Select codex or claude';; esac
         [ "$root" = /projects ] || fail 'Agent requires the terminal VM'
         command -v "$agent" >/dev/null || fail 'Run setup-claude first'

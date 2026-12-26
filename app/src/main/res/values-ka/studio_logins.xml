@@ -1,0 +1,12 @@
+<resources>
+    <string name="studio_login_pending">მოწმდება სტუდიის პროფილი…</string>
+    <string name="studio_login_off">სტუდია · %1$s-ის დამახსოვრება · გამორთულია</string>
+    <string name="studio_login_empty">სტუდია · %1$s-ის დამახსოვრება · ჩართულია</string>
+    <string name="studio_login_saved">სტუდია · %1$s-ის ანგარიში შენახულია · მართვა</string>
+    <string name="studio_login_error">სტუდია · %1$s-ის ანგარიშის შეცდომა · მართვა</string>
+    <string name="studio_login_enable">დავიმახსოვრო %1$s-ის ანგარიში სტუდიაში?</string>
+    <string name="studio_login_delete">წავშალო %1$s-ის ანგარიში სტუდიიდან?</string>
+    <string name="studio_login_warning">ანგარიშში სტუდიიდან შედი. Emocio ამ პროფილის OAuth მონაცემებს Android Keystore-ის გასაღებით შიფრავს. შესვლის აღსადგენად Linux ღილაკით გააჩერე. მოულოდნელი გათიშვის შემდეგ შეიძლება ხელახლა შესვლა დაგჭირდეს.\n\nსესიის დროს root-ს, დაწყვილებულ ბრაუზერებსა და ამ მომხმარებლის პროგრამებს ანგარიშზე წვდომა აქვთ. გამოიყენე მხოლოდ სანდო პროექტები და ბრაუზერები.</string>
+    <string name="studio_login_forget">ავტომატური შესვლა გამოირთვება და მოწყობილობიდან სტუდიის ამ პროფილის შესვლის მონაცემები წაიშლება. წვდომის გასაუქმებლად გამოიყენე პროვაიდერის ანგარიშის პარამეტრები.</string>
+    <string name="studio_login_failed">სტუდიის ამ პროფილის პარამეტრი ვერ შეიცვალა. სცადე ხელახლა.</string>
+</resources>

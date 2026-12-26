@@ -148,7 +148,12 @@ def templates(name, config):
         env = server.get("env", {})
         variables = server.get("env_vars", [])
         require(isinstance(env, dict) and isinstance(variables, list))
-        keys = set(env) | set(variables)
+        keys = set(env)
+        for variable in variables:
+            if isinstance(variable, dict):
+                require(set(variable) <= {"name", "source"})
+                variable = variable["name"]
+            keys.add(variable)
         if "bearer_token_env_var" in server:
             keys.add(server["bearer_token_env_var"])
         require(all(ENV.fullmatch(k) for k in keys))
@@ -245,7 +250,16 @@ def discover(folder, includes, sync=False):
         for name in selected - files.keys():
             errors[name] = "missing or rejected selection"
     manifest(files)
-    return files, dict(files=sorted(files), configurations=sorted(configs), review=review, errors=errors)
+    portable = {path: kind(path) for path in files if kind(path) != "template"}
+    integrations = []
+    for path in sorted(files.keys() - portable.keys()):
+        row = parse(files[path])
+        if row["kind"] == "mcp":
+            status = {"macos": "incompatible with Linux", "remote": "review service and sign in",
+                      "local": "review Linux command and dependencies"}[row["transport"]]
+            integrations.append(dict(**row, template=path, status=status))
+    return files, dict(files=sorted(files), configurations=sorted(configs), review=review,
+                       portable=portable, integrations=integrations, errors=errors)
 
 
 def stage(folder, files):
@@ -453,6 +467,21 @@ def run(args):
         return dict(integrations=integrations)
     right = root(args.destination)
     separate(left, right)
+    if args.command == "check":
+        files = verify(left)
+        for name, expected in files.items():
+            path = target(right, name)
+            require(current(path) == expected, "missing or changed destination")
+            if SHARED_PROJECT:
+                # acproject, accodex and acclaude use the same primary group.
+                for item in [path, *path.parents]:
+                    info = item.stat()
+                    mode = 0o040 if item == path else 0o050
+                    require(info.st_gid == os.getegid() and info.st_mode & mode == mode
+                            and not info.st_mode & 0o007, "unsafe shared project permissions")
+                    if item == right:
+                        break
+        return dict(verified=sorted(files), shared_group=SHARED_PROJECT)
     if args.command == "import":
         files = verify(left)
         existing = {}
@@ -478,15 +507,16 @@ def run(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="command", required=True)
-    for command in ("scan", "stage", "auth", "import", "sync"):
+    for command in ("scan", "stage", "auth", "import", "check", "sync"):
         action = actions.add_parser(command)
         action.add_argument("source", type=Path)
         if command in ("scan", "stage", "sync"):
             action.add_argument("--include", action="append", default=[], metavar="RELATIVE_PATH")
         if command == "stage":
             action.add_argument("output", type=Path)
-        if command in ("import", "sync"):
+        if command in ("import", "check", "sync"):
             action.add_argument("destination", type=Path)
+        if command in ("import", "sync"):
             action.add_argument("--apply", metavar="APPROVAL")
             action.add_argument("--diff", action="store_true")
             action.set_defaults(allow_delete=False)

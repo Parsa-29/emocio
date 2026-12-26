@@ -12,7 +12,7 @@ class StudioLiveTest {
   val activity=inst.startActivitySync(Intent(inst.targetContext,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
   fun views(view:View):List<View> = if(view is ViewGroup)(0 until view.childCount).flatMap{views(view.getChildAt(it))}else listOf(view)
   fun until(label:String, check:()->Boolean){
-   repeat(320){
+   repeat(if (label=="DOCKER") 940 else 320){
     var ok=false
     inst.runOnMainSync{ ok=check() }
     if(ok)return
@@ -65,24 +65,37 @@ class StudioLiveTest {
    Thread.sleep(800)
   }
   val sink=StringBuilder()
+  val privateOutput=java.util.concurrent.atomic.AtomicBoolean()
   fun command(checkName:String, cmd:String) {
    val tag="AC"+checkName+System.nanoTime()
    inst.runOnMainSync {
     sink.setLength(0)
-    TerminalIO.attach { sink.append(it.decodeToString()) }
+    TerminalIO.attach({ sink.append(it.decodeToString()) }, {
+     privateOutput.set(it.decodeToString() == "synthetic")
+    })
     TerminalIO.write(("("+cmd+") && printf '\\n%s%s\\n' "+tag+" OK || printf '\\n%s%s\\n' "+tag+" FAIL\r").toByteArray())
    }
    until(checkName){sink.contains(tag+"OK") || sink.contains(tag+"FAIL")}
    inst.runOnMainSync { check(sink.contains(tag+"OK")) { "Failed "+checkName } }
   }
   try {
-   check(ClaudeVault.status(ctx)==ClaudeStatus.OFF)
+   check(LoginProfile.entries.all { ClaudeVault.status(ctx,it)==ClaudeStatus.OFF })
    boot()
    command("CODEX","codex --version | grep -Fq '0.180.0' && codex remote-control --help >/tmp/rc && grep -q start /tmp/rc && grep -q stop /tmp/rc && grep -q pair /tmp/rc")
    command("NOAUTH","! codex login status >/dev/null 2>&1")
    command("CLAUDE","test -x /usr/local/bin/setup-claude")
    check(LocalRuntime.latestBenchmark != null)
    command("PYTHON","python3 -I -B -c 'import hashlib,tomllib,difflib,unicodedata' && emocio harness --help")
+   command("STARTER","emocio where | grep -qx /projects/starter && cd /projects/starter && python3 -B check.py && emocio prepare")
+   command("PRIVATE","printf syn''thetic >/run/accodex/.pair-ready && echo result")
+   until("private pairing frame"){ privateOutput.get() }
+   command("HISTORY","test ! -e /run/accodex/.pair-ready")
+   inst.runOnMainSync { check(!sink.contains("synthetic")) }
+   command("PAIRBLOCK","emocio pair codex >/run/pairwait 2>&1; grep -q 'emocio login codex first' /run/pairwait")
+   command("MCP","emocio mcp enable --confirm && emocio mcp probe && emocio mcp disable && ! emocio mcp probe")
+   if (InstrumentationRegistry.getArguments().getString("container")=="yes") {
+    command("DOCKER","test ! -e /run/docker.sock && emocio container --confirm")
+   }
    command("GIT","git --version && emocio new demo && emocio where | grep -q /projects/demo")
    command("EDIT","cd /projects/demo && echo one > note && emocio commit note first && emocio branch trial && echo two > note && emocio commit note second && emocio rollback && grep -qx one note")
    command("WORKTREE","emocio network only github.com && emocio worktree parallel && grep -qx one /projects/parallel/note && emocio use parallel && emocio network | grep -qx github.com:443 && emocio use demo && emocio network default")
@@ -112,6 +125,27 @@ class StudioLiveTest {
    // Apply only our synthetic instruction file, never a real user's package.
    command("APPLY","approval=\$(python3 -c 'import json;print(json.load(open(\"/run/preview\"))[\"approval\"])') && emocio harness import /run/acproject/stage /projects/demo --apply \"\$approval\"")
    command("READABLE","su -s /bin/sh accodex -c 'grep -q Test /projects/demo/AGENTS.md' && su -s /bin/sh acclaude -c 'grep -q Test /projects/demo/AGENTS.md'")
+   val soak = InstrumentationRegistry.getArguments().getString("soakSeconds")?.toInt() ?: 0
+   require(soak in 0..86400)
+   if (soak > 0) {
+    val power = ctx.getSystemService(android.os.PowerManager::class.java)
+    fun key(name:String) {
+     inst.uiAutomation.executeShellCommand("input keyevent "+name).use { fd ->
+      android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).readBytes()
+     }
+    }
+    command("SOAKSTART","echo \$\$ > /run/soak && echo once >> /run/once")
+    try {
+     key("KEYCODE_SLEEP")
+     until("sleep"){ !power.isInteractive }
+     val end = android.os.SystemClock.elapsedRealtime() + soak*1000L
+     do {
+      Thread.sleep(minOf(30000L, maxOf(1L, end-android.os.SystemClock.elapsedRealtime())))
+      check(!power.isInteractive && LocalRuntime.state.phase==LocalPhase.READY)
+      command("SOAK","grep -qx \$\$ /run/soak && test \$(wc -l </run/once) -eq 1")
+     } while(android.os.SystemClock.elapsedRealtime() < end)
+    } finally { key("KEYCODE_WAKEUP") }
+   }
    if (InstrumentationRegistry.getArguments().getString("existingPackages")=="yes") {
     command("INSTALL","command -v claude >/dev/null || timeout 120 setup-claude >/tmp/packages 2>&1")
     command("REMOTE","claude --version && claude remote-control --help >/tmp/help && grep -qi remote /tmp/help")
@@ -119,6 +153,38 @@ class StudioLiveTest {
     boot()
     command("PERSIST","git --version && claude --version && test -t 0")
    }
+   stopVm()
+   // No providers or network tasks run in this boot. Exercise both private ports
+   // with test-only records and simulate logout by deleting each file as its owner.
+   val fixtures = mapOf(
+    LoginProfile.STUDIO_CLAUDE to """{"claudeAiOauth":{"accessToken":"synthetic-claude"}}""",
+    LoginProfile.STUDIO_CODEX to """{"auth_mode":"chatgpt","tokens":{"access_token":"synthetic-codex","refresh_token":"fixture","id_token":"fixture"}}"""
+   )
+   try {
+    for ((profile,fixture) in fixtures) {
+     check(ClaudeVault.configure(ctx,true,profile))
+     check(ClaudeVault.begin(ctx,profile)!!.isEmpty())
+     check(ClaudeVault.store(ctx,fixture.toByteArray(),profile))
+     check(ClaudeVault.finish(ctx,profile))
+    }
+    boot()
+    command("SHELLPROFILE","test ! -e /run/claude/.credentials.json && test ! -e /run/codex/auth.json")
+    for ((profile,fixture) in fixtures) {
+     val codex = profile == LoginProfile.STUDIO_CODEX
+     val user = if (codex) "accodex" else "acclaude"
+     val file = if (codex) "/run/accodex/.codex/auth.json" else "/run/acclaude/.claude/.credentials.json"
+     val other = if (codex) "/run/acclaude" else "/run/accodex"
+     val hash = java.security.MessageDigest.getInstance("SHA-256").digest(fixture.toByteArray())
+      .joinToString("") { "%02x".format(it) }
+     command("PRIVATE"+profile.port, "su -s /bin/sh $user -c 'test ! -r $other && sha256sum $file | grep -q ^$hash && rm $file'")
+    }
+    stopVm()
+    for (profile in fixtures.keys) check(ClaudeVault.status(ctx,profile)==ClaudeStatus.EMPTY)
+   } finally {
+    if (LocalRuntime.state.serviceActive) stopVm()
+    for (profile in fixtures.keys) check(ClaudeVault.configure(ctx,false,profile))
+   }
+   check(LoginProfile.entries.all { ClaudeVault.status(ctx,it)==ClaudeStatus.OFF })
   } finally {
    if(LocalRuntime.state.serviceActive) stopVm()
    inst.runOnMainSync{activity.finish()}

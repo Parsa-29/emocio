@@ -1,0 +1,12 @@
+<resources>
+    <string name="studio_login_pending">Checking Studio login…</string>
+    <string name="studio_login_off">Studio · Remember %1$s login · Off</string>
+    <string name="studio_login_empty">Studio · Remember %1$s login · On</string>
+    <string name="studio_login_saved">Studio · %1$s login saved · Manage</string>
+    <string name="studio_login_error">Studio · %1$s login error · Manage</string>
+    <string name="studio_login_enable">Remember your Studio %1$s login?</string>
+    <string name="studio_login_delete">Forget your Studio %1$s login?</string>
+    <string name="studio_login_warning">Sign in through Studio. Emocio encrypts this profile’s OAuth login with Android Keystore. Stop Linux normally to restore the login next time. An interrupted shutdown can require signing in again.\n\nThe root shell, paired browsers and programs running as this user can access the active login. Use only trusted projects and browsers.</string>
+    <string name="studio_login_forget">Turn off automatic sign-in and delete this Studio login from the device. To revoke access, use your provider’s account settings.</string>
+    <string name="studio_login_failed">Could not change this Studio login setting. Try again.</string>
+</resources>

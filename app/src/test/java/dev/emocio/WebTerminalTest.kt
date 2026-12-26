@@ -20,6 +20,28 @@ class WebTerminalTest {
         )) assertThrows(IOException::class.java) { read(bad) }
     }
 
+    @Test fun privateOutputNeverTravelsToBrowserOrReplays() {
+        val sink = TerminalSink { _, _ -> }
+        val shown = mutableListOf<String>()
+        val web = object : WebEndpoint {
+            override fun output(bytes: ByteArray) = fail()
+            override fun close() {}
+        }
+        try {
+            TerminalIO.bind(sink)
+            TerminalIO.attach({ fail() }, { shown.add(it.decodeToString()) })
+            val (kind, data) = TerminalFrame.guest(DataInputStream(
+                TerminalFrame.encode(4, "example".toByteArray()).inputStream()))
+            TerminalIO.receive(sink, data, kind)
+            assertTrue(TerminalIO.enableWeb(web))
+            TerminalIO.receive(sink, data, kind)
+            TerminalIO.attach({ fail() }, { fail() })
+            assertEquals(listOf("example"), shown)
+        } finally {
+            TerminalIO.bind(null)
+        }
+    }
+
     @Test fun sharingIsExclusiveLiveOnlyAndScopedToOneBinding() {
         val sent = mutableListOf<Int>()
         val pty = TerminalSink { kind, _ -> sent.add(kind) }

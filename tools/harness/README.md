@@ -12,7 +12,7 @@ python3 -I -B tools/harness/migrate.py stage demo-mac reviewed-stage
 python3 -I -B tools/harness/migrate.py auth reviewed-stage
 ```
 
-`scan` reports relative paths, review mappings and format errors. Repeat `--include RELATIVE_PATH` on both scan and stage to add optional files.
+`scan` reports relative paths, review mappings and format errors. The `portable` map identifies the selected text files. The `integrations` list flags likely macOS-only servers and gives review steps for other disabled records. Repeat `--include RELATIVE_PATH` on both scan and stage to add optional files.
 
 | Material | Selection and handling |
 | --- | --- |
@@ -32,11 +32,23 @@ For a local trial, pass the stage through the [migration CLI](../migration/READM
 python3 -I -B tools/migration/cli.py export reviewed-stage incoming --harness --plain
 python3 -I -B tools/harness/migrate.py import incoming demo-linux --diff
 python3 -I -B tools/harness/migrate.py import incoming demo-linux --apply APPROVAL_FROM_PREVIEW
+python3 -I -B tools/harness/migrate.py check incoming demo-linux
 ```
 
 Import validates the manifest and payload set before creating files. The default preview reports changes and conflicts. `--diff` additionally displays instruction contents, so keep this output private. Inspect the plan and replace the placeholder with its `approval` value. The CLI recalculates the plan before applying. A stale approval, existing different file or colliding skill directory blocks import. Identical bytes are skipped. Exit status 1 reports errors or unresolved conflicts.
 
 `emocio-review/` is outside active configuration. `auth` lists each MCP template as requiring separate sign-in. Review the original connection details, platform support and required permissions before configuring anything. The Python `Sessions` adapter interface accepts a trusted host's login, probe and revoke operations with separate volatile handles. Automated tests exercise this interface with a synthetic provider. The CLI has no live OAuth, token transfer, provider connectivity check or automatic activation.
+
+## Verify restored files in the guest
+
+After applying the reviewed import and before discarding the stage, run `emocio harness check /run/incoming /projects/shop` on the synthetic project. It compares all staged bytes with their destinations. The guest launcher additionally checks the shared group, directory traversal and file read permissions, and rejects access for other users. Test actual access separately under both accounts for each relevant file, for example with a reviewed skill named `demo`.
+
+```sh
+su -s /bin/sh accodex -c 'test -r /projects/shop/.agents/skills/demo/SKILL.md'
+su -s /bin/sh acclaude -c 'test -r /projects/shop/.agents/skills/demo/SKILL.md'
+```
+
+For a separate, explicit read-only MCP exercise use the [built-in Emocio stdio server](../emocio-mcp/README.md). Its launcher ignores all imported integration records.
 
 ## Sync two accessible local directories
 

@@ -37,7 +37,12 @@ class ClaudeSyncTest(unittest.TestCase):
         stack.enter_context(self.port)
         stack.enter_context(self.peer)
         self.peer.settimeout(1)
-        stack.enter_context(patch.object(claude_sync, "open_port", self.port.detach))
+        def shell_only(number):
+            if number != 3:
+                raise FileNotFoundError()
+            return self.port.detach()
+
+        stack.enter_context(patch.object(claude_sync, "open_port", shell_only))
         stack.enter_context(patch.object(claude_sync, "DIRECTORY", str(self.directory)))
         dev = self.directory.stat().st_dev
         self.mounts = self.root / "mountinfo"
@@ -50,7 +55,7 @@ class ClaudeSyncTest(unittest.TestCase):
         stack.enter_context(redirect_stderr(self.messages))
         self.session = stack.enter_context(ExitStack())
 
-    def start(self, data):
+    def start(self, data, quiesce=lambda: True):
         def android():
             hello = self.peer.recv(1)
             if hello == b"C":
@@ -59,7 +64,7 @@ class ClaudeSyncTest(unittest.TestCase):
 
         with ThreadPoolExecutor(max_workers=1) as pool:
             reply = pool.submit(android)
-            claude_sync.start(self.session)
+            claude_sync.start(self.session, quiesce)
             self.assertEqual(reply.result(), b"C")
 
     def receive(self, data):
@@ -120,6 +125,18 @@ class ClaudeSyncTest(unittest.TestCase):
     def test_unchanged_session_still_confirms_clean_stop(self):
         self.start(frame(INITIAL))
         self.finish()
+
+    def test_late_logout_precedes_checkpoint(self):
+        def writer_exit():
+            self.path.unlink()
+            return True
+        self.start(frame(INITIAL), writer_exit)
+        self.finish(b"")
+
+    def test_unconfirmed_writer_exit_blocks_restore(self):
+        self.start(frame(INITIAL), lambda: False)
+        self.session.close()
+        self.assertEqual(self.peer.recv(1), b"")
 
     def test_invalid_final_snapshot_never_confirms_stop(self):
         self.start(frame(INITIAL))
@@ -248,3 +265,86 @@ class ClaudeSyncTest(unittest.TestCase):
         self.assertTrue(select.select([self.peer], [], [], 0.5)[0])
         self.assertEqual(self.peer.recv(1), b"")
         self.assertEqual(self.messages.getvalue(), "")
+
+
+class StudioSyncTest(unittest.TestCase):
+    CODEX = (b'{"auth_mode":"chatgpt","tokens":{"access_token":"synthetic",'
+             b'"refresh_token":"example","id_token":"example"}}')
+
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        self.root = Path(stack.enter_context(TemporaryDirectory()))
+        self.shell = self.root / "claude"
+        self.shell.mkdir(mode=0o700)
+        self.claude = self.root / "acclaude" / ".claude" / ".credentials.json"
+        self.codex = self.root / "accodex" / ".codex" / "auth.json"
+        for path in (self.claude, self.codex):
+            path.parent.parent.mkdir(mode=0o700)
+        self.peers = {}
+        ports = {}
+        for number in (3, 4, 5):
+            port, peer = socket.socketpair()
+            ports[number] = stack.enter_context(port)
+            self.peers[number] = stack.enter_context(peer)
+            peer.settimeout(1)
+        stack.enter_context(patch.object(claude_sync, "open_port", lambda number=3: ports[number].detach()))
+        stack.enter_context(patch.object(claude_sync, "DIRECTORY", str(self.shell)))
+        stack.enter_context(patch.object(claude_sync, "on_tmpfs", lambda fd: True))
+        stack.enter_context(patch.object(claude_sync, "TIMEOUT", 0.3))
+        stack.enter_context(patch.object(claude_sync, "POLL", 60))
+        self.session = stack.enter_context(ExitStack())
+
+    def start_profiles(self, claude=INITIAL, codex=CODEX):
+        self.peers[3].sendall(struct.pack("!I", claude_sync.DISABLED))
+        for number, login in ((4, claude), (5, codex)):
+            self.peers[number].sendall(frame(login) if login is not None else b"\xff" * 4)
+        claude_sync.start(self.session)
+        self.assertEqual(self.peers[3].recv(1), b"C")
+        self.assertTrue(select.select([self.peers[4]], [], [], 0.1)[0], "missing Studio channel")
+        self.assertEqual(self.peers[4].recv(1), b"A")
+        self.assertEqual(self.peers[5].recv(1), b"X")
+
+    def test_separate_restores_and_clean_stop_after_codex_logout(self):
+        self.start_profiles()
+        self.assertFalse((self.shell / ".credentials.json").exists())
+        for path, expected in ((self.claude, INITIAL), (self.codex, self.CODEX)):
+            self.assertEqual(path.read_bytes(), expected)
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            self.assertEqual(path.stat().st_uid, path.parent.parent.stat().st_uid)
+            self.assertEqual(stat.S_IMODE(path.parent.stat().st_mode), 0o700)
+        self.codex.unlink()
+        self.peers[5].sendall(b"\x01\x01")
+        self.peers[4].sendall(b"\x01")
+        self.session.close()
+        complete = struct.pack("!I", claude_sync.COMPLETE)
+        self.assertEqual(self.peers[4].recv(12), complete)
+        self.assertEqual(self.peers[5].recv(12), frame(b"") + complete)
+
+    def test_interrupted_codex_write_cannot_commit_or_enable_claude(self):
+        self.start_profiles(claude=None)
+        self.assertFalse(self.claude.exists())
+        self.codex.write_bytes(b'{"tokens":')
+        self.session.close()
+        self.assertEqual(self.peers[5].recv(1), b"")
+
+    def test_replaced_studio_directory_cannot_commit_a_stale_login(self):
+        self.start_profiles(claude=None)
+        self.codex.parent.rename(self.root / "old")
+        self.codex.parent.mkdir()
+        self.session.close()
+        self.assertEqual(self.peers[5].recv(1), b"")
+
+    def test_only_chatgpt_oauth_is_saved(self):
+        self.start_profiles(claude=None, codex=b"")
+        self.codex.write_bytes(self.CODEX[:-1] + b',"OPENAI_API_KEY":"exclude","other":"exclude"}')
+        self.peers[5].sendall(b"\x01\x01")
+        self.session.close()
+        self.assertEqual(self.peers[5].recv(1024), frame(self.CODEX) + struct.pack("!I", claude_sync.COMPLETE))
+
+    def test_studio_refuses_symlinked_home(self):
+        self.codex.parent.parent.rmdir()
+        self.codex.parent.parent.symlink_to(self.shell)
+        self.start_profiles(claude=None)
+        self.assertFalse(self.codex.exists())
+        self.assertEqual(self.peers[5].recv(1), b"")

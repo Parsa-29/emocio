@@ -31,6 +31,7 @@
   <dialog id="upload-review" aria-labelledby="upload-title" aria-describedby="upload-summary upload-note">
     <h2 id="upload-title">Send these files to Linux?</h2>
     <p id="upload-summary"></p>
+    <label><input type="checkbox" id="upload-repair"> Resume an interrupted upload</label>
     <pre id="upload-files" tabindex="0" aria-label="Selected files"></pre>
     <p id="upload-note">Only send a reviewed folder from the migration tool. You’ll choose the project name and confirm the import in the terminal.</p>
     <div class="actions">
@@ -45,6 +46,7 @@
     </svg>Emocio <span id="mode">Encrypted Terminal</span></h1>
     <div id="status" role="status">Offline</div>
     <div class="actions">
+      <button id="snapshot-save" hidden>Save snapshot</button>
       <button id="upload" title="Select a plain export with up to 64 files and 256 KiB" hidden disabled>Upload reviewed folder</button>
       <button id="trust" title="Allow this private profile to connect after Linux restarts. Approve on Android." hidden disabled>Trust device</button>
       <button id="pair-again" hidden>Use QR</button>

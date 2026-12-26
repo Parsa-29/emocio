@@ -6,6 +6,43 @@ import tunnel
 HERE = Path(__file__).resolve().parent
 
 class RemoteTests(unittest.TestCase):
+    def invoke(self, mode, fail=''):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            (home / '.managed').touch()
+            script = (HERE / 'agent-session').read_text().split('case "$AC_AGENT/$AC_MODE" in')[1]
+            stub = """
+set -eu
+timeout() { shift; "$@"; }
+codex() {
+  echo "$*" >> "$HOME/actions"
+  if [ "$*" = "remote-control pair" ]; then echo TEST-ONLY; fi
+  if [ "$*" = "$FAIL" ]; then return 1; fi
+  return 0
+}
+case "$AC_AGENT/$AC_MODE" in"""
+            result = subprocess.run(['sh', '-c', stub + script.replace('exec codex', 'codex')],
+                env=dict(HOME=folder, AC_AGENT='codex', AC_MODE=mode, FAIL=fail, PATH='/usr/bin:/bin'),
+                capture_output=True)
+            actions = (home / 'actions').read_text().splitlines()
+            return result, actions, (home / '.managed').exists(), (home / '.pair-ready').exists()
+
+    def test_stop_failure_still_logs_out(self):
+        result, actions, managed, _ = self.invoke('logout', 'remote-control stop')
+        self.assertIn('logout', actions)
+        self.assertTrue(managed)
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_pair_code_never_in_terminal(self):
+        for failure in ('', 'remote-control pair'):
+            result, actions, managed, ready = self.invoke('pair', failure)
+            self.assertNotIn(b'TEST-ONLY', result.stdout + result.stderr)
+            self.assertEqual(ready, not failure)
+            self.assertEqual(managed, not failure)
+            if failure:
+                self.assertIn('remote-control stop', actions)
+
     def test_ephemeral_codex_without_mounting_codex_workspace(self):
         script = (HERE/'terminal.sh').read_text()
         self.assertIn('mount --bind /usr/local/bin/codex run/emocio/codex', script)

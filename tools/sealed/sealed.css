@@ -41,3 +41,5 @@
 #upload-review .actions { justify-content: end; }
 #upload-send { background: var(--mint); color: #0b1018; font-weight: 650; }
 #upload-send:hover { background: #97ffdf; }
+#upload-summary, #hint { overflow-wrap: anywhere; }
+#upload-repair { width: auto; height: auto; }

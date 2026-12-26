@@ -4,7 +4,6 @@ import base64
 import hashlib
 import json
 from pathlib import Path
-import re
 import tempfile
 import errno
 import os
@@ -18,6 +17,7 @@ import time
 import tty
 
 import claude_sync
+import project_sync
 
 
 HEADER = struct.Struct("!BI")
@@ -50,10 +50,23 @@ class Inbox:
                 raise ValueError()
             digest, total, offset = struct.unpack("!32sII", packet[:40])
             block = packet[40:]
-            if total > 393216 or offset + len(block) > total:
+            if not 0 < total <= 393216 or (offset != 0xffffffff and offset + len(block) > total):
                 raise ValueError()
             if (self.root / 'incoming').exists():
                 return b"Upload pending. Review or discard it first."
+            if offset == 0xffffffff:
+                # Repair probe. Trust only complete blocks matching the selected folder.
+                if len(block) != 32 * ((total + 11999) // 12000):
+                    raise ValueError()
+                resume = 0
+                if self.identity == (digest, total):
+                    for i in range(0, len(block), 32):
+                        chunk = self.data[resume:resume + 12000]
+                        if len(chunk) != 12000 or hashlib.sha256(chunk).digest() != block[i:i+32]:
+                            break
+                        resume += 12000
+                del self.data[resume:]
+                return f"\x1b]7718;{digest.hex()};{resume}\x07".encode()
             if offset == 0 and self.identity != (digest, total):
                 self.data.clear()
                 self.identity = (digest, total)
@@ -66,11 +79,11 @@ class Inbox:
             if len(self.data) != total:
                 return b""
             if hashlib.sha256(self.data).digest() != digest:
-                raise ValueError()
+                return b"Upload rejected. Reselect the folder and choose Resume to repair it."
             count = self.stage(json.loads(self.data.decode("utf-8")))
             self.data.clear()
             self.identity = None
-            return f"Ready: {count} files. Review with emocio inbox, then emocio receive NAME.".encode()
+            return f"Ready: {count} files. SHA-256 {digest.hex()}. Review with emocio inbox, then emocio receive NAME.".encode()
         except (ValueError, OSError, RecursionError):
             self.identity = None
             self.data.clear()
@@ -85,18 +98,14 @@ class Inbox:
                 if not isinstance(entry, list) or len(entry) != 2 or not all(isinstance(s,str) for s in entry):
                     raise ValueError()
                 path, encoded = entry
-                if (len(path) > 180 or path.lower() in seen or
-                        any(not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*', part)
-                            or part.endswith('.') or part.lower() in ('id_rsa','id_ed25519','node_modules','credentials.json')
-                            or part.lower().endswith(('.pem','.key','.p12','.pfx','.jks'))
-                            for part in path.split('/'))):
+                if path.lower() in seen:
                     raise ValueError()
                 seen.add(path.lower())
                 raw = base64.b64decode(encoded, validate=True)
                 size += len(raw)
                 if size > 262144 or b'\0' in raw or b'PRIVATE KEY-----' in raw:
                     raise ValueError()
-                raw.decode("utf-8")
+                project_sync.validate(path, raw)
                 dest = Path(stage) / path
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 with dest.open("xb") as stream:
@@ -126,6 +135,48 @@ def consume(buffer, master, pending, inbox=None, replies=None):
             if cols and rows:
                 termios.tcsetwinsize(master, (rows, cols))
         del buffer[:end]
+
+
+def private_frame(path=Path('/workspace/run/accodex/.pair-ready')):
+    """Consume a private tmpfs result once. Never inject into the PTY."""
+    import stat
+    try:
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+            path.unlink()
+            info = os.fstat(stream.fileno())
+            if stat.S_ISREG(info.st_mode) and info.st_nlink == 0 and 0 < info.st_size <= LIMIT:
+                data = stream.read(LIMIT + 1)
+                if len(data) == info.st_size:
+                    return HEADER.pack(4, len(data)) + data
+    except OSError:
+        pass
+    return b''
+
+
+def guest_jobs():
+    jobs = []
+    for item in os.listdir('/proc'):
+        if item.isdigit() and int(item) > 1:
+            with suppress(ProcessLookupError, FileNotFoundError):
+                if os.path.samefile('/proc/' + item + '/root', '/workspace'):
+                    jobs.append(int(item))
+    return jobs
+
+
+def quiesce(timeout=1.0):
+    """Stop detached chroot jobs and confirm exit before authorizing restore."""
+    deadline = time.monotonic() + timeout
+    try:
+        while jobs := guest_jobs():
+            for pid in jobs:
+                with suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGKILL)
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.02)
+        return True
+    except OSError:
+        return False
 
 
 def relay(serial, port, master, exited):
@@ -205,6 +256,8 @@ def relay(serial, port, master, exited):
                     return
                 to_android.extend(HEADER.pack(OUTPUT, len(chunk)))
                 to_android.extend(chunk)
+                if b'\n' in chunk:
+                    to_android.extend(private_frame())
             if master in writable:
                 del to_shell[:os.write(master, to_shell)]
         except BlockingIOError:
@@ -277,7 +330,7 @@ def run(serial, port):
             login(child)
         child.close()
         try:
-            claude_sync.start(cleanup)
+            claude_sync.start(cleanup, quiesce)
             parent.sendall(tunnel.start().encode("ascii") + b"\n")
             if parent.recv(1):
                 raise RuntimeError("terminal login failed")

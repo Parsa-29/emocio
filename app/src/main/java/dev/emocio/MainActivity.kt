@@ -662,11 +662,20 @@ class MainActivity : Activity() {
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).filterTouchesWhenObscured = true
     }
 
-    internal fun confirmClaude(status: ClaudeStatus, change: (Boolean) -> Unit): AlertDialog {
+    private val LoginProfile.agentName get() = if (this == LoginProfile.STUDIO_CODEX) "Codex" else "Claude"
+
+    internal fun confirmClaude(status: ClaudeStatus, profile: LoginProfile = LoginProfile.SHELL,
+                              change: (Boolean) -> Unit): AlertDialog {
         val enable = status == ClaudeStatus.OFF
+        val shell = profile == LoginProfile.SHELL
+        val title = if (shell) getString(if (enable) R.string.claude_enable_title else R.string.claude_delete_title)
+            else getString(if (enable) R.string.studio_login_enable else R.string.studio_login_delete, profile.agentName)
+        val message = if (shell) {
+            if (enable) R.string.claude_warning else R.string.claude_forget
+        } else if (enable) R.string.studio_login_warning else R.string.studio_login_forget
         val dialog = AlertDialog.Builder(this)
-            .setTitle(if (enable) R.string.claude_enable_title else R.string.claude_delete_title)
-            .setMessage(if (enable) R.string.claude_warning else R.string.claude_forget)
+            .setTitle(title)
+            .setMessage(message)
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(if (enable) R.string.claude_enable else R.string.claude_delete) { current, _ ->
                 if (current === claudeDialog && claudeDialog?.isShowing == true && !changingClaude &&
@@ -675,14 +684,17 @@ class MainActivity : Activity() {
         claudeDialog = dialog
         dialog.setOnDismissListener { if (claudeDialog === dialog) claudeDialog = null }
         dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).filterTouchesWhenObscured = true
         return dialog
     }
 
-    private inner class ClaudeSetting(body: LinearLayout) {
+    private inner class LoginSetting(body: LinearLayout, private val profile: LoginProfile) {
+        private val shell = profile == LoginProfile.SHELL
+        private val checking = if (shell) R.string.claude_pending else R.string.studio_login_pending
         private var status: ClaudeStatus? = null
-        private val button = body.action(R.string.claude_pending, primary = false, compact = true) {
+        private val button = body.action(checking, primary = false, compact = true) {
             if (!changingClaude && !LocalRuntime.state.serviceActive && claudeDialog == null) {
-                status?.let { confirmClaude(it, ::refresh) }
+                status?.let { confirmClaude(it, profile, ::refresh) }
             }
         }
 
@@ -695,25 +707,27 @@ class MainActivity : Activity() {
         private fun refresh(enable: Boolean? = null) {
             if (enable != null) changingClaude = true
             button.isEnabled = false
-            button.setText(R.string.claude_pending)
+            button.setText(checking)
             val app = applicationContext
             worker.execute {
-                val success = enable == null || ClaudeVault.configure(app, enable)
-                val result = ClaudeVault.status(app)
+                val success = enable == null || ClaudeVault.configure(app, enable, profile)
+                val result = ClaudeVault.status(app, profile)
                 runOnUiThread {
                     if (enable != null) changingClaude = false
                     if (isDestroyed || isFinishing || button.parent == null) return@runOnUiThread
                     status = result
-                    button.setText(when (result) {
-                        ClaudeStatus.OFF -> R.string.claude_off
-                        ClaudeStatus.EMPTY -> R.string.claude_empty
-                        ClaudeStatus.SAVED -> R.string.claude_saved
-                        ClaudeStatus.ERROR -> R.string.claude_error
-                    })
+                    val label = when (result) {
+                        ClaudeStatus.OFF -> if (shell) R.string.claude_off else R.string.studio_login_off
+                        ClaudeStatus.EMPTY -> if (shell) R.string.claude_empty else R.string.studio_login_empty
+                        ClaudeStatus.SAVED -> if (shell) R.string.claude_saved else R.string.studio_login_saved
+                        ClaudeStatus.ERROR -> if (shell) R.string.claude_error else R.string.studio_login_error
+                    }
+                    button.text = if (shell) getString(label) else getString(label, profile.agentName)
                     button.setTextColor(if (result == ClaudeStatus.ERROR) ALERT else MINT)
                     button.isEnabled = true
                     if (!success) android.widget.Toast.makeText(this@MainActivity,
-                        R.string.claude_failed, android.widget.Toast.LENGTH_LONG).show()
+                        if (shell) R.string.claude_failed else R.string.studio_login_failed,
+                        android.widget.Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -949,7 +963,7 @@ class MainActivity : Activity() {
             if (idle || (failed && !state.terminal)) {
                 body.label(getString(R.string.shell_details), 14, GRAY, top = 12)
                 body.action(R.string.shell_start, 12) { startMode(true) }
-                ClaudeSetting(body)
+                LoginProfile.entries.forEach { LoginSetting(body, it) }
             }
             when {
                 idle -> {
@@ -970,7 +984,7 @@ class MainActivity : Activity() {
                     if (reason.isNotEmpty()) body.label(reason, 14, GRAY, top = 12)
                     body.action(R.string.local_retry, 18) { startMode(state.terminal) }
                     if (state.terminal) {
-                        ClaudeSetting(body)
+                        LoginProfile.entries.forEach { LoginSetting(body, it) }
                         body.action(R.string.local_start, 10, primary = false, click = ::startLinux)
                     }
                 }

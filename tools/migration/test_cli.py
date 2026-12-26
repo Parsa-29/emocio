@@ -182,6 +182,11 @@ class Migration(unittest.TestCase):
         hook.chmod(0o700)
         git(self.project, "config", "core.fsmonitor", str(hook))
         digest = self.export("--git-state", "--file", "gone", "--file", "removed", "--file", "chosen")
+        info = self.cli("export", self.project, self.root / "plain", "--plain", "--compare-git",
+                        "--file", "source.py")
+        self.assertEqual(info["git_hashes"]["source.py"], {
+            layer: hashlib.sha256(value).hexdigest() for layer, value in
+            (("head", b"version = 1\n"), ("index", b"stage"), ("work", b"working"))})
         self.assertFalse(marker.exists())
         self.assertNotIn(b"fixture-private", self.archive.read_bytes())
         self.cli("import", self.archive, self.out, "--sha256", digest)

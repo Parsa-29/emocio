@@ -12,6 +12,23 @@ class ClaudeChannelTest {
         .putInt(payload.size).put(payload).array()
     private val dummy = "fixture-not-a-real-login".toByteArray()
 
+    @Test fun shellAndStudioProfilesHaveIndependentChannelsAndRecords() {
+        val profiles = LoginProfile.entries
+        assertEquals(listOf(3, 4, 5), profiles.map { it.port })
+        assertEquals(listOf('C', 'A', 'X'), profiles.map { it.hello })
+        assertEquals("auth.sock", LoginProfile.SHELL.socket)
+        assertEquals("claude", LoginProfile.SHELL.id)
+        assertEquals(profiles.size, profiles.distinctBy { it.socket }.size)
+        val k = key()
+        for (owner in profiles) {
+            val encrypted = ClaudeEnvelope.seal(k, dummy, owner)
+            assertArrayEquals(dummy, ClaudeEnvelope.open(k, encrypted, owner))
+            for (other in profiles - owner) {
+                assertThrows(Exception::class.java) { ClaudeEnvelope.open(k, encrypted, other) }
+            }
+        }
+    }
+
     @Test fun authenticatedEnvelopeIsRandomizedAndBoundToTheKey() {
         val k = key()
         val a = ClaudeEnvelope.seal(k, dummy)

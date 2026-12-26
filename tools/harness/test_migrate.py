@@ -128,6 +128,36 @@ class HarnessTests(unittest.TestCase):
         self.assertIn("API_KEY", str(report))
         self.assertTrue(all(row["status"] == "sign-in required" for row in report["integrations"]))
 
+    def test_scan_lists_portable_text_and_incompatible_servers_before_staging(self):
+        self.put(self.mac, ".agents/skills/example/SKILL.md", "description")
+        self.put(self.mac, ".codex/config.toml",
+                 '[mcp_servers.apple]\ncommand = "/opt/homebrew/bin/node"\n'
+                 'env_vars = [{ name = "API_KEY", source = "remote" }]\n'
+                 'args = ["SYNTHETIC_VALUE"]\n')
+        report = self.call("scan", self.mac)
+        self.assertEqual(report["portable"], {".agents/skills/example/SKILL.md": "skill"})
+        item, = report["integrations"]
+        self.assertEqual(item["status"], "incompatible with Linux")
+        self.assertFalse(item["enabled"])
+        self.assertEqual(item["environment"], ["API_KEY"])
+        self.assertNotIn("/opt/homebrew", str(report))
+
+    def test_check_requires_exact_bytes_and_shared_guest_access(self):
+        self.put(self.mac, "AGENTS.md", "reviewed")
+        self.call("stage", self.mac, self.stage)
+        check = ("check", self.stage, self.linux)
+        self.call(*check, status=1)
+        self.apply(*self.load)
+        self.assertEqual(self.call(*check)["verified"], ["AGENTS.md"])
+        target = self.linux / "AGENTS.md"
+        with patch.object(migrate, "SHARED_PROJECT", True):
+            self.linux.chmod(0o770)
+            self.call(*check, status=1)
+            target.chmod(0o660)
+            self.assertTrue(self.call(*check)["shared_group"])
+            target.write_text("changed")
+            self.call(*check, status=1)
+
     def test_per_integration_authorization_probe_and_revocation(self):
         class Adapter:
             active = set()

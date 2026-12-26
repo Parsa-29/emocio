@@ -300,7 +300,7 @@
     trust.title = trusted ? 'Forget this profile locally. Revoke access on Android to remove the device.' :
       'Allow this private profile to reconnect after Linux restarts. Approve on Android.';
     stop.disabled = !live;
-    if (!live) clearUpload();
+    if (!live) { clearUpload(); clearSnapshot(); }
     upload.hidden = !lab;
     upload.disabled = !lab || !live || !!handoff;
     const saved = !!access?.saved;
@@ -652,7 +652,65 @@
     return { bytes, hash, size, names: entries.map(row => row.path) };
   }
 
+  const hex = bytes => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+
+  // OSC records are untrusted terminal output. Only live lab sessions may offer
+  // a bounded JSON download. Never execute a record, paste it or save automatically.
+  const saveSnapshot = byId('snapshot-save');
+  let snapshot;
+  function clearSnapshot() {
+    snapshot = undefined;
+    saveSnapshot.hidden = true;
+  }
+
+  async function receiveSnapshot(value, session) {
+    if (!session || keys.disabled) return;
+    clearSnapshot();
+    try {
+      if (value.length > 393216 + 65 || !/^[a-f0-9]{64};/.test(value)) return;
+      const wire = value.slice(65);
+      const hash = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(wire))));
+      if (hash !== value.slice(0, 64) || session !== active || keys.disabled) return;
+      const rows = JSON.parse(wire);
+      if (!Array.isArray(rows) || rows.length > 64 || JSON.stringify(rows) !== wire) return;
+      const decoder = new TextDecoder('utf-8', { fatal: true });
+      selection(rows.map(row => {
+        if (!Array.isArray(row) || row.length !== 2 || typeof row[0] !== 'string' ||
+            (row[1] !== null && typeof row[1] !== 'string')) throw new Error();
+        const data = Uint8Array.from(atob(row[1] ?? ''), c => c.charCodeAt(0));
+        const text = decoder.decode(data);
+        if (text.includes('\0') || credential.test(text)) throw new Error();
+        return { webkitRelativePath: 'snapshot/' + row[0], size: data.length };
+      }));
+      snapshot = wire;
+      saveSnapshot.hidden = false;
+      byId('hint').textContent = 'Review the snapshot hash before saving · SHA-256 ' + hash;
+    } catch { /* Unrecognized terminal data never enables a download. */ }
+  }
+
+  async function resumeOffset(current) {
+    const { bytes, hash } = current;
+    const probe = new Uint8Array(40 + 32 * Math.ceil(bytes.length / 12000));
+    const view = new DataView(probe.buffer);
+    probe.set(hash);
+    view.setUint32(32, bytes.length);
+    view.setUint32(36, 0xffffffff);
+    for (let pos = 0; pos < bytes.length; pos += 12000) {
+      const block = bytes.subarray(pos, pos + 12000);
+      probe.set(new Uint8Array(await crypto.subtle.digest('SHA-256', block)), 40 + (pos / 12000) * 32);
+    }
+    if (handoff !== current || current.session !== active) return null;
+    const result = new Promise(resolve => {
+      const timeout = setTimeout(() => resolve(null), 10000);
+      current.resume = offset => { clearTimeout(timeout); resolve(offset); };
+    });
+    await send(6, probe);
+    return result;
+  }
+
   function clearUpload() {
+    handoff?.resume?.(null);
+    byId('upload-repair').checked = false;
     picking = handoff = null;
     picker.value = '';
     if (review.open) review.close();
@@ -661,6 +719,28 @@
   }
 
   if (lab) {
+    term.parser.registerOscHandler(7717, async value => {
+      await receiveSnapshot(value, active);
+      return true;
+    });
+    term.parser.registerOscHandler(7718, value => {
+      const current = handoff;
+      const match = /^([0-9a-f]{64});([0-9]{1,6})$/.exec(value);
+      if (match && current?.resume && current.session === active && match[1] === hex(current.hash)) {
+        const offset = Number(match[2]);
+        if (offset % 12000 === 0 && offset < current.bytes.length) current.resume(offset);
+      }
+      return true;
+    });
+    saveSnapshot.onclick = () => {
+      if (!snapshot || !active || keys.disabled) return;
+      const link = document.createElement('a');
+      link.download = 'emocio-snapshot.json';
+      link.href = URL.createObjectURL(new Blob([snapshot], { type: 'application/json' }));
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+      clearSnapshot();
+    };
     upload.onclick = () => {
       if (!active || upload.disabled) return;
       picking = active;
@@ -679,7 +759,7 @@
         if (current !== handoff || session !== active) return;
         Object.assign(current, result);
         byId('upload-files').textContent = result.names.join('\n');
-        byId('upload-summary').textContent = result.names.length + ' selected · ' + result.size + ' bytes';
+        byId('upload-summary').textContent = result.names.length + ' selected · ' + result.size + ' bytes · SHA-256 ' + hex(result.hash);
         review.showModal();
       } catch {
         if (current !== handoff) return;
@@ -694,7 +774,16 @@
       review.close();
       const { hash, bytes, session } = current;
       const hint = byId('hint');
-      for (let offset = 0; offset < bytes.length; offset += 12000) {
+      const repair = byId('upload-repair').checked;
+      if (repair) hint.textContent = 'Checking saved chunks…';
+      const start = repair ? await resumeOffset(current) : 0;
+      if (current !== handoff || session !== active || keys.disabled) return;
+      if (start === null) {
+        clearUpload();
+        hint.textContent = 'No repair response. Check emocio inbox before uploading again.';
+        return;
+      }
+      for (let offset = start; offset < bytes.length; offset += 12000) {
         const data = bytes.subarray(offset, offset + 12000);
         const chunk = new Uint8Array(40 + data.length);
         const header = new DataView(chunk.buffer);

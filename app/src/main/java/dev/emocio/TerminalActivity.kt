@@ -53,11 +53,12 @@ private val panel = Color.rgb(18, 28, 40)
 private val ink = Color.rgb(11, 16, 24)
 
 internal enum class StudioAction {
-    STATUS, LOGIN, LOGOUT, RUN, REMOTE, SETUP, LIST, WHERE, NEW, USE, WORKTREE, CLONE, RECEIVE, PLAN, TOOLS, SPACE, DIFF;
+    STATUS, LOGIN, LOGOUT, RUN, REMOTE, PAIR, UNPAIR, SETUP, LIST, WHERE, NEW, USE, WORKTREE, CLONE, RECEIVE, PLAN, TOOLS, SPACE, DIFF;
 
     fun command(argument: String = ""): String? {
         val valid = when (this) {
             NEW, USE, WORKTREE, RECEIVE -> safeName.matches(argument)
+            PAIR, UNPAIR -> argument == "codex"
             CLONE -> argument.split('/').let { it.size == 2 && it.all(safeName::matches) }
             LOGIN, LOGOUT, STATUS, RUN, REMOTE -> argument == "claude" || argument == "codex"
             else -> argument.isEmpty()
@@ -102,6 +103,8 @@ internal class StudioPalette(private val host: Activity, private val send: (Stri
         StudioAction.TOOLS -> R.string.studio_tools
         StudioAction.SPACE -> R.string.studio_space
         StudioAction.DIFF -> R.string.studio_diff
+        StudioAction.PAIR -> R.string.studio_pair
+        StudioAction.UNPAIR -> R.string.studio_unpair
         StudioAction.SETUP -> R.string.studio_setup
         StudioAction.WORKTREE -> R.string.studio_worktree
         StudioAction.LOGOUT -> R.string.studio_logout
@@ -128,7 +131,7 @@ internal class StudioPalette(private val host: Activity, private val send: (Stri
 
     private fun agent(codex: Boolean) {
         val actions = listOf(StudioAction.STATUS, StudioAction.LOGIN, StudioAction.RUN, StudioAction.REMOTE, StudioAction.LOGOUT) +
-            if (codex) emptyList() else listOf(StudioAction.SETUP)
+            if (codex) listOf(StudioAction.PAIR, StudioAction.UNPAIR) else listOf(StudioAction.SETUP)
         val options = actions.map { host.getString(label(it)) }.toTypedArray()
         show(AlertDialog.Builder(host).setTitle(if (codex) "Codex" else "Claude Code").setItems(options) { _, index ->
             val action = actions[index]
@@ -187,6 +190,26 @@ class TerminalActivity : Activity() {
     private var replaying = false
     private val output: (ByteArray) -> Unit = { bytes ->
         screen?.send((if (replaying) "R" else "O") + Base64.encodeToString(bytes, Base64.NO_WRAP))
+    }
+
+    private fun showPrivateOutput(bytes: ByteArray) {
+        if (!attached || !hasWindowFocus() || isFinishing) return
+        val message = bytes.decodeToString().filter { it == '\n' || it in ' '..'~' }
+        val box = AlertDialog.Builder(this)
+            .setTitle(R.string.studio_pair)
+            .setMessage(message)
+            .setPositiveButton(android.R.string.ok, null)
+            .create()
+        box.window?.addFlags(FLAG_SECURE)
+        dialog?.dismiss()
+        dialog = box
+        val expire = Runnable { box.dismiss() }
+        box.setOnDismissListener {
+            holder.removeCallbacks(expire)
+            if (dialog === box) dialog = null
+        }
+        box.show()
+        holder.postDelayed(expire, 90_000)
     }
 
     override fun attachBaseContext(base: Context) {
@@ -352,7 +375,7 @@ class TerminalActivity : Activity() {
                     // The service replays one bounded snapshot synchronously on attach.
                     attached = true
                     replaying = true
-                    TerminalIO.attach(output)
+                    TerminalIO.attach(output, ::showPrivateOutput)
                     replaying = false
                 }
                 TerminalIO.resize(cols, rows)

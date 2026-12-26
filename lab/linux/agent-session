@@ -15,7 +15,34 @@ case "$AC_AGENT/$AC_MODE" in
     claude/status) exec claude auth status;;
     codex/login) exec codex login --device-auth;;
     claude/login) exec claude auth login;;
-    codex/logout) exec codex logout;;
+    codex/logout)
+        failed=0
+        if [ -f "$HOME/.managed" ]; then
+            if timeout 6 codex remote-control stop; then rm -f "$HOME/.managed"
+            else
+                echo 'Daemon stop failed. Stop Linux and revoke remote access from ChatGPT.'
+                failed=1
+            fi
+        fi
+        rm -f "$HOME/.pair-ready"
+        codex logout
+        exit "$failed";;
+    codex/pair)
+        codex login status >/dev/null 2>&1 || { echo 'Run emocio login codex first'; exit 1; }
+        private=$(mktemp "$HOME/.pair.XXXXXX")
+        trap 'exit 1' HUP INT TERM
+        trap 'rm -f "$private"; codex remote-control stop && rm -f "$HOME/.managed"' EXIT
+        touch "$HOME/.managed"
+        codex remote-control start
+        NO_COLOR=1 codex remote-control pair >"$private" 2>&1 || { echo 'Pairing failed'; exit 1; }
+        [ -s "$private" ]
+        mv -f "$private" "$HOME/.pair-ready"
+        trap - EXIT HUP INT TERM
+        echo 'See Android for pairing. Stop with emocio unpair codex';;
+    codex/unpair)
+        rm -f "$HOME/.pair-ready"
+        codex remote-control stop
+        rm -f "$HOME/.managed";;
     claude/logout) exec claude auth logout;;
     codex/remote)
         codex login status >/dev/null 2>&1 || { echo 'Run emocio login codex first'; exit 1; }
@@ -23,6 +50,6 @@ case "$AC_AGENT/$AC_MODE" in
     claude/remote)
         claude auth status >/dev/null 2>&1 || { echo 'Run emocio login claude first'; exit 1; }
         exec claude remote-control;;
-    codex/run|claude/run) exec "$AC_AGENT";;
+    codex/run|claude/run) exec python3 -I -S -B /run/emocio/mcp.py run "$AC_AGENT";;
     *) exit 1;;
 esac

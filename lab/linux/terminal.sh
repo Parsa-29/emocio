@@ -59,7 +59,7 @@ mount --bind /usr/lib/python3.12 run/python/lib/python3.12
 mount -o remount,bind,ro run/python/lib/python3.12
 cp -L /usr/bin/python3.12 run/python/bin/
 cp -L /usr/lib/libpython3.12.so.1.0 run/python/lib/
-cp /opt/project-user.py /opt/harness.py run/emocio/
+cp /opt/mcp.py /opt/container_check.py /opt/project_sync.py /opt/project-user.py /opt/harness.py run/emocio/
 cat > run/emocio/python3 <<'PY'
 #!/bin/sh
 if [ -x /usr/bin/python3 ]; then exec /usr/bin/python3 "$@"; fi
@@ -94,16 +94,26 @@ chroot /workspace /bin/sh -ec '
         mkdir -m 700 "/run/$u"
         chown "$u":acwork "/run/$u"
     done
+    mkdir -m 750 /run/acmcp
+    chown acproject:acwork /run/acmcp
 '
+if [ ! -e projects/.active ] && [ ! -e projects/starter ]; then
+    chroot /workspace /bin/sh -c 'export PATH=/run/emocio:/usr/bin:/bin:/usr/sbin:/sbin; exec /run/emocio/emocio prepare' >/dev/null
+fi
 cat > etc/profile.d/emocio-tools.sh <<'PROFILE'
 export PATH="/run/emocio:$PATH"
 export CODEX_HOME=/run/codex
+printf "%s\\n" "Studio: emocio help  |  Project: $(emocio where 2>/dev/null || echo none)"
 PROFILE
 cd /
 stage=terminal
+python3 -I -B -S /opt/container_check.py server </dev/null >/dev/null 2>&1 &
+checker=$!
 # Keep the relay policy private to this guest. The credential port is separate from the PTY.
 python3 -B -S -c 'import sys; sys.path.insert(0, "/opt"); import tunnel, terminal; tunnel.ALLOWED = tunnel.TERMINAL; terminal.main()'
 stage=terminal-shutdown
+kill "$checker" 2>/dev/null || true
+wait "$checker" 2>/dev/null || true
 # Close only remaining jobs rooted in this terminal before unmounting.
 python3 -I -S -c 'import os,signal
 for item in os.listdir("/proc"):

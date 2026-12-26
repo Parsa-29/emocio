@@ -48,3 +48,34 @@ class UploadTest(unittest.TestCase):
             result=self.box.chunk(frame(body(contents=raw)))
             self.assertIn(b'rejected',result)
             self.assertNotIn(raw,result)
+
+    def test_repair_only_damaged_and_missing_blocks(self):
+        data = body(contents=b'a' * 21000)
+        first = frame(data, 0, 12000)
+        self.assertFalse(self.box.chunk(first))
+        self.assertFalse(self.box.chunk(frame(data, 12000, 24000)[:-1]+b'!'))
+        request = first[:36] + b'\xff'*4 + b''.join(
+            hashlib.sha256(data[i:i+12000]).digest() for i in range(0,len(data),12000))
+        self.assertEqual(self.box.chunk(request), b'\x1b]7718;'+hashlib.sha256(data).hexdigest().encode()+b';12000\x07')
+        self.assertFalse(self.box.chunk(frame(data,12000,24000)))
+        self.assertIn(b'Ready', self.box.chunk(frame(data,24000)))
+
+    def test_snapshot_blocks_secrets_and_links(self):
+        import subprocess, sys
+        (self.root/'bad').write_text('token=fixture-private')
+        (self.root/'link').symlink_to('bad')
+        for path in ['bad','link','.env','../a','credentials.json','cookies.txt']:
+            result = subprocess.run([sys.executable,'-I','-B',Path(__file__).with_name('project_sync.py').resolve(),
+                                     path,'--confirm'],cwd=self.root,capture_output=True)
+            self.assertEqual(result.returncode,1)
+            self.assertFalse(result.stdout)
+            self.assertNotIn(b'fixture-private',result.stderr)
+
+    def test_completed_but_corrupt_upload_preserves_verified_prefix(self):
+        data = body(contents=b'x' * 12000)
+        self.assertFalse(self.box.chunk(frame(data,0,12000)))
+        self.assertIn(b'rejected', self.box.chunk(frame(data,12000)[:-1]+b'!'))
+        request = frame(data)[:36] + b'\xff'*4 + b''.join(
+            hashlib.sha256(data[i:i+12000]).digest() for i in range(0,len(data),12000))
+        self.assertTrue(self.box.chunk(request).endswith(b';12000\x07'))
+        self.assertIn(b'Ready', self.box.chunk(frame(data,12000)))

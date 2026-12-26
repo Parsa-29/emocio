@@ -7,6 +7,41 @@ import java.security.KeyStore
 import java.io.File
 
 class ClaudeVaultAndroidTest {
+    @Test fun studioProfilesRequireIndependentConsentAndFinalCheckpoints() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        check(context.packageName.endsWith(".uitest"))
+        val a = LoginProfile.STUDIO_CLAUDE
+        val b = LoginProfile.STUDIO_CODEX
+        val fake = "emocio-test-only".toByteArray()
+        for (profile in LoginProfile.entries) assertEquals(ClaudeStatus.OFF, ClaudeVault.status(context, profile))
+        try {
+            assertTrue(ClaudeVault.configure(context, true, a))
+            assertNull(ClaudeVault.begin(context, b))
+            assertTrue(ClaudeVault.configure(context, true, b))
+            for (profile in listOf(a, b)) {
+                assertTrue(ClaudeVault.begin(context, profile)!!.isEmpty())
+                assertTrue(ClaudeVault.store(context, fake, profile))
+                assertNull(ClaudeVault.load(context, profile))
+            }
+            // Only Codex sent a clean final checkpoint.
+            assertTrue(ClaudeVault.finish(context, b))
+            assertNull(ClaudeVault.begin(context, a))
+            assertEquals(ClaudeStatus.ERROR, ClaudeVault.status(context, a))
+            assertTrue(ClaudeVault.configure(context, false, a))
+            assertArrayEquals(fake, ClaudeVault.begin(context, b))
+            assertTrue(ClaudeVault.store(context, byteArrayOf(), b))
+            assertTrue(ClaudeVault.finish(context, b))
+            assertEquals(ClaudeStatus.EMPTY, ClaudeVault.status(context, b))
+            val record = File(context.noBackupFilesDir, "studio-codex.v1")
+            record.writeBytes(record.readBytes().dropLast(1).toByteArray())
+            assertNull(ClaudeVault.begin(context, b))
+            assertEquals(ClaudeStatus.ERROR, ClaudeVault.status(context, b))
+            assertEquals(ClaudeStatus.OFF, ClaudeVault.status(context))
+        } finally {
+            for (profile in listOf(a, b)) assertTrue(ClaudeVault.configure(context, false, profile))
+        }
+    }
+
     @Test fun optInReopenLogoutCorruptionAndForget() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         check(context.packageName.endsWith(".uitest"))

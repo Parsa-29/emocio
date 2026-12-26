@@ -99,7 +99,7 @@ function page({ href = link, storage = new Map(), streamStatus = [], sendStatus 
     },
   };
   const context = {
-    ...primitives, URL, AbortController, AbortSignal, indexedDB,
+    ...primitives, URL, Blob, AbortController, AbortSignal, indexedDB,
     setTimeout(fn, ms) {
       if (ms === 900) return setTimeout(fn, 1);
       timeouts.set(fn, ms);
@@ -115,7 +115,12 @@ function page({ href = link, storage = new Map(), streamStatus = [], sendStatus 
       if (event === 'pagehide') p.hide = fn;
       if (event === 'hashchange') p.navigate = url => { context.location.href = p.href = url; fn(); };
     },
-    document: { getElementById: el, readyState: loading ? 'loading' : 'complete',
+    document: { getElementById: el,
+      createElement(tag) {
+        assert.equal(tag, 'a');
+        return { click() { p.download = { href: this.href, name: this.download }; } };
+      },
+      readyState: loading ? 'loading' : 'complete',
       addEventListener(event, fn) { if (event === 'DOMContentLoaded') p.loaded = fn; } },
     sessionStorage: { getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v),
       removeItem: k => storage.delete(k) },
@@ -930,4 +935,45 @@ test('hosted origin never exposes an upload handler', async () => {
   assert.equal(p.el('upload').onclick, undefined);
   assert.equal(p.el('upload-folder').onchange, undefined);
   assert.equal(p.el('upload-send').onclick, undefined);
+});
+
+test('snapshot requires a live lab session, verified bytes and a manual save', async () => {
+  const p = await uploadPage();
+  const raw = '[["a","YQ=="]]';
+  const hash = createHash('sha256').update(raw).digest('hex');
+  const frame = '\x1b]7717;' + hash + ';' + raw + '\x07';
+  p.stream.enqueue(p.output(1, 3, frame.replace('YQ', 'Yw')));
+  await wait(30);
+  assert.ok(p.el('snapshot-save').hidden);
+  p.stream.enqueue(p.output(2, 3, frame.slice(0,20)));
+  p.stream.enqueue(p.output(3, 3, frame.slice(20)));
+  await until(() => p.el('snapshot-save').hidden === false);
+  assert.equal(p.sends().length, 2);
+  assert.equal(p.download, undefined);
+  p.el('snapshot-save').onclick();
+  assert.equal(p.download.name, 'emocio-snapshot.json');
+  assert.equal(await (await fetch(p.download.href)).text(), raw);
+  URL.revokeObjectURL(p.download.href);
+  assert.ok(p.el('snapshot-save').hidden);
+  p.stream.enqueue(p.output(4, 3, frame));
+  await until(() => p.el('snapshot-save').hidden === false);
+  await p.el('stop').onclick();
+  assert.ok(p.el('snapshot-save').hidden);
+  const q = await uploadPage({ href: link.replace(origin, hostedUI), target: hostedRelay });
+  assert.equal(q.el('snapshot-save').onclick, undefined);
+});
+
+test('repair requests only the suffix after the last verified chunk', async () => {
+  const p = await uploadPage();
+  await p.select([selected('dir/a','x'.repeat(13000))]);
+  p.el('upload-repair').checked = true;
+  const sending = p.el('upload-send').onclick();
+  await until(() => p.sends().length > 2);
+  const probe = packet(p.client(),'input',2,p.sends()[2].body);
+  assert.equal(probe.readUInt32BE(37), 0xffffffff);
+  const digest = probe.subarray(1,33).toString('hex');
+  p.stream.enqueue(p.output(1, 3, '\x1b]7718;' + digest + ';12000\x07'));
+  await sending;
+  assert.equal(p.sends().length,4);
+  assert.equal(packet(p.client(),'input',3,p.sends()[3].body).readUInt32BE(37),12000);
 });

@@ -89,6 +89,7 @@ def packageRuntime = tasks.register('packageRuntime', Exec) {
     })
     inputs.file(rootProject.file('lab/checkout/shipping.py'))
     inputs.file(rootProject.file('tools/harness/migrate.py'))
+    inputs.file(rootProject.file('tools/emocio-mcp/mcp.py'))
     outputs.dir(rootProject.file('build/one-tap'))
     commandLine 'python3', '-B', 'lab/linux/package_runtime.py'
     if (gradle.startParameter.offline) args '--offline'

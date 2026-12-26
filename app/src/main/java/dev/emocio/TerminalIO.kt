@@ -27,6 +27,12 @@ internal object TerminalFrame {
         return payload(input)
     }
 
+    fun guest(input: DataInputStream): Pair<Int, ByteArray> {
+        val kind = input.readUnsignedByte()
+        if (kind !in 3..4) throw IOException("Invalid guest frame")
+        return kind to payload(input)
+    }
+
     fun readClient(input: DataInputStream, kind: Int = input.readUnsignedByte()): Pair<Int, ByteArray> {
         if (kind !in 1..2) throw IOException("Invalid client frame")
         val data = payload(input)
@@ -59,6 +65,7 @@ internal object TerminalIO {
     private var web: WebEndpoint? = null
     private var active: TerminalSink? = null
     private var listener: ((ByteArray) -> Unit)? = null
+    private var privateListener: ((ByteArray) -> Unit)? = null
     private val history = ArrayDeque<ByteArray>()
     private var size = 0
 
@@ -84,11 +91,20 @@ internal object TerminalIO {
         disableWeb()
         active = connection
         listener = null
+        privateListener = null
         history.clear()
         size = 0
     }
 
-    fun receive(connection: TerminalSink, bytes: ByteArray) {
+    fun receive(connection: TerminalSink, bytes: ByteArray, kind: Int = 3) {
+        if (kind != 3) {
+            try {
+                if (kind == 4 && connection === active && web == null) privateListener?.invoke(bytes)
+            } finally {
+                bytes.fill(0)
+            }
+            return
+        }
         if (connection !== active) return
         web?.output(bytes)
         history.addLast(bytes)
@@ -97,8 +113,9 @@ internal object TerminalIO {
         listener?.invoke(bytes)
     }
 
-    fun attach(callback: (ByteArray) -> Unit) {
+    fun attach(callback: (ByteArray) -> Unit, privateOutput: ((ByteArray) -> Unit)? = null) {
         listener = callback
+        privateListener = privateOutput
         if (size == 0) return
         val buffer = ByteBuffer.allocate(size)
         history.forEach { buffer.put(it) }
@@ -106,7 +123,10 @@ internal object TerminalIO {
     }
 
     fun detach(callback: (ByteArray) -> Unit) {
-        if (listener == callback) listener = null
+        if (listener == callback) {
+            listener = null
+            privateListener = null
+        }
     }
 
     fun write(data: ByteArray) {
@@ -160,11 +180,11 @@ internal class TerminalConnection(private val path: File, private val disconnect
                     }
                     val input = DataInputStream(endpoint.inputStream.buffered())
                     while (!closed.get()) {
-                        val bytes = TerminalFrame.read(input)
+                        val (kind, bytes) = TerminalFrame.guest(input)
                         pending.acquire()
                         main.post {
                             try {
-                                TerminalIO.receive(this, bytes)
+                                TerminalIO.receive(this, bytes, kind)
                             } finally {
                                 pending.release()
                             }

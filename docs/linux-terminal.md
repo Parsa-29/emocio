@@ -6,7 +6,7 @@ In the emulator lab, [Always-on](sealed-relay.md#always-on) starts only the term
 
 ## Studio accounts
 
-[Agent Studio](studio.md) mounts only the bundled Codex executable into the terminal. It also makes Git and Python available. Both agents can edit the same project under /projects using distinct unprivileged users. Their homes under /run are temporary. The following Remember Claude login instructions refer to the original shell's Claude profile only. Project folders and installed packages are persistent. These accounts share a Unix group and are suitable for trusted projects only.
+[Agent Studio](studio.md) mounts only the bundled Codex executable into the terminal. It also makes Git and Python available. Both agents can edit the same project under /projects using distinct unprivileged users. Their homes under /run are temporary. Optional [Studio login settings](remote-workflows.md) restore selected OAuth records after a clean shutdown. The following Remember Claude login instructions refer to the original shell's Claude profile only. Project folders and installed packages are persistent. These accounts share a Unix group and are suitable for trusted projects only.
 
 ## First run
 
