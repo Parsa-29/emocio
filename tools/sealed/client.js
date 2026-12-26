@@ -33,6 +33,7 @@
   const screen = byId('screen');
   const keys = byId('keys');
   const reconnect = byId('reconnect');
+  const cancelRetry = byId('cancel-retry');
   const remember = byId('remember');
   const trust = byId('trust');
   const pairAgain = byId('pair-again');
@@ -40,7 +41,7 @@
   const stop = byId('stop');
   const status = byId('status');
   const encoder = new TextEncoder();
-  let active, access, saving = false, expiryTimer;
+  let active, access, recovery, saving = false, expiryTimer;
 
   function parseLink(text) {
     if (!text.startsWith(ui)) throw new ProtocolError();
@@ -279,14 +280,17 @@
     const live = label === 'Connected';
     status.textContent = label;
     status.dataset.live = String(live);
+    status.dataset.alwaysOn = String(live && !!active?.alwaysOn);
+    cancelRetry.hidden = !recovery;
+    reconnect.hidden = !!recovery;
     const prefix = trusted ? fingerprint(trusted.digest) + ' · ' : '';
     byId('hint').textContent = message.startsWith(prefix) ? message : prefix + message;
     screen.inert = keys.disabled = !live;
-    reconnect.disabled = !(access?.token || access?.saved || trusted) || !!active || label === 'Stopping' || saving;
-    pairAgain.hidden = !trusted || !!active || label === 'Stopping';
+    reconnect.disabled = !(access?.token || access?.saved || trusted) || !!active || !!recovery || label === 'Stopping' || saving;
+    pairAgain.hidden = !trusted || !!active || !!recovery || label === 'Stopping';
     trust.hidden = !lab || (!trusted && !active?.qr);
     trust.disabled = trust.hidden || saving || !!pending || label === 'Stopping' ||
-      (trusted ? !!active && !live : !live || !!active.requested);
+      (trusted ? !!active && !live && !recovery : !live || !!active.requested);
     trust.dataset.state = pending ? 'pending' : trusted ? 'trusted' : 'new';
     trust.textContent = pending ? 'Awaiting approval' : trusted ? 'Forget device' : 'Trust device';
     trust.title = trusted ? 'Forget this profile locally. Revoke access on Android to remove the device.' :
@@ -308,6 +312,8 @@
 
   trust.onclick = async () => {
     if (trust.disabled) return;
+    if (recovery) cancelRecovery();
+    if (active) active.alwaysOn = false;
     const session = active;
     saving = trust.disabled = remember.disabled = reconnect.disabled = true;
     try {
@@ -405,12 +411,58 @@
     pairing.showModal();
   }
 
-  function disconnect(session, error) {
+  // Only a live tab that received Android's encrypted Always-on acknowledgement
+  // can retry. Each attempt gets its own attachment, input queue and counters.
+  function clearRecovery() {
+    if (!recovery) return;
+    clearTimeout(recovery.timer);
+    clearTimeout(recovery.limit);
+    recovery = null;
+  }
+
+  function cancelRecovery(message = 'Automatic reconnect cancelled. Select Reconnect to try again.') {
+    if (!recovery) return;
+    clearRecovery();
+    active?.abort();
+    active = null;
+    if (!access?.token) forget();
+    show('Offline', message);
+  }
+
+  function retryNow() {
+    if (!recovery || active) return;
+    if (Date.now() >= recovery.until) return cancelRecovery('Automatic reconnect expired. Select Reconnect to try again.');
+    clearTimeout(recovery.timer);
+    connect();
+  }
+  cancelRetry.onclick = () => cancelRecovery();
+  addEventListener('online', retryNow);
+
+  function scheduleRetry() {
+    if (!recovery) {
+      recovery = { delay: 1000, until: Date.now() + windowMs,
+        limit: setTimeout(() => cancelRecovery('Automatic reconnect expired. Select Reconnect to try again.'), windowMs) };
+    }
+    // A lost claim response must never cause the one-time ticket to be resent.
+    if (!access?.token) forget();
+    show('Reconnecting', 'Always-on · Retrying in ' + recovery.delay / 1000 + 's. Check the last command after reconnecting.');
+    recovery.timer = setTimeout(retryNow, recovery.delay);
+    recovery.delay = Math.min(30000, recovery.delay * 2);
+  }
+
+  function disconnect(session, error, ended = false) {
     if (active !== session) return;
     active = null;
     const interrupted = cancelRequest();
     session.abort();
     term.reset();
+    // A live token can go stale during /alive or /send before the stream closes.
+    // Only an already authenticated session can take this path, never a rejected claim.
+    const staleToken = session.alwaysOn && error?.status === 403;
+    const transient = !(error instanceof ProtocolError) && (staleToken || !error?.status ||
+      [408, 409, 410, 429].includes(error.status) || error.status >= 500);
+    if (trusted && (session.alwaysOn || recovery) && transient && !ended) return scheduleRetry();
+    clearRecovery();
     if (trusted && !access?.token) {
       forget();
       show('Access unavailable', 'Could not reconnect. Enable encrypted access on Android and retry, or use a new QR if revoked.');
@@ -508,14 +560,16 @@
         used = 0;
         if (part === header) {
           const size = new DataView(header.buffer).getUint32(1);
-          if (header[0] === 5) {
+          if (header[0] === 5 || (lab && header[0] === 6)) {
             if (size !== 1) throw new ProtocolError();
           } else if (header[0] !== 8 || size < 29 || size > maxPacket) throw new ProtocolError();
           part = new Uint8Array(size);
         } else {
           // Proxy keepalives are outside the encrypted stream and never reach the terminal.
-          if (header[0] === 5) {
+          if (header[0] === 5 || (lab && header[0] === 6)) {
             if (part[0] !== 0) throw new ProtocolError();
+            // This untrusted relay hint can only stop recovery.
+            if (header[0] === 6) yield null;
           } else yield part;
           part = header;
         }
@@ -577,7 +631,8 @@
     const hint = lab && session.qr ?
       'Remember browser for 15 minutes, or choose Trust device to reconnect after Linux restarts.' :
       'End-to-end encrypted. Check the prompt before pressing Enter.';
-    show('Connected', session.trustHint || hint);
+    show('Connected', session.alwaysOn ?
+      'Always-on · This tab retries for 15 minutes. Check the last command before typing.' : session.trustHint || hint);
     const timer = setInterval(() => {
       if (active === session) post(session, '/alive').then(() => {
         if (active === session) refreshSaved();
@@ -591,10 +646,11 @@
   // A reverse proxy can keep the old response open after the tab reloads.
   // Release only our own attachment. Preserve the tab's session for the next page.
   addEventListener('pagehide', () => {
+    if (recovery) return cancelRecovery();
     if (!active || !access?.token) return;
     if (!keys.disabled) refreshSaved();
     post(active, '/detach').catch(() => {});
-    disconnect(active, new Error());
+    disconnect(active, new Error(), true);
   });
   addEventListener('pageshow', event => {
     if (event.persisted && access?.token) connect();
@@ -611,9 +667,15 @@
     session.qr = !!access.ticket;
     session.client = crypto.getRandomValues(new Uint8Array(16));
     session.queue = Promise.resolve();
-    show('Connecting', 'Verifying Android…');
+    show(recovery ? 'Reconnecting' : 'Connecting', 'Verifying Android…');
     term.reset();
     try {
+      if (recovery) {
+        const { id, digest } = trusted;
+        const current = await withRecord(trustKey(id), (_, record) => approved(id, record));
+        if (session !== active) return;
+        if (current?.digest !== digest) throw new ProtocolError();
+      }
       if (access.saved) {
         let credentials;
         try { credentials = await unlock(access); }
@@ -633,6 +695,7 @@
           stream = await post(session, '/stream');
           break;
         } catch (error) {
+          if (active !== session) return;
           if (canRenew && [401, 403, 410].includes(error.status)) {
             canRenew = false;
             forget();
@@ -642,7 +705,7 @@
             continue;
           }
           // Allow one hosted proxy heartbeat for the old connection to drain.
-          if (error.status !== 409 || retry >= 19) throw error;
+          if (recovery || error.status !== 409 || retry >= 19) throw error;
           show('Connecting', 'Waiting for the previous tab to disconnect…');
           await new Promise(resolve => setTimeout(resolve, 900));
           if (active !== session) return;
@@ -651,6 +714,10 @@
       let live = false;
       for await (const packet of records(stream.body)) {
         if (active !== session) return;
+        if (packet === null) {
+          if (!session.alwaysOn && !recovery) throw new ProtocolError();
+          return disconnect(session, undefined, true);
+        }
         if (!session.box) {
           session.box = await derive(access.id, decode(access.key, 32), session.client, packet);
           await post(session, '/send', await session.box.seal(0, new Uint8Array()));
@@ -658,7 +725,10 @@
         }
         const plain = await session.box.open(packet);
         if (active !== session) return;
-        if (!live && plain[0] === 0 && plain.length === 1) {
+        if (!live && plain[0] === 0) {
+          session.alwaysOn = lab && !!trusted && !session.qr && plain.length === 2 && plain[1] === 1;
+          if (plain.length !== 1 && !session.alwaysOn) throw new ProtocolError();
+          clearRecovery();
           clearTimeout(deadline);
           live = true;
           if (session.trustClaim) await saveTrustedSession(session);
@@ -677,7 +747,7 @@
     }
   }
 
-  reconnect.onclick = connect;
+  reconnect.onclick = () => { if (!reconnect.disabled) connect(); };
   stop.onclick = async () => {
     const session = active;
     if (!session || stop.disabled) return;
@@ -699,14 +769,14 @@
     }
   };
   pairAgain.onclick = () => {
-    if (!trusted || active || saving) return;
+    if (!trusted || active || recovery || saving) return;
     byId('pair-error').textContent = '';
     pairing.showModal();
   };
   pairing.oncancel = event => { if (!trusted) event.preventDefault(); };
   byId('pair').onsubmit = event => {
     event.preventDefault();
-    if (active) return;
+    if (active || recovery) return;
     try {
       const link = parseLink(pin.value);
       const path = '/d/' + link.id;
@@ -726,7 +796,7 @@
     }
   };
   onLink = text => {
-    if (active || saving || status.textContent === 'Stopping' ||
+    if (active || recovery || saving || status.textContent === 'Stopping' ||
         (!pairing.open && !trusted && status.textContent !== 'Saved session')) return;
     try {
       access = parseLink(text);

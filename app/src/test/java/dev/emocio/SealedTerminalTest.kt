@@ -61,7 +61,7 @@ class SealedTerminalTest {
             requests.add(this)
             return when {
                 url.path.endsWith("/challenge") -> challengeStatus
-                url.path.endsWith("/open") -> openStatus
+                url.path.endsWith("/open") || url.path.endsWith("/auto") -> openStatus
                 else -> 204
             }
         }
@@ -85,7 +85,7 @@ class SealedTerminalTest {
         assertEquals("POST", req.requestMethod)
         assertFalse(req.instanceFollowRedirects || req.useCaches)
         assertNull(req.getRequestProperty("Cookie"))
-        assertTrue(req.getRequestProperty("Authorization") == if (path == "open") null else "Bearer $token")
+        assertTrue(req.getRequestProperty("Authorization") == if (path == "open" || path == "auto") null else "Bearer $token")
         assertEquals(req.length, req.body.size())
         return req.body.toByteArray()
     }
@@ -220,6 +220,48 @@ class SealedTerminalTest {
         browser.detach()
         send(4, ByteArray(16))
         state(BrowserStatus.FAILED)
+    }
+
+    private val trustedKey = javax.crypto.spec.SecretKeySpec(ByteArray(32) { 9 }, "HmacSHA256")
+
+    private fun automated(keys: List<javax.crypto.SecretKey> = listOf(trustedKey)) {
+        endpoint = SealedTerminal(id, states::add, states::add, { time }, ::Request,
+            trustKeys = { keys }, automatic = true)
+        endpoint.start()
+    }
+
+    @Test fun unattendedOfferRequiresTrustAndRefusesQrSlot() {
+        automated()
+        state(BrowserStatus.PAIR)
+        assertNull(endpoint.pairingUrl)
+        assertEquals(64, request("auto").size)
+        send(4, ByteArray(16))
+        state(BrowserStatus.FAILED)
+    }
+
+    @Test fun unattendedModeNeverFallsBackToAnOpenPairing() {
+        automated(emptyList())
+        state(BrowserStatus.FAILED)
+        assertNull(endpoint.pairingUrl)
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test fun automaticReadyIsAuthenticatedAndCanWaitForTrustedBrowserPastQrDeadline() {
+        automated()
+        state(BrowserStatus.PAIR)
+        val bytes = request("auto")
+        val nonce = SealedCrypto.encode(bytes.copyOfRange(0, 32))
+        key = javax.crypto.Mac.getInstance("HmacSHA256").run {
+            init(trustedKey)
+            doFinal("Emocio/trust/v1/$id/$nonce/key".toByteArray())
+        }
+        time += 180000
+        val browser = Browser(slot = 1)
+        browser.prove()
+        assertArrayEquals(byteArrayOf(0, 1), browser.crypto.output.open(browser.receive()))
+        state(BrowserStatus.CONNECTED)
+        send(6, byteArrayOf(0))
+        state(BrowserStatus.OFF)
     }
 
     private fun startHosted(): Request {

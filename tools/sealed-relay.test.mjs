@@ -22,7 +22,7 @@ async function lab(t) {
   const id=token(16), client=token(16);
   let device, browser;
   async function post(path,body='',headers={},route=id) {
-    const android=['open','output','close'].includes(path);
+    const android=['open','auto','pulse','output','close'].includes(path);
     const auth=android?device:path==='nonce'?null:(path==='claim'?ticket.toString('base64url'):browser);
     const req=request({hostname:'127.0.0.1',port:server.address().port,ca:tls.cert,
       method:'POST',path:'/d/'+route+'/'+path,headers:{
@@ -31,7 +31,7 @@ async function lab(t) {
     const receive=once(req,'response');
     req.end(body);
     const [res]=await receive;
-    if (res.statusCode===200 && path==='open') {
+    if (res.statusCode===200 && ['auto','open'].includes(path)) {
       device=res.headers['x-device-token'];
       return res;
     }
@@ -140,6 +140,7 @@ function offer(count=1) {
   const proofs=tickets.map(value=>createHash('sha256').update(value).digest());
   return {
     body:Buffer.concat([proof,nonce,...proofs]),
+    auto:Buffer.concat([nonce,...proofs]),
     nonce:nonce.toString('base64url'),
     claim:index=>({authorization:'Bearer '+tickets[index-1].toString('base64url')}),
   };
@@ -212,6 +213,133 @@ test('QR claim still uses a 16-byte client frame and invalidates trusted claims'
   await packet(android,4,Buffer.from(client,'base64url'));
 });
 
+test('lab auto accepts only trusted slots and requires Android pulses',async t=>{
+  const {post,advance}=await lab(t);
+  for (const length of [0,31,32,63,65,191]) assert.equal(await post('auto',randomBytes(length)),400);
+  assert.equal(await post('auto',offer(6).auto),413);
+  assert.equal(await post('auto',Buffer.concat([randomBytes(32),proof,proof])),400);
+  const trusted=offer();
+  assert.equal(await post('auto',trusted.auto,{origin}),403);
+  assert.equal(await post('auto',trusted.auto,{host:url}),403);
+  await post('open',proof);
+  assert.equal(await post('pulse'),404);
+  await post('close');
+  const android=await post('auto',trusted.auto);
+  assert.equal(android.statusCode,200);
+  assert.equal(await post('open',proof),409);
+  assert.equal(await post('pulse','',{origin}),403);
+  assert.equal(await post('pulse','x'),413);
+  assert.equal(await post('pulse','',{authorization:'Bearer '+token(32)}),403);
+  for (let i=0;i<4;i++) {
+    advance(40000);
+    assert.equal(await post('pulse'),204);
+  }
+  assert.equal(await post('nonce'),trusted.nonce);
+  assert.equal(await post('claim'),403);
+  advance(50000);
+  assert.equal(await post('pulse'),410);
+  await packet(android,6,Buffer.of(1));
+  assert.equal(await post('nonce'),410);
+  assert.equal((await post('auto',offer().auto)).statusCode,200);
+  assert.equal(await post('pulse','',{authorization:'Bearer '+android.headers['x-device-token']}),403);
+  assert.equal(await post('claim','',trusted.claim(1)),403);
+});
+
+test('auto pulses never extend the 8-hour lifetime or 15-minute detached window',async t=>{
+  const {post,advance}=await lab(t);
+  for (const detached of [false,true]) {
+    const trusted=offer();
+    const android=await post('auto',trusted.auto);
+    assert.equal(android.statusCode,200);
+    if (detached) {
+      assert.equal(await post('claim','',trusted.claim(1)),200);
+      await post('stream');
+      assert.equal(await post('detach'),204);
+    }
+    const deadline=detached?900000:8*3600000;
+    for (let elapsed=45000; elapsed<deadline; elapsed+=45000) {
+      advance(45000);
+      assert.equal(await post('pulse'),204);
+    }
+    advance(44999);
+    assert.equal(await post('pulse'),204);
+    if (!detached) assert.equal(await post('nonce'),trusted.nonce);
+    advance(1);
+    assert.equal(await post('pulse'),410);
+    assert.equal(await post('stream'),410);
+    android.resume();
+  }
+});
+
+test('auto retires a claim lost before the first stream',async t=>{
+  const {post,advance}=await lab(t);
+  const trusted=offer();
+  const android=await post('auto',trusted.auto);
+  assert.equal(await post('claim','',trusted.claim(1)),200);
+  advance(30000);
+  assert.equal(await post('pulse'),204);
+  advance(30000);
+  assert.equal(await post('stream'),410);
+  await packet(android,6,Buffer.of(1));
+  assert.equal((await post('auto',offer().auto)).statusCode,200);
+});
+
+test('auto pins trusted slots 1 and 5 and forwards explicit stop to both streams',async t=>{
+  const {post,client}=await lab(t);
+  for (const [slot,op] of [[1,'close'],[5,'stop']]) {
+    const trusted=offer(slot);
+    const android=await post('auto',trusted.auto);
+    assert.equal(android.statusCode,200);
+    assert.equal(await post('claim','',trusted.claim(slot)),200);
+    const web=await post('stream');
+    await packet(android,4,Buffer.concat([Buffer.from(client,'base64url'),Buffer.of(slot)]));
+    const status=post(op);
+    await packet(android,6,Buffer.of(0));
+    if(op==='stop') {
+      assert.equal(await post('pulse'),204);
+      assert.equal(await post('output',Buffer.concat([Buffer.from(client,'base64url'),randomBytes(29)])),204);
+      assert.equal(await post('send',randomBytes(29)),410);
+      assert.equal(await post('close'),204);
+    }
+    assert.equal(await status,204);
+    await packet(web,6,Buffer.of(0));
+    assert.equal(await post('stream'),410);
+  }
+});
+
+test('auto never confirms browser Stop if the device fails to acknowledge',async t=>{
+  const {post,advance,client}=await lab(t);
+  const trusted=offer();
+  const android=await post('auto',trusted.auto);
+  assert.equal(await post('claim','',trusted.claim(1)),200);
+  const web=await post('stream');
+  await packet(android,4,Buffer.concat([Buffer.from(client,'base64url'),Buffer.of(1)]));
+  const result=post('stop');
+  await packet(android,6,Buffer.of(0));
+  advance(6000);
+  assert.equal(await post('pulse'),410);
+  assert.equal(await result,504);
+  web.resume();
+});
+
+test('auto disconnect and pulse expiry allow browser retry without a stop frame',async t=>{
+  const {post,advance}=await lab(t);
+  for (const disconnect of [true,false]) {
+    const trusted=offer();
+    const android=await post('auto',trusted.auto);
+    assert.equal(android.statusCode,200);
+    assert.equal(await post('claim','',trusted.claim(1)),200);
+    const web=await post('stream');
+    if (disconnect) android.destroy();
+    else {
+      advance(50000);
+      assert.equal(await post('alive'),410);
+    }
+    for await (const chunk of web) assert.fail('unexpected frame '+chunk[0]);
+    assert.equal(await post('stream'),410);
+  }
+});
+
 const relayHost='emocio-relay.example.invalid';
 const webOrigin='https://emocio.example.invalid';
 const keys=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
@@ -260,6 +388,7 @@ test('hosted mode requires one canonical device ID and one P-256 SPKI',()=>{
 test('hosted relay permits only the pinned route, HTTPS proxy and trusted UI',async t=>{
   const {send}=await hostedRelay(t);
   assert.equal((await send('nonce','',{origin:webOrigin})).statusCode,404);
+  for(const op of ['auto','pulse']) assert.equal((await send(op)).statusCode,404);
   assert.equal((await send('open',offer().body)).statusCode,413);
   assert.equal((await send('healthz','',{host:'localhost','x-forwarded-proto':'http'},'GET')).statusCode,200);
   for(const headers of [{host:'localhost'}, {'x-forwarded-proto':'http'}, {'x-forwarded-proto':'https,http'},

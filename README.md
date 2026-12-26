@@ -4,7 +4,9 @@ Emocio boots an ARM64 Linux guest from an Android debug APK. The private workspa
 
 ## Linux terminal
 
-Three independent settings are off by default. In the local relay lab, [Trusted devices](docs/sealed-relay.md#trusted-devices) lets you approve a private browser across Linux restarts and revoke it from Android. [Remember Claude login](docs/linux-terminal.md#remember-claude-login) restores a login across clean Linux stops. [Remember browser](docs/sealed-relay.md#return-after-quitting-chrome) lets a trusted Chrome profile reconnect to a running session without another QR. This browser change is local until the trusted web UI is explicitly deployed.
+[Always-on](docs/sealed-relay.md#always-on) is opt-in on Emocio_API_36 with `-PremoteLab`. Approve a trusted browser, turn off Web Terminal, then select **Always-on · Off** and confirm. After Android restarts and the user first unlocks it, the foreground service starts a new Linux terminal and waits for an approved browser. Stop disables future automatic starts.
+
+The following settings are also off by default. In the local relay lab, [Trusted devices](docs/sealed-relay.md#trusted-devices) lets you approve a private browser across Linux restarts and revoke it from Android. [Remember Claude login](docs/linux-terminal.md#remember-claude-login) restores a login across clean Linux stops. [Remember browser](docs/sealed-relay.md#return-after-quitting-chrome) lets a trusted Chrome profile reconnect to a running session without another QR. This browser change is local until the trusted web UI is explicitly deployed.
 
 Use **Start Linux terminal** on the debug emulator to boot a separate persistent Alpine shell with an interactive PTY. Open the terminal and run `apk add --no-cache jq` or `setup-claude`. Run `claude` to begin interactive setup. Stop the current VM before switching to the Codex workflow. See [terminal setup, supported network destinations and shutdown](docs/linux-terminal.md).
 

@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit
 
 private const val TAG = "EmocioVM"
 
-/** Process-scoped to survive activity recreation. Only the explicit UI action starts a VM. */
+/** Process-scoped to survive activity recreation. A VM starts from the UI or a previously approved terminal boot. */
 object LocalRuntime {
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
@@ -40,12 +40,14 @@ object LocalRuntime {
     fun detach(callback: (LocalState) -> Unit) { listeners.remove(callback) }
 
     private fun publish(next: LocalState) {
-        state = next
-        listeners.toList().forEach { it(next) }
+        state = next.copy(alwaysOn = auto != null)
+        val snapshot = state
+        listeners.toList().forEach { it(snapshot) }
     }
 
     fun start(context: Context, terminal: Boolean = false) {
         if (current != null || state.serviceActive || !available(context)) return
+        pendingAuto = null
         publish(LocalState(LocalPhase.INSTALLING, terminal = terminal))
         try {
             context.startForegroundService(Intent(context, RuntimeService::class.java)
@@ -69,9 +71,15 @@ object LocalRuntime {
         publish(LocalState(LocalPhase.INSTALLING, terminal = terminal))
         worker.execute {
             val result = session.run({ line, fixture -> guest(session, line, fixture) }) { next ->
-                main.post { if (current === session && !session.cancelled) publish(next.copy(terminal = terminal)) }
+                main.post {
+                    if (current !== session || session.cancelled) return@post
+                    publish(next.copy(terminal = terminal))
+                    if (terminal && next.phase == LocalPhase.READY) auto?.start()
+                }
             }
             main.post {
+                pendingAuto = null
+                if (auto != null) disableAuto(context)
                 current = null
                 web = null
                 TerminalIO.bind(null)
@@ -158,6 +166,66 @@ object LocalRuntime {
 
     private var pendingSealed: Any? = null
 
+    private var auto: AutoRelay? = null
+    private var pendingAuto: Any? = null
+
+    private fun canEnable() = auto == null && pendingSealed == null && web == null &&
+        trustUpdates == 0 && (!state.serviceActive ||
+            (state.terminal && state.phase == LocalPhase.READY && !state.webEnabled))
+
+    internal fun resumeAfterBoot(context: Context, done: () -> Unit) {
+        if (!AlwaysOn.enabled(context)) return done()
+        prepareAuto(context, true) { done() }
+    }
+
+    internal fun configureAlwaysOn(context: Context, enabled: Boolean, done: (Boolean) -> Unit) {
+        if (!context.resources.getBoolean(R.bool.sealed_lab)) return done(false)
+        if (!enabled) {
+            disableAuto(context)
+            return done(true)
+        }
+        prepareAuto(context.applicationContext, false, done)
+    }
+
+    private fun prepareAuto(context: Context, boot: Boolean, done: (Boolean) -> Unit) {
+        if (!available(context) || !canEnable() || pendingAuto != null) return done(false)
+        val attempt = Any()
+        pendingAuto = attempt
+        trustWorker.execute {
+            val id = runCatching {
+                check(TrustedDevices.list().isNotEmpty())
+                RelayIdentity.load(context.noBackupFilesDir)
+            }.getOrNull()
+            main.post {
+                if (pendingAuto !== attempt) return@post done(false)
+                pendingAuto = null
+                if (id == null || !canEnable() || (boot && !AlwaysOn.enabled(context))) {
+                    if (boot && id == null) AlwaysOn.set(context, false)
+                    return@post done(false)
+                }
+                val relay = AutoRelay(context, id, { status, offline ->
+                    publish(state.copy(browser = status, waitingNetwork = offline,
+                        webEnabled = true, sealedAddress = auto?.address))
+                }, { disableAuto(context) })
+                auto = relay
+                AlwaysOn.set(context, true)
+                if (state.phase == LocalPhase.READY) relay.start() else start(context, terminal = true)
+                if (!state.serviceActive) disableAuto(context)
+                done(auto === relay)
+            }
+        }
+    }
+
+    private fun disableAuto(context: Context) {
+        pendingAuto = null
+        if (AlwaysOn.enabled(context)) AlwaysOn.set(context, false)
+        val previous = auto
+        auto = null
+        previous?.close()
+        if (previous != null) publish(state.copy(webEnabled = false, browser = BrowserStatus.OFF,
+            waitingNetwork = false, sealedAddress = null))
+    }
+
     private val trustWorker = Executors.newSingleThreadExecutor()
     // Mutations are initiated on the main thread. Do not publish a cached offer
     // while its keys are being updated, even when the VM is between sessions.
@@ -182,7 +250,8 @@ object LocalRuntime {
         }
     }
 
-    internal fun revokeTrust(id: String, done: (Boolean) -> Unit) {
+    internal fun revokeTrust(context: Context, id: String, done: (Boolean) -> Unit) {
+        disableAuto(context)
         // A live offer contains per-session keys for all its candidates. Retire
         // it locally before deleting an alias, even if the relay is unreachable.
         pendingSealed = null
@@ -200,7 +269,7 @@ object LocalRuntime {
     fun startSealed(context: Context) {
         val hosted = context.resources.getBoolean(R.bool.hosted_relay)
         if (!hosted && !context.resources.getBoolean(R.bool.sealed_lab)) return
-        if (pendingSealed != null || trustUpdates != 0) return
+        if (pendingSealed != null || trustUpdates != 0 || auto != null) return
         val session = current ?: return
         if (!available(context) || !state.terminal || state.phase != LocalPhase.READY || state.webEnabled) return
         val request = Any()
@@ -223,6 +292,7 @@ object LocalRuntime {
 
     private fun browserSession(context: Context, origin: String?, enrollment: String?,
                                identity: Pair<String, HostedRelay?>? = null) {
+        if (auto != null) return
         if (!available(context) || !state.terminal || state.phase != LocalPhase.READY || state.webEnabled) return
         pendingSealed = null
         lateinit var endpoint: WebEndpoint
@@ -262,6 +332,10 @@ object LocalRuntime {
     }
 
     fun setWebEnabled(context: Context, enabled: Boolean) {
+        if (auto != null) {
+            if (!enabled) disableAuto(context)
+            return
+        }
         if (!state.terminal || state.phase != LocalPhase.READY || state.webEnabled == enabled) return
         pendingSealed = null
         if (enabled) {
@@ -285,7 +359,13 @@ object LocalRuntime {
         publish(state.copy(webEnabled = enabled, browser = BrowserStatus.OFF, remoteOrigin = null, sealedAddress = null))
     }
 
-    fun stop() {
+    fun stop(context: Context, preservePreference: Boolean = false) {
+        pendingAuto = null
+        if (!preservePreference && AlwaysOn.enabled(context)) AlwaysOn.set(context, false)
+        auto?.let {
+            auto = null
+            it.close()
+        }
         pendingSealed = null
         val session = current
         if (session == null) {

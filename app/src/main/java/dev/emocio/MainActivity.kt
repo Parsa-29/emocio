@@ -68,6 +68,7 @@ class MainActivity : Activity() {
     private var localCard: RuntimeCard? = null
     private var remoteDialog: AlertDialog? = null
     private var claudeDialog: AlertDialog? = null
+    private var alwaysButton: Button? = null
     internal var trustDialog: AlertDialog? = null
         private set
     private var screen = Screen.INTRO
@@ -138,7 +139,8 @@ class MainActivity : Activity() {
 
     private fun showRuntime(state: LocalState) {
         if (state.serviceActive) claudeDialog?.dismiss()
-        if (state.phase != LocalPhase.READY || !state.terminal || state.webEnabled) remoteDialog?.dismiss()
+        if (state.phase != LocalPhase.READY || !state.terminal || state.webEnabled || state.alwaysOn) remoteDialog?.dismiss()
+        refreshAlwaysButton()
         val secure = WindowManager.LayoutParams.FLAG_SECURE
         val hideCode = state.agent.code != null || state.browser == BrowserStatus.PAIR
         if (hideCode != (window.attributes.flags and secure != 0)) {
@@ -189,6 +191,10 @@ class MainActivity : Activity() {
     private fun startMode(terminal: Boolean) {
         if (changingClaude || LocalRuntime.state.serviceActive) return
         LocalRuntime.start(applicationContext, terminal)
+        requestNotification()
+    }
+
+    private fun requestNotification() {
         // Notification visibility is optional. Denying the prompt must not block the session.
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
@@ -330,8 +336,15 @@ class MainActivity : Activity() {
         content.removeAllViews()
         content.brand()
         if (resources.getBoolean(R.bool.sealed_lab)) {
-            content.action(R.string.trusted_devices, primary = false, compact = true, click = ::manageTrust)
-                .layoutParams.width = MATCH_PARENT
+            val row = content.block(horizontal = true)
+            row.action(R.string.trusted_devices, primary = false, compact = true, click = ::manageTrust)
+                .layoutParams = LayoutParams(0, WRAP_CONTENT, 1f)
+            alwaysButton = row.action(R.string.always_off, primary = false, compact = true, click = ::manageAlways).apply {
+                layoutParams = LayoutParams(0, WRAP_CONTENT, 1f)
+                filterTouchesWhenObscured = true
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            }
+            refreshAlwaysButton()
         }
         when (screen) {
             Screen.INTRO -> intro()
@@ -467,6 +480,60 @@ class MainActivity : Activity() {
         return dialog
     }
 
+    private fun refreshAlwaysButton() {
+        alwaysButton?.apply {
+            val label = getString(if (AlwaysOn.enabled(applicationContext)) R.string.always_on else R.string.always_off)
+            if (text != label) text = label
+        }
+    }
+
+    private fun manageAlways() {
+        if (AlwaysOn.enabled(applicationContext)) return confirmAlways(false)
+        val button = alwaysButton ?: return
+        button.isEnabled = false
+        worker.execute {
+            val trusted = runCatching { TrustedDevices.list().isNotEmpty() }.getOrNull()
+            runOnUiThread {
+                button.isEnabled = true
+                if (isDestroyed || isFinishing || !button.isShown || !hasWindowFocus()) return@runOnUiThread
+                val state = LocalRuntime.state
+                val message = when {
+                    trusted == null -> R.string.trust_failed
+                    !trusted -> R.string.always_need_trust
+                    changingClaude || state.serviceActive &&
+                        (!state.terminal || state.phase != LocalPhase.READY || state.webEnabled) -> R.string.always_wait
+                    else -> return@runOnUiThread confirmAlways(true)
+                }
+                showTrust(AlertDialog.Builder(this).setTitle(R.string.always_enable).setMessage(message))
+            }
+        }
+    }
+
+    private fun confirmAlways(enable: Boolean) {
+        val action = if (enable) R.string.always_enable else R.string.always_disable
+        val dialog = showTrust(AlertDialog.Builder(this)
+            .setTitle(action)
+            .setMessage(if (enable) R.string.always_warning else R.string.always_leave_running)
+            .setPositiveButton(action) { current, _ ->
+                if (current !== trustDialog || trustDialog?.isShowing != true) return@setPositiveButton
+                changeAlways(enable)
+            })
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).filterTouchesWhenObscured = true
+    }
+
+    private fun changeAlways(enable: Boolean) {
+        alwaysButton?.isEnabled = false
+        LocalRuntime.configureAlwaysOn(applicationContext, enable) { success ->
+            if (!success) android.widget.Toast.makeText(applicationContext,
+                R.string.always_failed, android.widget.Toast.LENGTH_LONG).show()
+            if (!isDestroyed && !isFinishing) {
+                alwaysButton?.isEnabled = true
+                refreshAlwaysButton()
+                if (success && enable && hasWindowFocus()) requestNotification()
+            }
+        }
+    }
+
     private fun manageTrust() {
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -516,6 +583,7 @@ class MainActivity : Activity() {
             .setPositiveButton(action) { current, _ ->
                 if (current !== trustDialog || trustDialog?.isShowing != true) return@setPositiveButton
                 val done: (Boolean) -> Unit = { success ->
+                    if (!approve && !isDestroyed && !isFinishing) refreshAlwaysButton()
                     val notice = when {
                         !success -> R.string.trust_failed
                         approve -> R.string.trust_added
@@ -523,7 +591,8 @@ class MainActivity : Activity() {
                     }
                     android.widget.Toast.makeText(applicationContext, notice, android.widget.Toast.LENGTH_LONG).show()
                 }
-                if (request != null) LocalRuntime.approveTrust(request, done) else LocalRuntime.revokeTrust(id, done)
+                if (request != null) LocalRuntime.approveTrust(request, done)
+                else LocalRuntime.revokeTrust(applicationContext, id, done)
             })
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).filterTouchesWhenObscured = true
     }
@@ -653,6 +722,8 @@ class MainActivity : Activity() {
         private val body: LinearLayout
         private var phase: LocalPhase? = null
         private var webEnabled = false
+        private var alwaysOn = false
+        private var waitingNetwork = false
         private var browser = BrowserStatus.OFF
         private var remoteOrigin: String? = null
         private var sealedAddress: String? = null
@@ -668,6 +739,11 @@ class MainActivity : Activity() {
             title = card.label("", if (ka) 21 else 24, top = 8, bold = true)
             card.addView(progress, LayoutParams(MATCH_PARENT, 12.dp).apply { topMargin = 12.dp })
             body = card.block()
+        }
+
+        private fun showAddress(address: String) {
+            body.label(getString(R.string.web_sealed_address), 13, GRAY, top = 12)
+            body.label(address.substringBefore('#'), 15, MINT, top = 4, mono = true)
         }
 
         private fun showSealed(address: String) {
@@ -695,14 +771,24 @@ class MainActivity : Activity() {
                     body.addView(qr, LayoutParams(MATCH_PARENT, 224.dp).apply { topMargin = 12.dp })
                 }
             }
-            body.label(getString(R.string.web_sealed_address), 13, GRAY, top = 12)
-            body.label(address.substringBefore('#'), 15, MINT, top = 4, mono = true)
+            showAddress(address)
             if (browser == BrowserStatus.PAIR) {
                 body.label(getString(R.string.web_sealed_desktop), 14, GRAY, top = 8)
             }
         }
 
         private fun showBrowser() {
+            if (alwaysOn) {
+                val hint = when {
+                    waitingNetwork -> R.string.always_offline
+                    browser == BrowserStatus.CONNECTED -> R.string.web_sealed_connected
+                    browser == BrowserStatus.PAIR || browser == BrowserStatus.RECONNECT -> R.string.always_waiting
+                    else -> R.string.web_sealed_starting
+                }
+                body.label(getString(hint), 14, WHITE, top = 10)
+                sealedAddress?.let { showAddress(it) }
+                return
+            }
             sealedAddress?.let { return showSealed(it) }
             val remote = remoteOrigin != null
             val hint = when (browser) {
@@ -752,7 +838,10 @@ class MainActivity : Activity() {
             // Keep the same Stop button and scroll position throughout the installation.
             if (phase == state.phase && wasInstalled == installed && phase != LocalPhase.FAILED && currentAgent == state.agent &&
                 projectBusy == state.project.busy && webEnabled == state.webEnabled && browser == state.browser &&
-                remoteOrigin == state.remoteOrigin && sealedAddress == state.sealedAddress) return
+                remoteOrigin == state.remoteOrigin && sealedAddress == state.sealedAddress &&
+                alwaysOn == state.alwaysOn && waitingNetwork == state.waitingNetwork) return
+            alwaysOn = state.alwaysOn
+            waitingNetwork = state.waitingNetwork
             sealedAddress = state.sealedAddress
             remoteOrigin = state.remoteOrigin
             browser = state.browser
@@ -820,7 +909,9 @@ class MainActivity : Activity() {
                 }
                 state.terminal && !stopping -> {
                     if (phase == LocalPhase.READY) {
-                        if (!webEnabled) {
+                        if (alwaysOn) {
+                            body.action(R.string.web_disable, 10) { changeAlways(false) }
+                        } else if (!webEnabled) {
                             body.action(R.string.shell_open, 14) {
                                 startActivity(Intent(this@MainActivity, TerminalActivity::class.java))
                             }
@@ -852,16 +943,16 @@ class MainActivity : Activity() {
                         showBrowser()
                     }
                     body.label(getString(R.string.shell_details), 14, GRAY, top = 12)
-                    body.action(R.string.local_stop, 10, primary = false) { LocalRuntime.stop() }
+                    body.action(R.string.local_stop, 10, primary = false) { LocalRuntime.stop(applicationContext) }
                 }
                 !stopping -> {
                     if (!installing) checks(state.phase)
                     if (phase == LocalPhase.READY) agentBody = body.block().apply { showAgent(state.agent) }
                     else body.label(getString(R.string.local_no_job), 14, GRAY, top = 14)
-                    body.action(R.string.local_stop, 10, primary = phase != LocalPhase.READY) { LocalRuntime.stop() }
+                    body.action(R.string.local_stop, 10, primary = phase != LocalPhase.READY) { LocalRuntime.stop(applicationContext) }
                 }
             }
-            if (!failed && remoteOrigin == null && sealedAddress == null) {
+            if (!failed && !alwaysOn && remoteOrigin == null && sealedAddress == null) {
                 body.label(getString(R.string.local_caution), 13, GRAY, top = 14)
             }
         }

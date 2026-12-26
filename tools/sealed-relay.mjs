@@ -4,8 +4,10 @@ import {createServer as httpsServer} from 'node:https';
 
 const relayHost = 'emocio-relay.example.invalid';
 const minute = 60_000;
+const pulseTimeout = 50_000;
 const token = () => randomBytes(32).toString('base64url');
-const maxLabOffer = 32 * (2 + 5); // QR proof, offer nonce and up to five trusted proofs.
+const maxAutoOffer = 32 * (1 + 5); // Nonce and up to five trusted proofs.
+const maxLabOffer = 32 + maxAutoOffer; // Manual pairing also includes a QR proof.
 
 function frame(kind, payload) {
   const data=Buffer.allocUnsafe(5+payload.length);
@@ -26,16 +28,17 @@ function matches(header, expected) {
   return value.length === wanted.length && timingSafeEqual(value,wanted);
 }
 
-function parseOffer(data) {
-  if (data.length===32) return {proofs:[data]};
-  if (data.length<96 || data.length>maxLabOffer || data.length%32) return null;
-  const proofs=[data.subarray(0,32)];
-  for (let i=64;i<data.length;i+=32) {
+function parseOffer(data,auto) {
+  if (!auto && data.length===32) return {proofs:[data]};
+  const offset=auto?0:32; // Auto offers omit the QR proof.
+  if (data.length<offset+64 || data.length>offset+maxAutoOffer || data.length%32) return null;
+  const proofs=auto?[]:[data.subarray(0,32)];
+  for (let i=offset+32;i<data.length;i+=32) {
     const proof=data.subarray(i,i+32);
     if (proofs.some(value=>value.equals(proof))) return null;
     proofs.push(proof);
   }
-  return {proofs,nonce:data.toString('base64url',32,64)};
+  return {proofs,nonce:data.toString('base64url',offset,offset+32)};
 }
 
 function registration(deviceId,publicKey,now) {
@@ -90,11 +93,18 @@ export function createSealedRelay({cert,key,hosted=false,deviceId,publicKey,now=
     if(current) forward(current,current.android,5,Buffer.of(0));
   },8000).unref();
 
-  function end(s,expired=false) {
+  function end(s,reason) {
     if (!s || s!==current) return;
     current=undefined;
-    s.browser?.end();
-    s.android.end(frame(6,Buffer.of(expired?1:0)));
+    // An auto client retries lost connections, but an explicit stop ends both peers.
+    const stop=reason==='stop';
+    const retry=s.auto ? !stop : reason==='expired';
+    const finalFrame=frame(6,Buffer.of(retry?1:0));
+    if (s.stopping) {
+      s.stopping(stop ? 204 : 504);
+      s.android.end();
+    } else s.android.end(finalFrame);
+    s.browser?.end(s.auto && stop ? finalFrame : undefined);
     s.offer=s.device=s.token=s.client=undefined;
   }
   function close() {
@@ -106,7 +116,8 @@ export function createSealedRelay({cert,key,hosted=false,deviceId,publicKey,now=
   function check() {
     const s=current;
     if (!s) return;
-    if (now()>=Math.min(s.absolute,s.deadline)) return end(s,true);
+    if (now()>=Math.min(s.absolute,s.deadline,s.pulseDeadline)) return end(s,'expired');
+    if (s.stopping) return;
     if (s.browser && now()>=s.lease) {
       const stale=s.browser;
       detach(s,stale);
@@ -117,7 +128,7 @@ export function createSealedRelay({cert,key,hosted=false,deviceId,publicKey,now=
     }
   }
   function detach(s,stream) {
-    if (s!==current || s.browser!==stream) return;
+    if (s!==current || s.stopping || s.browser!==stream) return;
     s.browser=s.client=undefined;
     s.deadline=now()+15*minute;
     forward(s,s.android,4,Buffer.of(0));
@@ -154,11 +165,11 @@ export function createSealedRelay({cert,key,hosted=false,deviceId,publicKey,now=
     };
     if (hosted && req.method==='GET' && req.url==='/healthz') return reply(200,'ok');
     if (hosted && (h.host!==relayHost || h['x-forwarded-proto']!=='https')) return reply(403);
-    const parts=/^\/d\/([A-Za-z0-9_-]{22})\/(challenge|open|output|close|nonce|claim|stream|send|alive|detach|stop)$/.exec(req.url);
+    const parts=/^\/d\/([A-Za-z0-9_-]{22})\/(challenge|open|auto|pulse|output|close|nonce|claim|stream|send|alive|detach|stop)$/.exec(req.url);
     if (!parts || !decode(parts[1],16)) return reply(404);
     const [,id,op]=parts;
-    if (hosted ? op==='nonce' : op==='challenge') return reply(404);
-    if (['challenge','open','output','close'].includes(op)) {
+    if (hosted ? ['nonce','auto','pulse'].includes(op) : op==='challenge') return reply(404);
+    if (['challenge','open','auto','pulse','output','close'].includes(op)) {
       if ((!hosted && h.host!=='10.0.2.2:19443') || h.origin!==undefined) return reply(403);
     } else {
       if ((!hosted && h.host!=='127.0.0.1:19443') || h.origin!==origin) return reply(403);
@@ -171,7 +182,8 @@ export function createSealedRelay({cert,key,hosted=false,deviceId,publicKey,now=
     }
     if (hosted && id!==deviceId) return reply(403);
     if (req.method!=='POST') return reply(405);
-    const limit=op==='output'?16429:op==='send'?16413:op==='open'?(hosted?32:maxLabOffer):0;
+    const limit=op==='output'?16429:op==='send'?16413:op==='open'?(hosted?32:maxLabOffer):
+      op==='auto'?maxAutoOffer:0;
     if ((!hosted && h['transfer-encoding']) || Number(h['content-length'])>limit) return reply(413);
     const before=current;
     // A proxy can translate HTTP/2 into chunked HTTP/1.1 without a declared length.
@@ -194,27 +206,37 @@ export function createSealedRelay({cert,key,hosted=false,deviceId,publicKey,now=
       const value=auth.issue();
       return value ? reply(200,value) : reply(429);
     }
-    if (op==='open') {
+    if (op==='open' || op==='auto') {
       if (s) return reply(409);
-      const offer=parseOffer(data);
+      const auto=op==='auto';
+      const offer=parseOffer(data,auto);
       if (!offer) return reply(400);
       if (hosted && !auth.authorize(h,data)) return reply(403);
-      const next=current={id,offer,android:res,device:token(),deadline:now()+2*minute,absolute:now()+480*minute};
+      const start=now(), absolute=start+480*minute;
+      const next=current={id,offer,auto,android:res,device:token(),absolute,
+        deadline:auto?absolute:start+2*minute,pulseDeadline:auto?start+pulseTimeout:Infinity};
       res.once('close',()=>end(next));
       res.writeHead(200,{'X-Device-Token':next.device,'Content-Type':'application/octet-stream'});
       return res.flushHeaders();
     }
     if (!s || s!==before || id!==s.id) return reply(410);
-    if (op==='output' || op==='close') {
+    if (op==='output' || op==='close' || op==='pulse') {
       if (!matches(h.authorization,s.device)) return reply(403);
-      if (op==='close') {
-        reply(204);
-        return end(s);
+      if (op==='pulse') {
+        if (!s.auto) return reply(404);
+        s.pulseDeadline=now()+pulseTimeout;
+        return reply(204);
       }
+      if (op==='close') {
+        end(s,'stop');
+        return reply(204);
+      }
+      if (s.stopping) return reply(204);
       if (data.length<45) return reply(400);
       if (!s.browser || !data.subarray(0,16).equals(s.client)) return reply(204);
       return forward(s,s.browser,8,data.subarray(16),reply);
     }
+    if (s.stopping) return reply(410);
     const client=decode(h['x-client-id'],16);
     if (!client) return reply(403);
     if (op==='nonce') return s.offer?.nonce ? reply(200,s.offer.nonce) : reply(410);
@@ -229,10 +251,11 @@ export function createSealedRelay({cert,key,hosted=false,deviceId,publicKey,now=
       }
       if (slot<0) return reply(403);
       // The first accepted claim consumes every option and fixes the peer for all reattachments.
-      s.slot=slot;
+      s.slot=slot+(s.auto?1:0);
       s.offer=undefined;
       s.token=token();
-      s.deadline=now()+15*minute;
+      // A lost claim response must not consume the browser's entire retry window.
+      s.deadline=now()+(s.auto ? minute : 15*minute);
       return reply(200,s.token);
     }
     if (!matches(h.authorization,s.token)) return reply(403);
@@ -259,8 +282,15 @@ export function createSealedRelay({cert,key,hosted=false,deviceId,publicKey,now=
       return reply(204);
     }
     if (op==='stop') {
-      reply(204);
-      return end(s);
+      if (s.auto) {
+        // Block browser traffic immediately. Keep the device channel open until
+        // Android acknowledges via /close so concurrent output cannot win the race.
+        s.stopping=reply;
+        s.deadline=now()+6000;
+        return forward(s,s.android,6,Buffer.of(0));
+      }
+      end(s,'stop');
+      return reply(204);
     }
     if (!s.browser || s.browser.destroyed) return reply(409);
     s.lease=now()+90000;

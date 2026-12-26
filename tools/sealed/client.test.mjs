@@ -81,7 +81,7 @@ async function until(predicate) {
 }
 
 function page({ href = link, storage = new Map(), streamStatus = [], sendStatus = [], claim = token,
-                target = relay, loading = false, indexedDB, master, nonce, claimStatus = 200 } = {}) {
+                target = relay, loading = false, indexedDB, master, nonce, nonceStatus = [], claimStatus = 200 } = {}) {
   const r = [], elements = {}, intervals = new Map(), timeouts = new Map();
   const el = name => elements[name] ??= { dataset: {}, addEventListener() {}, focus() {},
     close() { this.open = false; }, showModal() { this.open = true; } };
@@ -111,6 +111,7 @@ function page({ href = link, storage = new Map(), streamStatus = [], sendStatus 
     location: new URL(href),
     history: { replaceState(_, __, path) { context.location.href = p.href = new URL(path, href).href; } },
     addEventListener(event, fn) {
+      if (event === 'online') p.online = fn;
       if (event === 'pagehide') p.hide = fn;
       if (event === 'hashchange') p.navigate = url => { context.location.href = p.href = url; fn(); };
     },
@@ -126,8 +127,8 @@ function page({ href = link, storage = new Map(), streamStatus = [], sendStatus 
     FitAddon: { FitAddon: class { activate() {} fit() { p.term.resize(90, 26); } } },
     async fetch(url, options) {
       r.push({ url, ...options, address: p.href });
-      if (url === target + '/nonce') return new Response(nonce);
-      if (url === target + '/claim') return new Response(claim, { status: claimStatus });
+      if (url === target + '/nonce') return new Response(nonce, { status: nonceStatus.shift() ?? 200 });
+      if (url === target + '/claim') return new Response(claim, { status: Array.isArray(claimStatus) ? claimStatus.shift() : claimStatus });
       if (url === target + '/stream') {
         const status = streamStatus.shift() ?? 200;
         if (status !== 200) return new Response(null, { status });
@@ -685,4 +686,137 @@ test('trust approval upgrades a previously saved short session and scopes the wr
   const q = page({ href: url, indexedDB });
   await until(() => q.el('pairing').open);
   assert.equal(q.r.length, 0);
+});
+
+async function alwaysOn(options = {}) {
+  const opts = await trusted();
+  opts.indexedDB.records.delete(id); // New trusted claim after reboot.
+  const p = page({ ...opts, ...options });
+  await until(() => p.el('status').textContent === 'Trusted device');
+  assert.equal(p.r.length, 0);
+  p.el('reconnect').onclick();
+  await p.prove();
+  p.stream.enqueue(p.output(0, 0, [1]));
+  await until(() => p.el('status').dataset.alwaysOn === 'true');
+  await until(() => p.sends().length === 2);
+  assert.equal(p.el('keys').disabled, false);
+  return p;
+}
+
+async function retryTimer(p, delay) {
+  await until(() => [...p.timeouts.values()].includes(delay));
+  assert.equal(p.el('status').textContent, 'Reconnecting');
+  assert.equal(p.el('cancel-retry').hidden, false);
+  assert.equal(p.el('keys').disabled, true);
+  const [timer] = [...p.timeouts].find(([, ms]) => ms === delay);
+  p.timeouts.delete(timer);
+  timer();
+}
+
+test('Always-on resumes a dropped trusted stream without ever replaying pending input', async () => {
+  const p = await alwaysOn({ sendStatus: [204, 204, 503] });
+  const client = p.client();
+  p.term.input('x');
+  p.term.input('\r');
+  await retryTimer(p, 1000);
+  await until(() => p.r.at(-1).url === relay + '/stream');
+  assert.notEqual(p.client(), client);
+  assert.equal(p.sends().length, 3);
+  p.stream.enqueue(frame(challenge));
+  await until(() => p.sends().length === 4);
+  p.stream.enqueue(p.output(0, 0, [1]));
+  await until(() => p.sends().length === 5);
+  assert.equal(p.el('cancel-retry').hidden, true);
+  assert.equal(p.el('status').dataset.alwaysOn, 'true');
+  assert.equal(p.r.filter(req => req.url.endsWith('/nonce')).length, 1);
+  await p.el('stop').onclick();
+  p.online();
+  assert.equal(p.r.at(-1).url, relay + '/stop');
+  assert.equal(p.timeouts.size, 0);
+});
+
+test('Always-on backs off after EOF, renews a stale attachment and reacts to online', async () => {
+  const p = await alwaysOn({ streamStatus: [200, 410], nonceStatus: [200, 410, 503, 200] });
+  p.stream.close();
+  await retryTimer(p, 1000);
+  await retryTimer(p, 2000);
+  await until(() => [...p.timeouts.values()].includes(4000));
+  p.online();
+  await until(() => p.r.at(-1).url === relay + '/stream');
+  assert.deepEqual(p.r.slice(5).map(x => x.url.slice(relay.length)),
+    ['/stream', '/nonce', '/nonce', '/nonce', '/claim', '/stream']);
+  p.stream.enqueue(frame(challenge));
+  await until(() => p.sends().length === 3);
+  p.stream.enqueue(p.output(0, 0)); // Back in manual mode.
+  await until(() => p.sends().length === 4);
+  assert.equal(p.el('status').dataset.alwaysOn, 'false');
+  p.stream.close();
+  await until(() => p.el('status').textContent === 'Trusted device');
+  assert.equal(p.timeouts.size, 0);
+});
+
+test('Always-on abandons recovery on explicit end, auth failure, cancellation, forget or pagehide', async () => {
+  for (const mode of ['end', '403', 'cancel', 'forget', 'hide', 'bad-packet']) {
+    const p = await alwaysOn({ streamStatus: [200, 403], claimStatus: [200, 403] });
+    if (mode === 'end') p.stream.enqueue(Buffer.of(6, 0, 0, 0, 1, 0));
+    if (mode === 'bad-packet') p.stream.enqueue(p.output(1, 0, [1]));
+    p.stream.close();
+    if (mode === '403') {
+      await retryTimer(p, 1000);
+      await until(() => !p.el('reconnect').disabled);
+      assert.equal(p.r.at(-1).url, relay + '/claim');
+    } else if (['cancel', 'forget', 'hide'].includes(mode)) {
+      await until(() => p.el('cancel-retry').hidden === false);
+      if (mode === 'cancel') p.el('cancel-retry').onclick();
+      if (mode === 'forget') await p.el('trust').onclick();
+      if (mode === 'hide') p.hide();
+    }
+    await until(() => p.el('keys').disabled && p.el('cancel-retry').hidden);
+    const n = p.r.length;
+    p.online();
+    await wait(5);
+    assert.equal(p.r.length, n);
+    assert.ok(![...p.timeouts.values()].includes(1000));
+  }
+});
+
+test('Always-on ready cannot enable a one-time QR or the hosted site', async () => {
+  for (const p of [page(), page({ href: link.replace(origin, hostedUI), target: hostedRelay })]) {
+    await p.prove();
+    p.stream.enqueue(p.output(0, 0, [1]));
+    await until(() => p.el('pairing').open);
+    assert.equal(p.el('keys').disabled, true);
+    assert.equal(p.el('cancel-retry').hidden, true);
+    assert.equal(p.timeouts.size, 0);
+  }
+});
+
+test('Always-on limits retries to 30s intervals for 15 minutes and aborts a pending stream', async () => {
+  const p = await alwaysOn({ streamStatus: [200, ...Array(7).fill(503)] });
+  p.stream.error(new TypeError('lost connection'));
+  for (const delay of [1000, 2000, 4000, 8000, 16000, 30000, 30000]) await retryTimer(p, delay);
+  await until(() => [...p.timeouts.values()].includes(30000));
+  p.online();
+  await until(() => p.r.length === 13);
+  const last = p.r.at(-1);
+  assert.equal(last.url, relay + '/stream');
+  assert.equal(last.signal.aborted, false);
+  const [expire] = [...p.timeouts].find(([, ms]) => ms === 900000);
+  expire();
+  assert.equal(last.signal.aborted, true);
+  assert.equal(p.el('cancel-retry').hidden, true);
+  assert.equal(p.el('reconnect').disabled, false);
+  p.online();
+  await wait(5);
+  assert.equal(p.r.at(-1), last);
+});
+
+test('Always-on handles a stale live token after Android has already reopened the relay', async () => {
+  const p = await alwaysOn({ sendStatus: [204, 204, 403], streamStatus: [200, 403] });
+  p.term.input('x');
+  await retryTimer(p, 1000);
+  await until(() => p.r.length === 10);
+  assert.deepEqual(p.r.slice(6).map(x => x.url.slice(relay.length)), ['/stream', '/nonce', '/claim', '/stream']);
+  p.el('cancel-retry').onclick();
+  assert.equal(p.r.at(-1).signal.aborted, true);
 });

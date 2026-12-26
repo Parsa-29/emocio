@@ -2,6 +2,8 @@
 
 The debug app has two mutually exclusive modes. **Start Linux** keeps the existing Codex, Docker and GitHub workflow. **Start Linux terminal** selects an interactive Alpine ARM64 guest. Stop one mode before starting the other. Saving pending proposals before Stop is essential. The terminal has its own Git installation and does not mount the Codex workspace, Docker socket or credentials.
 
+In the emulator lab, [Always-on](sealed-relay.md#always-on) starts only the terminal after the first unlock following a reboot. A network interruption keeps the current shell. A reboot ends its processes. An unclean shutdown can require a fresh Claude login because the previous checkpoint must be clean. No task is submitted at startup.
+
 ## First run
 
 1. From the report tap **Start Linux terminal** or **გაუშვი Linux-ის ტერმინალი**. After the first boot tap **Open terminal**. Allow about 2.7 GiB free after APK installation for a clean setup. The new data image has a capacity of 1152 MiB.

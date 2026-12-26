@@ -14,7 +14,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import java.util.Locale
 
-/** One explicitly started service. No boot receiver, task replay or sticky restart. */
+/** A user start or a previously approved lab boot. Never replay commands or restart on process death. */
 class RuntimeService : Service() {
     private var status = ServiceStatus.INACTIVE
     private var observing = false
@@ -47,7 +47,7 @@ class RuntimeService : Service() {
                 update(LocalRuntime.state)
             }
         } else if (observing && intent?.action == STOP) {
-            LocalRuntime.stop()
+            LocalRuntime.stop(applicationContext)
         } else if (!observing) {
             stopSelf(startId)
         }
@@ -113,7 +113,7 @@ class RuntimeService : Service() {
     override fun onDestroy() {
         if (observing) {
             LocalRuntime.detach(::update)
-            LocalRuntime.stop()
+            LocalRuntime.stop(applicationContext, preservePreference = true)
         }
         if (cpu.isHeld) cpu.release()
         super.onDestroy()

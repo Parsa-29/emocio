@@ -15,7 +15,7 @@ This is a single-device emulator lab on macOS. The relay and the trusted browser
 
 ## Trusted devices
 
-This is opt-in for up to five private browser profiles in the local emulator lab. The app does not start Linux or enable remote control automatically.
+This is opt-in for up to five private browser profiles in the local emulator lab. Trust alone grants no automatic startup.
 
 1. With both local services running, use `tools/sealed-browser.command --trusted-profile` on the Mac. Follow the QR steps above and bookmark the address after the fragment disappears.
 2. Choose **Trust device** on the connected page. On Android open **Trusted devices** (სანდო მოწყობილობები) and refresh if needed. Compare all 12 hexadecimal characters, then approve within two minutes. Anyone with the profile can operate the shell and use its signed-in accounts when remote access is enabled. Cancel if the codes differ.
@@ -23,6 +23,21 @@ This is opt-in for up to five private browser profiles in the local emulator lab
 4. After a Linux restart, start **Linux terminal**, enable **Encrypted relay**, and open the bookmark in the same profile. Select **Reconnect** within two minutes. A different profile needs its own QR and approval. Only one profile at a time can attach. Old Linux jobs and scrollback do not survive a VM restart.
 5. To revoke access even with Linux stopped or the browser offline, choose **Trusted devices → Revoke** for the matching code and confirm. Any current encrypted connection ends, including an offer or session with another profile. Re-enable the relay for remaining devices. A previously trusted profile may still display a local record but cannot use it to enter a new session.
 6. **Stop remote access** ends this session and keeps the approval. **Forget device** removes the local profile's saved credentials. Always revoke from Android to invalidate the approval, especially after losing a device. Revoking the browser does not sign out of accounts or cancel shell jobs.
+
+## Always-on
+
+1. Use the local `-PremoteLab` APK and keep both Mac lab services running. Approve a profile as described above. Disable Web Terminal to end the manual connection. Leave the terminal ready or stop Linux.
+2. Select **Always-on · Off** and confirm **Enable Always-on** on Android. This starts the terminal if necessary. After Android reboots the foreground service waits for the first unlock and checks that trust still exists. No new QR is issued. The bookmark in the approved profile offers **Reconnect**. Anyone with this profile can run shell commands while the screen is off.
+3. After a network loss, input is disabled. Android retains the running VM, waits for the default network and backs off failed connections up to 30 seconds. An active trusted tab tries to reconnect for up to 15 minutes. The browser never resends terminal input. Inspect the result of any interrupted command before trying it again.
+4. Disabling Always-on or Web Terminal, confirming **Stop remote access**, stopping Linux or revoking any browser disables future automatic starts. If the browser cannot confirm Stop, disable access directly in Android. Stopping remote access leaves the local shell running. Enroll new browsers via manual QR pairing only.
+
+Automatic sessions use a fresh trusted-only offer. A claim without a first stream expires after one minute. Each offer lasts at most eight hours. Android sends a pulse every 12 seconds and the relay retires a silent device after 50 seconds. A disconnected browser can hold its slot for 15 minutes. After the window, open the bookmark and reconnect. Browser Stop blocks new input while waiting for the device to close the offer.
+
+Android reboot starts a fresh shell. It cannot resume a running job. The lab omits direct boot, force-stop recovery and guarantees under battery restrictions. The matching local relay certificate is still required. This mode does not connect to the public relay.
+
+### Emulator verification
+
+Two clean boot checks on Emocio_API_36 started the foreground service without opening the activity. In an isolated package, pair a disposable profile and enable Always-on, then reboot Android after a clean guest shutdown that retains the setting. Check that the boot ID changed and the VM reached readiness. Verify a second profile cannot attach. In the approved tab set a shell variable to the current PID and append one line to a temporary counter file. Sleep the display, disable Wi-Fi and mobile data, verify the default network is absent and input is disabled, then restore both radios. Check automatic reconnection, the original VM and shell PIDs, and exactly one counter line. Both runs passed. After browser Stop and a clean local shutdown, a third boot started no service or VM. These checks used loopback and a temporary test profile. They do not measure physical-device power use or job recovery after a crash.
 
 ## Return after quitting Chrome
 

@@ -103,6 +103,17 @@
     <string name="web_connected">Browser in control. Disabling access leaves Linux running.</string>
     <string name="web_reconnect">Return to the same tab within 2 minutes. For a new code, disable and enable Web Terminal again.</string>
     <string name="trusted_devices">Trusted devices</string>
+    <string name="always_off">Always-on · Off</string>
+    <string name="always_on">Always-on · On</string>
+    <string name="always_enable">Enable Always-on</string>
+    <string name="always_disable">Disable Always-on</string>
+    <string name="always_need_trust">Start the Linux terminal, enable the encrypted relay and pair a browser by QR. Choose Trust device in the browser, then approve its code in Trusted devices. Disable Web Terminal before enabling Always-on.</string>
+    <string name="always_wait">Stop Linux or wait for the Linux terminal to be ready and disable Web Terminal. Then try again.</string>
+    <string name="always_warning">Linux and the encrypted relay will start now and after the first unlock following each Android restart. They reconnect when the network returns.\n\nAnyone using a trusted browser profile can run commands and access signed-in accounts, even with the screen off. This uses battery and data.\n\nStopping Linux, disabling Web Terminal or revoking a browser turns off Always-on for future restarts too.</string>
+    <string name="always_leave_running">Disconnect the relay and turn off automatic startup and reconnection. Linux will keep running. Trusted browsers stay saved.</string>
+    <string name="always_failed">Could not change Always-on. Check the current setting and trusted devices, then try again.</string>
+    <string name="always_offline">Waiting for the network. The encrypted relay will reconnect automatically.</string>
+    <string name="always_waiting">Waiting for a trusted browser. Open the address in its saved profile and select Reconnect.</string>
     <string name="trust_loading">Checking trusted devices…</string>
     <string name="trust_empty">No trusted devices yet. Pair by QR, choose Trust device in the browser, then tap Refresh.</string>
     <string name="trust_full">Five devices are trusted. Revoke one and pair again to add another.</string>
@@ -113,7 +124,7 @@
     <string name="trust_approve">Trust browser</string>
     <string name="trust_revoke">Revoke access</string>
     <string name="trust_compare">Only approve if your browser shows the same code.\n\n%1$s\n\nAnyone using this browser profile can control Linux and access signed-in accounts whenever you enable the encrypted relay, even after Linux restarts.</string>
-    <string name="trust_remove">Revoking %1$s ends the current encrypted connection. This browser will need a new QR code to connect again.</string>
+    <string name="trust_remove">Revoking %1$s ends the current encrypted connection and turns off Always-on. This browser will need a new QR code to connect again.</string>
     <string name="trust_added">Browser trusted</string>
     <string name="trust_removed">Browser access revoked</string>
     <string name="trust_failed">Could not update trusted devices. Reopen the list and check the browser code.</string>
