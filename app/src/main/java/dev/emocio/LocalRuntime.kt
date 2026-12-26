@@ -134,7 +134,31 @@ object LocalRuntime {
         }
     }
 
-    private var web: WebTerminal? = null
+    private var web: WebEndpoint? = null
+
+    internal val pairingCode get() = (web as? DirectTerminal)?.code
+
+    fun startBrowser(context: Context) {
+        if (!available(context) || !state.terminal || state.phase != LocalPhase.READY || state.webEnabled) return
+        lateinit var endpoint: DirectTerminal
+        endpoint = DirectTerminal(context.assets, { status ->
+            main.post {
+                if (web === endpoint) publish(state.copy(browser = status))
+            }
+        }, { status ->
+            main.post {
+                if (web === endpoint) {
+                    web = null
+                    TerminalIO.disableWeb()
+                    publish(state.copy(webEnabled = false, browser = status))
+                }
+            }
+        })
+        if (!TerminalIO.enableWeb(endpoint)) return
+        web = endpoint
+        publish(state.copy(webEnabled = true, browser = BrowserStatus.STARTING))
+        endpoint.start()
+    }
 
     fun setWebEnabled(context: Context, enabled: Boolean) {
         if (!state.terminal || state.phase != LocalPhase.READY || state.webEnabled == enabled) return
@@ -156,7 +180,7 @@ object LocalRuntime {
             TerminalIO.disableWeb()
             web = null
         }
-        publish(state.copy(webEnabled = enabled))
+        publish(state.copy(webEnabled = enabled, browser = BrowserStatus.OFF))
     }
 
     fun stop() {

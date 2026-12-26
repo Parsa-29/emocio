@@ -2,8 +2,9 @@
 
 (() => {
   const storageKey = 'emocio.web';
-  let token = location.hash.slice(1);
-  if (token) history.replaceState(null, '', location.pathname);
+  const direct = document.documentElement.dataset.direct === 'true';
+  let token = direct ? null : location.hash.slice(1);
+  if (location.hash) history.replaceState(null, '', location.pathname);
   try {
     if (token) sessionStorage.setItem(storageKey, token);
     else token = sessionStorage.getItem(storageKey);
@@ -19,6 +20,7 @@
   const keys = byId('keys');
   const reconnect = byId('reconnect');
   const stop = byId('stop');
+  stop.textContent = direct ? 'Stop web access' : 'Stop relay';
   const status = byId('status');
   const encoder = new TextEncoder();
   const term = new Terminal({
@@ -49,12 +51,66 @@
   }
 
   async function post(path, body, signal) {
+    const headers = { 'X-Client-Id': clientId };
+    if (path !== '/pair') headers.Authorization = 'Bearer ' + token;
     const response = await fetch(path, {
-      method: 'POST', body, signal, redirect: 'error', cache: 'no-store',
-      headers: { Authorization: 'Bearer ' + token, 'X-Client-Id': clientId },
+      method: 'POST', body, signal, headers, redirect: 'error', cache: 'no-store',
     });
     if (!response.ok) throw response;
     return response;
+  }
+
+  const pairing = byId('pairing');
+  const pin = byId('pin');
+  const pairError = byId('pair-error');
+  function requestPairing(message = '') {
+    show('Offline', 'Pair this browser with Android to connect.');
+    pairError.textContent = message;
+    pairing.showModal();
+  }
+
+  if (direct) {
+    pairing.oncancel = event => event.preventDefault();
+    byId('pair').onsubmit = async event => {
+      event.preventDefault();
+      const submit = byId('pair-submit');
+      if (submit.disabled || token) return;
+      if (!/^[0-9]{10}$/.test(pin.value)) {
+        pairError.textContent = 'Enter all 10 digits.';
+        return;
+      }
+      const code = pin.value;
+      pin.value = '';
+      pin.disabled = submit.disabled = true;
+      submit.textContent = 'Connecting…';
+      pairError.textContent = '';
+      try {
+        const response = await post('/pair', code, AbortSignal.timeout(10000));
+        const bearer = (await response.text()).trim();
+        if (!/^[A-Za-z0-9_-]+$/.test(bearer)) throw new Error();
+        token = bearer;
+        try { sessionStorage.setItem(storageKey, token); } catch { /* Keep in memory. */ }
+        pairing.close();
+        connect();
+      } catch (error) {
+        pairError.textContent = {
+          403: 'Incorrect code. Check the digits on Android and try again.',
+          409: 'Another browser is already paired. Restart web access on Android to switch browsers.',
+          410: 'Restart web access on Android for a new code.',
+        }[error.status] || 'Could not pair. Check web access on Android and try again.';
+      } finally {
+        pin.disabled = submit.disabled = false;
+        submit.textContent = 'Connect to terminal';
+        if (pairing.open) pin.focus();
+      }
+    };
+  }
+
+  function expired() {
+    forget();
+    term.reset();
+    if (direct) requestPairing('Access expired. Enter the current code from Android.');
+    else show('Expired', 'Open the local launcher to start a new session.');
   }
 
   function disconnect(session, error) {
@@ -62,15 +118,14 @@
     active = null;
     session.abort();
     if (error?.status === 401 || error?.status === 403) {
-      forget();
-      term.reset();
-      show('Expired', 'Open the local launcher to start a new session.');
+      expired();
     } else if (error?.status === 409) {
       show('In use', 'Close the other terminal tab, then reconnect.');
     } else if (error?.status === 503) {
       show('Unavailable', 'Start the Linux terminal on Android, then reconnect.');
     } else {
-      show('Offline', 'Reconnect or open the local launcher. Check the prompt before typing again.');
+      show('Offline', direct ? 'Check web access on Android, then reconnect.' :
+        'Reconnect or open the local launcher. Check the prompt before typing again.');
     }
   }
 
@@ -116,7 +171,7 @@
   new ResizeObserver(() => fit.fit()).observe(screen);
 
   async function connect() {
-    if (!token) return show('Offline', 'Open the local launcher to connect.');
+    if (!token) return direct ? requestPairing() : show('Offline', 'Open the local launcher to connect.');
     if (active) return;
     const session = active = new AbortController();
     queue = Promise.resolve();
@@ -171,9 +226,12 @@
       await post('/stop', null, AbortSignal.timeout(5000));
       forget();
       term.reset();
-      show('Stopped', 'Browser access ended. Open the local launcher to connect again.');
-    } catch {
-      show('Offline', 'Could not confirm shutdown. Check the local launcher.');
+      show('Stopped', direct ? 'Web access ended. Enable Web Terminal on Android and reload to pair again.' :
+        'Browser access ended. Open the local launcher to connect again.');
+    } catch (error) {
+      if (direct && error.status === 401) return expired();
+      show('Offline', direct ? 'Could not confirm shutdown. Check web access on Android.' :
+        'Could not confirm shutdown. Check the local launcher.');
     } finally {
       session?.abort();
     }

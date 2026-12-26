@@ -118,7 +118,7 @@ class MainActivity : Activity() {
 
     private fun showRuntime(state: LocalState) {
         val secure = WindowManager.LayoutParams.FLAG_SECURE
-        val hideCode = state.agent.code != null
+        val hideCode = state.agent.code != null || state.browser == BrowserStatus.PAIR
         if (hideCode != (window.attributes.flags and secure != 0)) {
             if (hideCode) window.addFlags(secure) else window.clearFlags(secure)
         }
@@ -435,6 +435,7 @@ class MainActivity : Activity() {
         private val body: LinearLayout
         private var phase: LocalPhase? = null
         private var webEnabled = false
+        private var browser = BrowserStatus.OFF
         private var currentAgent: AgentState? = null
         private var projectBusy = false
         private var agentBody: LinearLayout? = null
@@ -447,6 +448,36 @@ class MainActivity : Activity() {
             title = card.label("", if (ka) 21 else 24, top = 8, bold = true)
             card.addView(progress, LayoutParams(MATCH_PARENT, 12.dp).apply { topMargin = 12.dp })
             body = card.block()
+        }
+
+        private fun showBrowser() {
+            val hint = when (browser) {
+                BrowserStatus.OFF -> if (webEnabled) R.string.web_active else return
+                BrowserStatus.STARTING -> R.string.web_starting
+                BrowserStatus.PAIR -> R.string.web_pair
+                BrowserStatus.CONNECTED -> R.string.web_connected
+                BrowserStatus.RECONNECT -> R.string.web_reconnect
+                BrowserStatus.FAILED -> R.string.web_failed
+                BrowserStatus.EXPIRED -> R.string.web_expired
+            }
+            body.label(getString(hint), 14, WHITE, top = 10)
+            if (browser == BrowserStatus.PAIR) {
+                body.label("http://" + TerminalHttp.HOST, 16, MINT, top = 6)
+                LocalRuntime.pairingCode?.let { pin ->
+                    body.label(pin, 24, WHITE, top = 4, bold = true).apply {
+                        typeface = Typeface.MONOSPACE
+                        isSaveEnabled = false
+                    }
+                }
+                body.action(R.string.web_open, 8, primary = false) {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://" + TerminalHttp.HOST)))
+                    } catch (_: ActivityNotFoundException) {
+                        android.widget.Toast.makeText(this@MainActivity,
+                            R.string.web_no_browser, android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
         }
 
         fun show(state: LocalState) {
@@ -463,7 +494,8 @@ class MainActivity : Activity() {
             }
             // Keep the same Stop button and scroll position throughout the installation.
             if (phase == state.phase && wasInstalled == installed && phase != LocalPhase.FAILED && currentAgent == state.agent &&
-                projectBusy == state.project.busy && webEnabled == state.webEnabled) return
+                projectBusy == state.project.busy && webEnabled == state.webEnabled && browser == state.browser) return
+            browser = state.browser
             webEnabled = state.webEnabled
             projectBusy = state.project.busy
             currentAgent = state.agent
@@ -528,12 +560,18 @@ class MainActivity : Activity() {
                             body.action(R.string.shell_open, 14) {
                                 startActivity(Intent(this@MainActivity, TerminalActivity::class.java))
                             }
+                            body.action(R.string.web_enable, 10, primary = false) {
+                                LocalRuntime.startBrowser(applicationContext)
+                            }
+                            body.action(R.string.web_legacy, 8, primary = false) {
+                                LocalRuntime.setWebEnabled(applicationContext, true)
+                            }
+                        } else {
+                            body.action(R.string.web_disable, 10) {
+                                LocalRuntime.setWebEnabled(applicationContext, false)
+                            }
                         }
-                        body.action(if (webEnabled) R.string.web_disable else R.string.web_enable,
-                            10, primary = webEnabled) {
-                            LocalRuntime.setWebEnabled(applicationContext, !state.webEnabled)
-                        }
-                        if (webEnabled) body.label(getString(R.string.web_active), 14, WHITE, top = 8)
+                        showBrowser()
                     }
                     body.label(getString(R.string.shell_details), 14, GRAY, top = 12)
                     body.action(R.string.local_stop, 10, primary = false) { LocalRuntime.stop() }

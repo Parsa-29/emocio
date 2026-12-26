@@ -8,7 +8,7 @@ The APK uses the single fixture in `lab/checkout`. Keep the verifier outside the
 
 For terminal changes follow [docs/linux-terminal.md](docs/linux-terminal.md). Run `node --test app/src/test/js/terminal.test.js`, verify the real PTY and package persistence after Stop, and keep terminal output out of Logcat. Never attach the Codex volume in terminal mode.
 
-For browser control use [docs/web-terminal.md](docs/web-terminal.md) and run `node --test tools/web-terminal.test.mjs tools/web/client.test.mjs`. Keep the relay on loopback and never share or commit launch credentials.
+For browser control use [docs/web-terminal.md](docs/web-terminal.md) and run `node --test tools/web-terminal.test.mjs tools/web/client.test.mjs`. Keep the legacy relay on loopback and the Android listener scoped to loopback and the AVD host gateway. Never log or commit pairing credentials. Run isolated UI tests with the display awake and direct browser commands separately with the screen off.
 
 For the optional ARM64 emulator lab, run `python3 -B -m unittest discover -s lab/linux` and follow [lab/linux/README.md](lab/linux/README.md) on Emocio_API_36 only. Keep the guest offline. A Codex handshake alone does not verify a model turn.
 

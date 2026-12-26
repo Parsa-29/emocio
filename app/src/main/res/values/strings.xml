@@ -97,6 +97,15 @@
     <string name="service_ready">Linux running · Ready for tasks</string>
     <string name="service_working">Linux running · Task in progress</string>
     <string name="shell_start">Start Linux terminal</string>
+    <string name="web_legacy">Connect Mac via ADB</string>
+    <string name="web_starting">Starting browser server…</string>
+    <string name="web_pair">Open this address in the browser on this Android device. Enter the single-use code within 2 minutes. Keep it private.</string>
+    <string name="web_connected">Browser in control. Disabling access leaves Linux running.</string>
+    <string name="web_reconnect">Return to the same tab within 2 minutes. For a new code, disable and enable Web Terminal again.</string>
+    <string name="web_failed">Could not start the server. Check that port 18787 is available.</string>
+    <string name="web_expired">Session expired or too many attempts. Enable Web Terminal again.</string>
+    <string name="web_open">Open in browser</string>
+    <string name="web_no_browser">No browser found.</string>
     <string name="web_enable">Enable Web Terminal</string>
     <string name="web_disable">Disable Web Terminal</string>
     <string name="web_active">An authorized ADB computer can control this shell until you disable access or stop Linux.</string>

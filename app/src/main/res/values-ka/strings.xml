@@ -91,6 +91,15 @@
     <string name="service_ready">Linux მუშაობს · მზადაა დავალებისთვის</string>
     <string name="service_working">Linux მუშაობს · დავალება სრულდება</string>
     <string name="shell_start">გაუშვი Linux-ის ტერმინალი</string>
+    <string name="web_legacy">Mac-თან დაკავშირება ADB-ით</string>
+    <string name="web_starting">სერვერი ირთვება…</string>
+    <string name="web_pair">გახსენი მისამართი ამ Android-ის ბრაუზერში და შეიყვანე ერთჯერადი კოდი. მოქმედებს 2 წუთი. კოდი სხვას არ გაუზიარო.</string>
+    <string name="web_connected">ბრაუზერი მართავს ტერმინალს. წვდომის გათიშვის შემდეგ Linux მუშაობას განაგრძობს.</string>
+    <string name="web_reconnect">სესიის აღსადგენად 2 წუთში გახსენი იგივე ჩანართი. ახალი კოდისთვის გამორთე და თავიდან ჩართე ვებტერმინალი.</string>
+    <string name="web_failed">სერვერი ვერ ჩაირთო. შეამოწმე, თავისუფალია თუ არა პორტი 18787.</string>
+    <string name="web_expired">წვდომის ვადა ან მცდელობები ამოიწურა. თავიდან ჩართე ვებტერმინალი.</string>
+    <string name="web_open">გახსენი ბრაუზერში</string>
+    <string name="web_no_browser">ბრაუზერი ვერ მოიძებნა.</string>
     <string name="web_enable">ჩართე ვებტერმინალი</string>
     <string name="web_disable">გამორთე ვებტერმინალი</string>
     <string name="web_active">ADB-ით ავტორიზებულ კომპიუტერს შეუძლია მართოს ტერმინალი, სანამ წვდომას არ გამორთავ ან Linux-ს არ შეაჩერებ.</string>

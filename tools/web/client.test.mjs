@@ -5,11 +5,14 @@ import { runInNewContext } from 'node:vm';
 import { setImmediate as tick } from 'node:timers/promises';
 import xterm from '../../app/src/main/assets/term/xterm.js';
 
-async function page({ hash = '#local-test', status = 200, replay = '', input } = {}) {
+async function page({ hash = '#local-test', status = 200, replay = '', input,
+                      direct = false, stored, pairStatus = 200 } = {}) {
   const source = new URL('./client.js', import.meta.url);
   assert.ok(existsSync(source), 'missing web terminal client');
   const requests = [], elements = {}, storage = new Map();
-  const byId = id => elements[id] ??= { dataset: {}, addEventListener() {} };
+  if (stored) storage.set('emocio.web', stored);
+  const byId = id => elements[id] ??= { dataset: {}, addEventListener() {}, focus() {},
+    showModal() { this.open = true; }, close() { this.open = false; } };
   let term, stream, url;
   runInNewContext(readFileSync(source, 'utf8'), {
     location: { hash, pathname: '/' },
@@ -19,7 +22,7 @@ async function page({ hash = '#local-test', status = 200, replay = '', input } =
       removeItem: key => storage.delete(key),
     },
     crypto: { randomUUID: () => 'one-tab' },
-    document: { getElementById: byId },
+    document: { getElementById: byId, documentElement: { dataset: { direct: String(direct) } } },
     TextEncoder, Uint8Array, AbortController, AbortSignal,
     ResizeObserver: class { observe() {} },
     Terminal: class extends xterm.Terminal {
@@ -29,6 +32,7 @@ async function page({ hash = '#local-test', status = 200, replay = '', input } =
     FitAddon: { FitAddon: class { activate() {} fit() { term.resize(90, 26); } } },
     async fetch(path, options) {
       requests.push({ path, ...options });
+      if (path === '/pair') return new Response('test_token-123', { status: pairStatus });
       if (path === '/input' && input) return input();
       if (path !== '/stream') return new Response(null, { status: 204 });
       if (status !== 200) return new Response(null, { status });
@@ -40,8 +44,66 @@ async function page({ hash = '#local-test', status = 200, replay = '', input } =
   });
   await tick();
   return { requests, term, stream, storage, url, elements,
+    async pair(value = '0123456789') {
+      elements.pin.value = value;
+      await elements.pair.onsubmit({ preventDefault() {} });
+      await tick();
+    },
     inputs: () => requests.filter(r => r.path === '/input').map(r => r.body) };
 }
+
+test('Android ignores launch fragments and pairs with ten digits before opening a stream', async () => {
+  const p = await page({ direct: true });
+  assert.equal(p.requests.length, 0);
+  assert.equal(p.elements.pairing.open, true);
+  assert.equal(p.elements.keys.disabled, true);
+  assert.equal(p.storage.size, 0);
+  await p.pair('123');
+  await p.pair('012345678x');
+  assert.equal(p.requests.length, 0);
+  await p.pair();
+  assert.deepEqual(p.requests.map(r => r.path), ['/pair', '/stream', '/resize']);
+  assert.equal(p.requests[0].body, '0123456789');
+  assert.equal(p.requests[0].headers.Authorization, undefined);
+  assert.equal(p.requests[1].body, null);
+  assert.equal(p.elements.pin.value, '');
+  assert.equal(p.elements.pairing.open, false);
+  assert.deepEqual([...p.storage.values()], ['test_token-123']);
+  p.term.input('a');
+  await tick();
+  await p.elements.stop.onclick();
+  assert.deepEqual(p.requests.slice(-2).map(r => r.path), ['/input', '/stop']);
+  for (const r of p.requests) {
+    assert.equal(r.method, 'POST');
+    assert.equal(r.headers['X-Client-Id'], 'one-tab');
+    if (r.path !== '/pair') assert.equal(r.headers.Authorization, 'Bearer test_token-123');
+  }
+  assert.equal(p.storage.size, 0);
+  assert.doesNotMatch(p.elements.hint.textContent, /relay|launcher/i);
+});
+
+test('Android pairing errors clear the field and leave the terminal locked', async () => {
+  for (const [pairStatus, hint] of [[403, /incorrect/i], [410, /new code/i], [409, /already paired/i]]) {
+    const p = await page({ direct: true, hash: '', pairStatus });
+    assert.equal(p.elements.pairing?.open, true);
+    await p.pair();
+    assert.equal(p.elements.pairing.open, true);
+    assert.equal(p.elements.pin.value, '');
+    assert.match(p.elements['pair-error'].textContent, hint);
+    assert.equal(p.elements.keys.disabled, true);
+    assert.equal(p.storage.size, 0);
+    assert.deepEqual(p.requests.map(r => r.path), ['/pair']);
+  }
+});
+
+test('Android resumes from tab storage and prompts again if access expires', async () => {
+  const p = await page({ direct: true, hash: '', stored: 'old', status: 401 });
+  assert.equal(p.requests[0].headers.Authorization, 'Bearer old');
+  assert.equal(p.storage.size, 0);
+  assert.equal(p.elements.keys.disabled, true);
+  assert.equal(p.elements.pairing?.open, true);
+  assert.match(p.elements['pair-error'].textContent, /expired/i);
+});
 
 test('launch removes the fragment and uses one authenticated tab for all requests', async () => {
   const p = await page();

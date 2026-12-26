@@ -6,7 +6,8 @@ enum class LocalPhase {
 
 data class LocalState(val phase: LocalPhase, val percent: Int = 0, val detail: String = "",
                     val agent: AgentState = AgentState(), val project: ProjectState = ProjectState(),
-                    val terminal: Boolean = false, val webEnabled: Boolean = false)
+                    val terminal: Boolean = false, val webEnabled: Boolean = false,
+                    val browser: BrowserStatus = BrowserStatus.OFF)
 
 /** Only ordered markers from the live child process can advance the runtime card. */
 class GuestEvents(terminal: Boolean = false) {

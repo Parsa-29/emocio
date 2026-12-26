@@ -3,6 +3,11 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
+def browserAssets = tasks.register('browserAssets', Sync) {
+    from(rootProject.file('tools/web')) { include 'index.html', 'style.css', 'client.js' }
+    into(layout.buildDirectory.dir('browserAssets/browser'))
+}
+
 android {
     namespace = 'dev.emocio'
     compileSdk = 36
@@ -14,14 +19,22 @@ android {
         versionName = '0.1'
         testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
     }
+    buildTypes.debug.manifestPlaceholders.testNetworkPolicy = '@null'
     // connectedAndroidTest uninstalls its target. Preserve the primary AVD workspace.
     if (project.hasProperty('isolatedChecks') ||
         gradle.startParameter.taskNames.any { it.toLowerCase(Locale.ROOT).contains('connected') }) {
         buildTypes.debug.applicationIdSuffix = '.uitest'
+        // Permit only the isolated WebView test to use HTTP on loopback.
+        sourceSets.debug.res.srcDir('src/isolated/res')
+        if (project.hasProperty('liveBrowserCheck')) {
+            sourceSets.androidTest.java.srcDir('src/liveCheck/java')
+        }
+        buildTypes.debug.manifestPlaceholders.testNetworkPolicy = '@xml/test_loopback'
     }
     bundle { language { enableSplit = false } }
     sourceSets.main.assets.srcDir('../lab/checkout')
     sourceSets.debug.assets.srcDir(rootProject.file('build/one-tap/assets'))
+    sourceSets.debug.assets.srcDir(layout.buildDirectory.dir('browserAssets'))
     sourceSets.debug.jniLibs.srcDir(rootProject.file('build/one-tap/jniLibs'))
     sourceSets.debug.jniLibs.srcDir(rootProject.file('build/android-host'))
     androidResources { noCompress += 'acimg' }
@@ -69,5 +82,5 @@ def androidHost = tasks.register('androidHost', Exec) {
 }
 
 tasks.configureEach {
-    if (name == 'preDebugBuild') dependsOn packageRuntime, androidHost
+    if (name == 'preDebugBuild') dependsOn packageRuntime, androidHost, browserAssets
 }
