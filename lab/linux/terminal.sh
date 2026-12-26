@@ -42,7 +42,63 @@ ln -s fd/2 dev/stderr
 mount -t proc -o nosuid,nodev,noexec proc proc
 mount -t sysfs -o ro,nosuid,nodev,noexec sysfs sys
 mount -t tmpfs -o nosuid,nodev tmpfs run
-mkdir -m 700 run/claude
+mkdir -m 700 run/claude run/codex
+# Mount only the pinned static executable. Home and login are ephemeral.
+mkdir run/emocio
+touch run/emocio/codex
+mount --bind /usr/local/bin/codex run/emocio/codex
+mount -o remount,bind,ro run/emocio/codex
+# All CLI entry points live in a fresh tmpfs, including on existing disks.
+for script in emocio agent-session; do
+    cp "/opt/$script" "run/emocio/$script"
+    chmod 755 "run/emocio/$script"
+done
+# Reuse the bundled interpreter and stdlib, with no package download.
+mkdir -p run/python/bin run/python/lib/python3.12
+mount --bind /usr/lib/python3.12 run/python/lib/python3.12
+mount -o remount,bind,ro run/python/lib/python3.12
+cp -L /usr/bin/python3.12 run/python/bin/
+cp -L /usr/lib/libpython3.12.so.1.0 run/python/lib/
+cp /opt/project-user.py /opt/harness.py run/emocio/
+cat > run/emocio/python3 <<'PY'
+#!/bin/sh
+if [ -x /usr/bin/python3 ]; then exec /usr/bin/python3 "$@"; fi
+export LD_LIBRARY_PATH=/run/python/lib
+exec /run/python/bin/python3.12 "$@"
+PY
+chmod 755 run/emocio/python3
+# Use the verified guest Git when the user hasn't installed Git with apk yet.
+if [ ! -x usr/bin/git ]; then
+    mkdir run/git
+    cp /usr/bin/git run/git/
+    cp -L /usr/libexec/git-core/git-remote-https run/git/
+    for lib in libpcre2-8.so.0 libcurl.so.4 libcares.so.2 libnghttp2.so.14 libidn2.so.0 libpsl.so.5 libzstd.so.1 libbrotlidec.so.1 libbrotlicommon.so.1 libunistring.so.5; do
+        cp -L "/usr/lib/$lib" run/git/
+    done
+    cat > run/emocio/git <<'GIT'
+#!/bin/sh
+if [ -x /usr/bin/git ]; then exec /usr/bin/git "$@"; fi
+export GIT_EXEC_PATH=/run/git LD_LIBRARY_PATH=/run/git GIT_TEMPLATE_DIR=/run/git-template
+exec /run/git/git "$@"
+GIT
+    mkdir run/git-template
+    chmod 755 run/emocio/git
+fi
+chroot /workspace /bin/sh -ec '
+    export PATH=/bin:/usr/bin:/usr/sbin:/sbin
+    mkdir -p /projects
+    grep -q "^acwork:" /etc/group || addgroup -S acwork
+    for u in accodex acclaude acproject; do
+        id "$u" >/dev/null 2>&1 || adduser -D -H -G acwork -h "/run/$u" -s /bin/sh "$u"
+        [ "$(id -u "$u")" -gt 0 ]
+        mkdir -m 700 "/run/$u"
+        chown "$u":acwork "/run/$u"
+    done
+'
+cat > etc/profile.d/emocio-tools.sh <<'PROFILE'
+export PATH="/run/emocio:$PATH"
+export CODEX_HOME=/run/codex
+PROFILE
 cd /
 stage=terminal
 # Keep the relay policy private to this guest. The credential port is separate from the PTY.
@@ -60,7 +116,7 @@ for item in os.listdir("/proc"):
         except FileNotFoundError:
             pass'
 sync
-for m in run sys proc dev/ptmx dev/tty dev/urandom dev/random dev/full dev/zero dev/null dev/pts dev; do
+for m in run/python/lib/python3.12 run/emocio/codex run sys proc dev/ptmx dev/tty dev/urandom dev/random dev/full dev/zero dev/null dev/pts dev; do
     umount "/workspace/$m"
 done
 umount /workspace

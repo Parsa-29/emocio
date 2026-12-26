@@ -62,6 +62,7 @@ class MainActivity : Activity() {
     private lateinit var content: LinearLayout
     private lateinit var report: DeviceReport
     private var freeStorage: TextView? = null
+    private var readings: LinearLayout? = null
     private var localAvailable = false
     private var installed = false
     private var lastPhase: LocalPhase? = null
@@ -177,6 +178,7 @@ class MainActivity : Activity() {
                 if (snapshot != null) {
                     report = snapshot
                     freeStorage?.text = capacity(snapshot.free)
+                    readings?.apply { removeAllViews(); diagnostics() }
                 }
                 if (!installed && hasMarker) {
                     installed = true
@@ -215,7 +217,7 @@ class MainActivity : Activity() {
         val previous = stage
         worker.execute {
             val snapshot = DeviceReport.read(app)
-            val available = LocalRuntime.available(app)
+            val available = snapshot.target.blocker() == null
             val hasMarker = available && LocalRuntime.installed(app)
             var message: Int? = null
             val next = try {
@@ -246,6 +248,7 @@ class MainActivity : Activity() {
                     error != null -> Screen.REPORT
                     target == Screen.SAMPLE && stage == Stage.EMPTY -> Screen.REPORT
                     target != null -> target
+                    BuildConfig.PHONE_PILOT -> Screen.REPORT
                     localAvailable && LocalRuntime.state.phase != LocalPhase.IDLE -> Screen.INTRO
                     stage == Stage.PREPARED -> Screen.SAMPLE
                     stage == Stage.APPLIED -> Screen.REPORT
@@ -333,6 +336,7 @@ class MainActivity : Activity() {
     private fun render() {
         localCard = null
         freeStorage = null
+        readings = null
         content.removeAllViews()
         content.brand()
         if (resources.getBoolean(R.bool.sealed_lab)) {
@@ -420,6 +424,7 @@ class MainActivity : Activity() {
             freeStorage = metric(R.string.space, capacity(report.free))
         }
         details.label(getString(if (report.virtual) R.string.virtual_note else R.string.device_note), 13, GRAY, top = 17)
+        readings = block(14, card = true).apply { diagnostics() }
         val demo = block(14, card = true)
         val saved = stage == Stage.APPLIED
         demo.label(getString(R.string.sample_title), 19, bold = true)
@@ -451,6 +456,66 @@ class MainActivity : Activity() {
             card.labRow(R.string.lab_codex, lab.codex)
             card.label(getString(R.string.lab_agent, agent), 14, GRAY, top = 14)
         }
+    }
+
+    private fun LinearLayout.diagnostics() {
+        val current = report
+        val target = current.target
+        val unknown = getString(R.string.unknown)
+        label(getString(R.string.check_linux), 17, bold = true)
+        label(getString(R.string.check_platform, target.sdk, capacity(target.pageBytes.takeIf { it > 0 }), current.cores),
+            14, GRAY, top = 8)
+        label(getString(R.string.check_ram, capacity(current.available)), 14, GRAY, top = 4)
+        val blocker = when (target.blocker()) {
+            RuntimeBlock.BUILD -> R.string.check_build
+            RuntimeBlock.SDK -> R.string.check_sdk
+            RuntimeBlock.ABI -> R.string.check_abi
+            RuntimeBlock.PAGES -> R.string.check_pages
+            RuntimeBlock.FILES -> R.string.check_files
+            null -> null
+        }
+        if (blocker != null) label(getString(blocker), 14, ALERT, top = 8)
+        else if (!LocalRuntime.state.serviceActive) {
+            val limits = current.limits
+            if (limits == null) label(getString(R.string.check_low), 14, ALERT, top = 8)
+            else label(getString(R.string.check_profile, limits.ramMiB, limits.cores), 14, MINT, top = 8)
+        }
+        label(getString(if (current.notifications) R.string.check_notify_ok else R.string.check_notify),
+            13, GRAY, top = 6)
+        label(getString(R.string.check_power), 16, bold = true, top = 18)
+        val charge = getString(when (current.charging) {
+            true -> R.string.check_charging
+            false -> R.string.check_unplugged
+            null -> R.string.unknown
+        })
+        val temperature = current.batteryTenths?.let { getString(R.string.check_temperature, it / 10.0) } ?: unknown
+        label("$charge · $temperature", 14, GRAY, top = 6)
+        val heat = current.thermal?.let { resources.getStringArray(R.array.thermal_levels).getOrNull(it) }
+        label(getString(R.string.check_heat, heat ?: unknown), 14,
+            if ((current.thermal ?: 0) >= 3) ALERT else GRAY, top = 4)
+        if (current.terminalStorage != null || current.projectStorage != null) {
+            label(getString(R.string.check_storage), 16, bold = true, top = 18)
+            fun disk(name: Int, plan: StoragePlan?) {
+                if (plan == null) return
+                label(getString(R.string.check_disk, getString(name), capacity(plan.needed),
+                    capacity(plan.fresh), capacity(plan.replacement)), 14,
+                    if (current.free != null && current.free < plan.needed) ALERT else GRAY, top = 8)
+            }
+            disk(R.string.check_shell, current.terminalStorage)
+            disk(R.string.check_project, current.projectStorage)
+        }
+        label(getString(R.string.check_bench), 16, bold = true, top = 18)
+        val benchmark = LocalRuntime.latestBenchmark?.takeIf { it.virtual == current.virtual }
+        if (benchmark == null) label(getString(R.string.check_wait), 14, GRAY, top = 6)
+        else {
+            val sample = benchmark.sample
+            val time = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,
+                java.text.DateFormat.MEDIUM, resources.configuration.locales[0]).format(java.util.Date(benchmark.measuredAt))
+            label(getString(R.string.check_result, getString(if (benchmark.virtual) R.string.virtual else R.string.device),
+                time, benchmark.bootMs, sample.ptyMs, sample.gitMs, sample.computeMs,
+                sample.memoryKiB / 1024, benchmark.limits.ramMiB, sample.cores), 14, MINT, top = 8)
+        }
+        label(getString(R.string.check_short), 13, GRAY, top = 8)
     }
 
     private fun LinearLayout.labRow(name: Int, status: LabStatus, passed: Int = R.string.lab_passed) {
@@ -735,7 +800,7 @@ class MainActivity : Activity() {
         private var installTitle = R.string.local_installing
 
         init {
-            card.label(getString(R.string.local_offline), 13, MINT, bold = true)
+            card.label(getString(if (BuildConfig.PHONE_PILOT) R.string.phone_pilot else R.string.local_offline), 13, MINT, bold = true)
             title = card.label("", if (ka) 21 else 24, top = 8, bold = true)
             card.addView(progress, LayoutParams(MATCH_PARENT, 12.dp).apply { topMargin = 12.dp })
             body = card.block()
@@ -899,7 +964,9 @@ class MainActivity : Activity() {
                             installed -> R.string.local_reclaim
                             else -> R.string.local_storage
                         })
-                    } else state.detail.take(160).replace(Regex("[\\p{C}\\s]+"), " ").trim()
+                    } else if (state.detail == "memory") getString(R.string.check_low)
+                    else if (state.detail == "payload") getString(R.string.check_files)
+                    else state.detail.take(160).replace(Regex("[\\p{C}\\s]+"), " ").trim()
                     if (reason.isNotEmpty()) body.label(reason, 14, GRAY, top = 12)
                     body.action(R.string.local_retry, 18) { startMode(state.terminal) }
                     if (state.terminal) {
@@ -918,22 +985,24 @@ class MainActivity : Activity() {
                             body.action(R.string.web_enable, 10, primary = false) {
                                 LocalRuntime.startBrowser(applicationContext)
                             }
-                            body.action(R.string.web_sealed, 8, primary = false) {
-                                if (resources.getBoolean(R.bool.sealed_lab) || resources.getBoolean(R.bool.hosted_relay)) {
-                                    LocalRuntime.startSealed(applicationContext)
-                                } else {
-                                    AlertDialog.Builder(this@MainActivity).setTitle(R.string.web_sealed)
-                                        .setMessage(R.string.sealed_lab_required)
-                                        .setPositiveButton(android.R.string.ok, null).show()
+                            if (!BuildConfig.PHONE_PILOT) {
+                                body.action(R.string.web_sealed, 8, primary = false) {
+                                    if (resources.getBoolean(R.bool.sealed_lab) || resources.getBoolean(R.bool.hosted_relay)) {
+                                        LocalRuntime.startSealed(applicationContext)
+                                    } else {
+                                        AlertDialog.Builder(this@MainActivity).setTitle(R.string.web_sealed)
+                                            .setMessage(R.string.sealed_lab_required)
+                                            .setPositiveButton(android.R.string.ok, null).show()
+                                    }
                                 }
-                            }
-                            body.action(R.string.web_remote, 8, primary = false) {
-                                RemoteSetup { origin, enrollment ->
-                                    LocalRuntime.startRemote(applicationContext, origin, enrollment)
-                                }.show()
-                            }
-                            body.action(R.string.web_legacy, 8, primary = false) {
-                                LocalRuntime.setWebEnabled(applicationContext, true)
+                                body.action(R.string.web_remote, 8, primary = false) {
+                                    RemoteSetup { origin, enrollment ->
+                                        LocalRuntime.startRemote(applicationContext, origin, enrollment)
+                                    }.show()
+                                }
+                                body.action(R.string.web_legacy, 8, primary = false) {
+                                    LocalRuntime.setWebEnabled(applicationContext, true)
+                                }
                             }
                         } else {
                             body.action(R.string.web_disable, 10) {

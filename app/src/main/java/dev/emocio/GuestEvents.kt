@@ -12,7 +12,9 @@ data class LocalState(val phase: LocalPhase, val percent: Int = 0, val detail: S
                     val waitingNetwork: Boolean = false)
 
 /** Only ordered markers from the live child process can advance the runtime card. */
-class GuestEvents(terminal: Boolean = false) {
+class GuestEvents(private val terminal: Boolean = false, private val limits: GuestLimits? = null) {
+    var sample: GuestSample? = null
+        private set
     private var step = 0
     private val expected = if (terminal) listOf(
         Regex("AC LINUX aarch64 6\\.12\\.123-0-virt") to null,
@@ -27,6 +29,14 @@ class GuestEvents(terminal: Boolean = false) {
 
     fun accept(line: String): LocalPhase? {
         if (!line.startsWith("AC ")) return null
+        if (terminal && limits != null && step == 1) {
+            if (line.startsWith("AC METRICS ")) {
+                check(sample == null)
+                sample = GuestSample.parse(line, limits)
+                return null
+            }
+            check(sample != null)
+        }
         if (step == expected.size && line == "AC ALIVE") return null
         check(step < expected.size && expected[step].first.matches(line)) { "Invalid boot event" }
         return expected[step++].second

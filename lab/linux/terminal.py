@@ -1,11 +1,18 @@
 """Interactive PTY for the dedicated terminal VM. Never print terminal data."""
 from contextlib import ExitStack, suppress
+import base64
+import hashlib
+import json
+from pathlib import Path
+import re
+import tempfile
 import errno
 import os
 import select
 import signal
 import socket
 import struct
+import subprocess
 import termios
 import time
 import tty
@@ -30,15 +37,89 @@ def environment(proxy):
     }
 
 
-def consume(buffer, master, pending):
+class Inbox:
+    """Single, bounded text snapshot in terminal tmpfs. Never paste data into the PTY."""
+    def __init__(self, root):
+        self.root = root
+        self.data = bytearray()
+        self.identity = None
+
+    def chunk(self, packet):
+        try:
+            if not 40 < len(packet) <= 12040:
+                raise ValueError()
+            digest, total, offset = struct.unpack("!32sII", packet[:40])
+            block = packet[40:]
+            if total > 393216 or offset + len(block) > total:
+                raise ValueError()
+            if (self.root / 'incoming').exists():
+                return b"Upload pending. Review or discard it first."
+            if offset == 0 and self.identity != (digest, total):
+                self.data.clear()
+                self.identity = (digest, total)
+            if self.identity != (digest, total) or offset > len(self.data):
+                raise ValueError()
+            if offset == len(self.data):
+                self.data.extend(block)
+            elif self.data[offset:offset + len(block)] != block:
+                raise ValueError()
+            if len(self.data) != total:
+                return b""
+            if hashlib.sha256(self.data).digest() != digest:
+                raise ValueError()
+            count = self.stage(json.loads(self.data.decode("utf-8")))
+            self.data.clear()
+            self.identity = None
+            return f"Ready: {count} files. Review with emocio inbox, then emocio receive NAME.".encode()
+        except (ValueError, OSError, RecursionError):
+            self.identity = None
+            self.data.clear()
+            return b"Upload rejected. Check paths, size, contents and digest."
+
+    def stage(self, files):
+        if not isinstance(files, list) or not 1 <= len(files) <= 64:
+            raise ValueError()
+        size, seen = 0, set()
+        with tempfile.TemporaryDirectory(dir=self.root) as stage:
+            for entry in files:
+                if not isinstance(entry, list) or len(entry) != 2 or not all(isinstance(s,str) for s in entry):
+                    raise ValueError()
+                path, encoded = entry
+                if (len(path) > 180 or path.lower() in seen or
+                        any(not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*', part)
+                            or part.endswith('.') or part.lower() in ('id_rsa','id_ed25519','node_modules','credentials.json')
+                            or part.lower().endswith(('.pem','.key','.p12','.pfx','.jks'))
+                            for part in path.split('/'))):
+                    raise ValueError()
+                seen.add(path.lower())
+                raw = base64.b64decode(encoded, validate=True)
+                size += len(raw)
+                if size > 262144 or b'\0' in raw or b'PRIVATE KEY-----' in raw:
+                    raise ValueError()
+                raw.decode("utf-8")
+                dest = Path(stage) / path
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with dest.open("xb") as stream:
+                    stream.write(raw)
+            os.rename(stage, self.root / 'incoming')
+        return len(files)
+
+
+def consume(buffer, master, pending, inbox=None, replies=None):
     while len(buffer) >= HEADER.size:
         kind, length = HEADER.unpack_from(buffer)
-        if not ((kind == INPUT and 0 < length <= LIMIT) or (kind == RESIZE and length == 4)):
+        if not ((kind == INPUT and 0 < length <= LIMIT) or (kind == RESIZE and length == 4)
+                or (kind == 6 and inbox is not None and 40 < length <= 12040)):
             raise ValueError("invalid terminal frame")
         end = HEADER.size + length
         if len(buffer) < end:
             return
-        if kind == INPUT:
+        if kind == 6:
+            message = inbox.chunk(bytes(buffer[HEADER.size:end]))
+            if message and len(replies) < LIMIT:
+                payload = b"\r\n" + message + b"\r\n"
+                replies.extend(HEADER.pack(OUTPUT, len(payload)) + payload)
+        elif kind == INPUT:
             pending.extend(buffer[HEADER.size:end])
         else:
             cols, rows = struct.unpack_from("!HH", buffer, HEADER.size)
@@ -50,6 +131,7 @@ def consume(buffer, master, pending):
 def relay(serial, port, master, exited):
     for fd in (serial, port, master):
         os.set_blocking(fd, False)
+    inbox = Inbox(Path("/workspace/run"))
     control = b""
     buffer, to_shell, to_android = bytearray(), bytearray(), bytearray()
     connected = False
@@ -107,7 +189,7 @@ def relay(serial, port, master, exited):
                     raise OSError(errno.EIO, "terminal port closed")
                 connected = True
                 buffer.extend(chunk)
-                consume(buffer, master, to_shell)
+                consume(buffer, master, to_shell, inbox, to_android)
         except BlockingIOError:
             pass
         except OSError as error:
@@ -155,8 +237,38 @@ def login(channel):
         os._exit(1)
 
 
+def benchmark():
+    """Measure a fixed synthetic workload outside the writable terminal disk."""
+    def elapsed(start):
+        return (time.monotonic_ns() - start + 999999) // 1000000
+
+    start = time.monotonic_ns()
+    subprocess.run(["git", "hash-object", "--stdin"], input=b"Emocio" * 4096,
+                   cwd="/", env={"PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1"},
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=True)
+    git_ms = elapsed(start)
+    start = time.monotonic_ns()
+    sum(i * i for i in range(20000))
+    compute_ms = elapsed(start)
+    master, slave = os.openpty()
+    try:
+        tty.setraw(slave)
+        start = time.monotonic_ns()
+        for source, dest in ((master, slave), (slave, master)):
+            os.write(source, b"x")
+            if not select.select([dest], [], [], 2)[0] or os.read(dest, 1) != b"x":
+                raise RuntimeError("PTY probe failed")
+        return git_ms, compute_ms, elapsed(start)
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
 def run(serial, port):
     import tunnel
+    with open("/proc/meminfo", encoding="ascii") as info:
+        memory = next(int(row.split()[1]) for row in info if row.startswith("MemTotal:"))
+    print("AC METRICS", memory, os.cpu_count(), *benchmark(), flush=True)
     parent, child = socket.socketpair()
     with parent, child, ExitStack() as cleanup:
         pid, master = os.forkpty()

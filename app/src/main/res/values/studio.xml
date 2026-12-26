@@ -1,0 +1,28 @@
+<resources>
+    <string name="studio">Studio</string>
+    <string name="studio_title">Agents and projects</string>
+    <string name="studio_list">List projects</string>
+    <string name="studio_where">Show active project</string>
+    <string name="studio_new">Create a project</string>
+    <string name="studio_use">Select a project</string>
+    <string name="studio_clone">Clone from GitHub</string>
+    <string name="studio_receive">Receive a reviewed upload</string>
+    <string name="studio_plan">Review dependencies</string>
+    <string name="studio_tools">Check installed tools</string>
+    <string name="studio_space">Storage and packages</string>
+    <string name="studio_diff">Show Git changes</string>
+    <string name="studio_setup">Install Claude Code</string>
+    <string name="studio_status">Check sign-in status</string>
+    <string name="studio_login">Sign in</string>
+    <string name="studio_run">Start in the active project</string>
+    <string name="studio_remote">Start remote control</string>
+    <string name="studio_name">Project name</string>
+    <string name="studio_repo">GitHub owner/repository</string>
+    <string name="studio_invalid">Use 1–64 English letters, digits, underscores, dots or hyphens per name. Start with a letter, digit or underscore.</string>
+    <string name="studio_preview">Review command</string>
+    <string name="studio_warning">%1$s\n\nSend only at an empty shell prompt. This runs immediately in the current terminal.</string>
+    <string name="studio_agent">Select a project first. Codex and Claude use separate temporary accounts. Check the CLI output for actual sign-in and connection status. Ctrl+C stops the foreground process.</string>
+    <string name="studio_send">Send command</string>
+    <string name="studio_logout">Sign out</string>
+    <string name="studio_worktree">New Git worktree</string>
+</resources>

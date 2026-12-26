@@ -11,16 +11,20 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.security.MessageDigest
 import java.util.zip.GZIPInputStream
 
+data class StoragePlan(val fresh: Long, val needed: Long, val replacement: Long)
+
 class NoRuntimeSpace : IOException()
 
 /** Verify immutable files on every start. Verify the mutable workspace seed only at creation. */
 class RuntimeFiles(private val root: File, private val available: () -> Long) {
     private data class Asset(val name: String, val bytes: Long, val digest: String)
 
-    fun install(manifest: String, open: (String) -> InputStream, progress: (Int) -> Unit) {
+    private val reserve = 192L * 1024 * 1024
+    private val workspace = "workspace.ext4"
+    private val terminal = "terminal.ext4"
+
+    private fun parse(manifest: String): List<Asset> {
         val base = listOf("Image", "initrd", "linux.ext4")
-        val workspace = "workspace.ext4"
-        val terminal = "terminal.ext4"
         val assets = manifest.trim().lines().map { row ->
             val fields = row.split(" ")
             require(fields.size == 3)
@@ -31,10 +35,29 @@ class RuntimeFiles(private val root: File, private val available: () -> Long) {
         }
         val names = assets.map { it.name }
         require(names == base || names == base + workspace || names == base + terminal)
+        return assets
+    }
+
+    // A quick estimate. Installation still verifies every immutable byte before use.
+    fun estimate(manifest: String): StoragePlan {
+        val assets = parse(manifest)
+        val previous = runCatching { parse(File(root, "installed").readText()) }.getOrDefault(emptyList())
+        var missing = 0L
+        var replacement = 0L
+        for (asset in assets) {
+            val file = File(root, asset.name)
+            if (!file.isFile) missing += asset.bytes
+            else if (asset.name != workspace && asset.name != terminal &&
+                (asset !in previous || file.length() != asset.bytes)) replacement += asset.bytes
+        }
+        return StoragePlan(assets.sumOf { it.bytes } + reserve, missing + replacement + reserve, replacement)
+    }
+
+    fun install(manifest: String, open: (String) -> InputStream, progress: (Int) -> Unit) {
+        val assets = parse(manifest)
         val total = assets.sumOf { it.bytes }
         val part = File(root, "install.part")
         Files.deleteIfExists(part.toPath())
-        val reserve = 192L * 1024 * 1024
         if (available() < assets.filter { !File(root, it.name).isFile }.sumOf { it.bytes } + reserve)
             throw NoRuntimeSpace()
 

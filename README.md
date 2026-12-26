@@ -2,6 +2,12 @@
 
 Emocio boots an ARM64 Linux guest from an Android debug APK. The private workspace persists across sessions. Connect to GitHub, open a small repository, and ask Codex to explain it or propose changes. Select English or Georgian from the top bar. Only Emocio_API_36 is a supported test target.
 
+## Agent Studio
+
+Open **Start Linux terminal → Open terminal → Studio** to select a project, inspect tools, or launch Codex and Claude Code. Check each command before sending it to an empty prompt. The two Studio profiles are ephemeral and separate from the saved login of the original shell. The guest can now use the bundled Git and Python without installing packages.
+
+[Studio walkthrough and verification status](docs/studio.md) · [Project transfer](tools/migration/README.md) · [Skills and instructions](tools/harness/README.md) · [Physical pilot checklist](docs/phone-pilot.md)
+
 ## Linux terminal
 
 [Always-on](docs/sealed-relay.md#always-on) is opt-in on Emocio_API_36 with `-PremoteLab`. Approve a trusted browser, turn off Web Terminal, then select **Always-on · Off** and confirm. After Android restarts and the user first unlocks it, the foreground service starts a new Linux terminal and waits for an approved browser. Stop disables future automatic starts.

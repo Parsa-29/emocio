@@ -2,13 +2,10 @@ package dev.emocio
 
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ApplicationInfo
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.system.Os
-import android.system.OsConstants
 import android.util.Log
 import java.io.File
 import java.io.IOException
@@ -27,12 +24,11 @@ object LocalRuntime {
     @Volatile var state = LocalState(LocalPhase.IDLE)
         private set
 
-    fun available(context: Context): Boolean =
-        context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 &&
-            Build.VERSION.SDK_INT == 36 && DeviceCheck.isVirtual(Build.HARDWARE, Build.MODEL, Build.FINGERPRINT) &&
-            Build.SUPPORTED_ABIS.firstOrNull() == "arm64-v8a" &&
-            Os.sysconf(OsConstants._SC_PAGESIZE) == 4096L &&
-            File(context.applicationInfo.nativeLibraryDir, "liblaunch.so").isFile
+    fun available(context: Context) = DeviceReport.target(context).blocker() == null
+
+    // Process-local, numeric results from the last completed terminal boot only.
+    @Volatile var latestBenchmark: BootBenchmark? = null
+        private set
 
     fun installed(context: Context) = File(context.noBackupFilesDir, "runtime/installed").isFile
 
@@ -65,7 +61,8 @@ object LocalRuntime {
             publish(LocalState(LocalPhase.STOPPED, terminal = terminal))
             return
         }
-        val session = Session(context.applicationContext, terminal)
+        if (terminal) latestBenchmark = null
+        val session = Session(context.applicationContext as android.app.Application, terminal)
         TerminalIO.bind(session.pty)
         current = session
         publish(LocalState(LocalPhase.INSTALLING, terminal = terminal))
@@ -73,6 +70,7 @@ object LocalRuntime {
             val result = session.run({ line, fixture -> guest(session, line, fixture) }) { next ->
                 main.post {
                     if (current !== session || session.cancelled) return@post
+                    if (terminal && next.phase == LocalPhase.READY) latestBenchmark = session.benchmark
                     publish(next.copy(terminal = terminal))
                     if (terminal && next.phase == LocalPhase.READY) auto?.start()
                 }
@@ -379,7 +377,12 @@ object LocalRuntime {
     }
 }
 
-private class Session(context: Context, private val terminal: Boolean) {
+data class BootBenchmark(val sample: GuestSample, val limits: GuestLimits, val bootMs: Long,
+                         val measuredAt: Long, val virtual: Boolean)
+
+private class Session(private val context: android.app.Application, private val terminal: Boolean) {
+    var benchmark: BootBenchmark? = null
+        private set
     @Volatile var response = ProjectState()
     private val assets = context.assets
     private val shutdown = ShutdownGate {
@@ -452,6 +455,8 @@ private class Session(context: Context, private val terminal: Boolean) {
     fun run(guest: (String, String) -> Unit, report: (LocalState) -> Unit): LocalState {
         val timer = Executors.newSingleThreadScheduledExecutor()
         try {
+            if (!DeviceReport.payloadPresent(context)) return LocalState(LocalPhase.FAILED, detail = "payload")
+            if (DeviceReport.limits(context) == null) return LocalState(LocalPhase.FAILED, detail = "memory")
             val started = SystemClock.uptimeMillis()
             Log.i(TAG, "Starting under UID ${android.os.Process.myUid()}")
             if (!root.isDirectory && !root.mkdirs()) throw IOException("Runtime storage")
@@ -470,12 +475,14 @@ private class Session(context: Context, private val terminal: Boolean) {
                 Files.deleteIfExists(File(root, "pty.sock").toPath())
                 Files.deleteIfExists(File(root, "auth.sock").toPath())
             }
-            val process = launch()
+            val limits = DeviceReport.limits(context) ?: return LocalState(LocalPhase.FAILED, detail = "memory")
+            val boot = SystemClock.elapsedRealtime()
+            val process = launch(limits)
             child = process
             tunnel.start()
             claude?.start()
             pty?.start()
-            val events = GuestEvents(terminal)
+            val events = GuestEvents(terminal, limits)
             deadline = SystemClock.uptimeMillis() + 480_000
             timer.scheduleWithFixedDelay({
                 if (SystemClock.uptimeMillis() > deadline) {
@@ -498,6 +505,11 @@ private class Session(context: Context, private val terminal: Boolean) {
                             if (line.matches(Regex("AC FAILED [a-z-]{1,24}")))
                                 reason = line.removePrefix("AC FAILED ")
                             val phase = events.accept(line)
+                            if (terminal && phase == LocalPhase.READY) {
+                                benchmark = BootBenchmark(checkNotNull(events.sample), limits,
+                                    SystemClock.elapsedRealtime() - boot, System.currentTimeMillis(),
+                                    DeviceReport.target(context).virtual)
+                            }
                             if (phase == LocalPhase.READY || line == "AC ALIVE") {
                                 deadline = SystemClock.uptimeMillis() + 85_000
                                 ready = true
@@ -538,7 +550,7 @@ private class Session(context: Context, private val terminal: Boolean) {
         }
     }
 
-    private fun launch(): Process {
+    private fun launch(limits: GuestLimits): Process {
         // Resolve musl sonames through links to read-only APK libraries after every APK update.
         val links = File(root, "libs")
         if (!links.isDirectory && !links.mkdir()) throw IOException("Library directory")
@@ -560,7 +572,7 @@ private class Session(context: Context, private val terminal: Boolean) {
             "--preload", File(native, "libandroidhost.so").path, File(native, "libqemu.so").path,
             "-nodefaults", "-display", "none", "-monitor", "none", "-serial", "stdio", "-no-reboot",
             "-machine", "virt,gic-version=3", "-accel", "tcg,thread=multi", "-cpu", "cortex-a72",
-            "-smp", "2", "-m", "1536", "-nic", "none", "-kernel", "Image", "-initrd", "initrd",
+            "-smp", limits.cores.toString(), "-m", limits.ramMiB.toString(), "-nic", "none", "-kernel", "Image", "-initrd", "initrd",
             "-append", "console=ttyAMA0 earlycon panic=1 loglevel=4$boot",
             "-device", "virtio-rng-device", "-drive", "file=linux.ext4,if=none,id=os,format=raw,snapshot=on",
             "-device", "virtio-blk-device,drive=os,serial=emocio-os",

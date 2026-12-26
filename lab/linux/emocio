@@ -1,0 +1,211 @@
+#!/bin/sh
+# Small project manager shared by the Android PTY and the encrypted terminal.
+set -eu
+export LC_ALL=C GIT_TERMINAL_PROMPT=0 GIT_PAGER=cat
+root=${AC_PROJECTS:-/projects}
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+valid() {
+    case "$1" in ''|[!a-zA-Z0-9_]*|*[!a-zA-Z0-9_.-]*) return 1;; esac
+    [ "${#1}" -le 64 ]
+}
+use() {
+    valid "$1" && [ ! -L "$root/$1" ] && [ -d "$root/$1" ] || fail 'Unknown project'
+    printf '%s\n' "$1" > "$root/.active.tmp"
+    mv -f "$root/.active.tmp" "$root/.active"
+    printf 'Selected %s\n' "$1"
+}
+projectuser() {
+    if [ "$root" = /projects ]; then
+        python3 -I -S -B /run/emocio/project-user.py "$@"
+    else "$@"; fi
+}
+gitlocal() {
+    projectuser git -c "safe.directory=$PWD" -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+        -c user.name=Emocio -c user.email=local@example.invalid "$@"
+}
+plan() {
+    locks=0
+    [ ! -e package.json ] || echo 'Node.js'
+    for file in package-lock.json pnpm-lock.yaml bun.lock bun.lockb yarn.lock; do
+        [ -f "$file" ] || continue
+        locks=$((locks+1))
+        case "$file" in package*) echo 'npm ci';; pnpm*) echo 'pnpm install --frozen-lockfile';;
+            bun*) echo 'bun install --frozen-lockfile';; yarn*) echo 'yarn install --immutable';; esac
+    done
+    [ "$locks" -le 1 ] || echo 'JS lockfile conflict: choose manually'
+    [ ! -f pyproject.toml ] || echo 'Python project'
+    [ ! -f uv.lock ] || echo 'uv sync --frozen'
+    [ ! -f requirements.txt ] || echo 'python3 -m pip install -r requirements.txt'
+    [ ! -f Cargo.toml ] || echo 'cargo build --locked'
+    [ ! -f go.mod ] || echo 'go mod download'
+    for file in compose.yaml compose.yml docker-compose.yaml docker-compose.yml; do
+        [ -f "$file" ] && [ ! -L "$file" ] || continue
+        echo "Review $file manually. Docker socket is isolated."
+        for risk in amd64 ports volumes privileged network_mode; do
+            if grep -q "$risk" "$file"; then echo "Check $risk"; fi
+        done
+    done
+}
+
+cmd=${1:-help}
+[ "$#" -eq 0 ] || shift
+case "$cmd" in
+    help) cat <<'HELP'
+emocio new NAME | clone OWNER/REPO | list | use NAME | where
+emocio plan | tools | space | install PACKAGE
+emocio diff | branch NAME | commit FILE MESSAGE | rollback
+emocio login|logout|status|run|remote codex|claude
+emocio worktree NAME | network [only HOST ... | off | default]
+emocio restore MANAGER --confirm | harness --help
+emocio inbox | receive NAME | discard --confirm
+Use Ctrl+C to stop a foreground session. Project selection survives restart.
+HELP
+        exit;;
+    harness)
+        if [ -d /run/incoming ] && [ ! -L /run/incoming ]; then
+            chgrp -R acwork /run/incoming
+            chmod -R g+rX,o-rwx /run/incoming
+        fi
+        projectuser python3 -I -S -B /run/emocio/harness.py "$@"
+        exit;;
+    tools)
+        for tool in git codex claude node python3 go rustc cargo npm pnpm bun uv docker; do
+            if command -v "$tool" >/dev/null; then
+                printf '%s  ' "$tool"
+                "$tool" --version 2>/dev/null | head -1 || true
+            else echo "$tool  unavailable"; fi
+        done
+        if command -v docker >/dev/null; then docker compose version || echo 'Compose unavailable'; fi
+        if [ ! -S /run/docker.sock ]; then echo 'Docker engine isolated'; fi
+        exit;;
+    space) df -h "$root"; du -sh "$root"; apk info 2>/dev/null || true; exit;;
+    install)
+        case "${1:-}" in nodejs|npm|python3|go|rust|cargo|git|pnpm|uv|bun) ;;
+          *) fail 'Select one supported package by name';; esac
+        [ "${2:-}" = --confirm ] || fail "Review apk add $1 and repeat with --confirm"
+        exec apk add --no-cache "$1";;
+    list) for dir in "$root"/*; do
+            if [ -d "$dir" ] && [ ! -L "$dir" ] && valid "${dir##*/}"; then echo "${dir##*/}"; fi
+        done; exit;;
+    use) use "${1:-}"; exit;;
+    inbox) [ -d /run/incoming ] || fail 'No upload pending'; cd /run/incoming; find . -type f -print; exit;;
+    discard) [ "${1:-}" = --confirm ] || fail 'Use discard --confirm'; rm -rf /run/incoming; exit;;
+    receive)
+        name=${1:-}
+        valid "$name" && [ -d /run/incoming ] || fail 'Select a valid name with files pending'
+        [ ! -e "$root/$name" ] && [ ! -L "$root/$name" ] || fail 'Already exists'
+        scratch=$(mktemp -d "$root/.stage.XXXXXX")
+        trap 'rm -rf "$scratch"' EXIT
+        cp -R /run/incoming/. "$scratch/"
+        git init --shared=group -q -b main "$scratch"
+        chgrp -R acwork "$scratch"
+        chmod -R g+rwX,o-rwx "$scratch"
+        find "$scratch" -type d -exec chmod g+s {} \;
+        mv "$scratch" "$root/$name"
+        trap - EXIT
+        rm -rf /run/incoming
+        use "$name"; exit;;
+    clone|new)
+        repo=${1:-}
+        name=${repo##*/}
+        valid "$name" || fail 'Invalid project name'
+        if [ "$cmd" = clone ]; then
+            owner=${repo%/*}
+            [ "$repo" != "$owner" ] && valid "$owner" || fail 'Use OWNER/REPO'
+        else [ "$repo" = "$name" ] || fail 'Invalid name'; fi
+        [ ! -e "$root/$name" ] && [ ! -L "$root/$name" ] || fail 'Already exists'
+        scratch=$(mktemp -d "$root/.stage.XXXXXX")
+        trap 'rm -rf "$scratch"' EXIT
+        if [ "$cmd" = clone ]; then
+            git -c http.followRedirects=false -c core.hooksPath=/dev/null clone --depth=1 -- "https://github.com/$owner/$name.git" "$scratch"
+        else
+            git init --shared=group -q -b main "$scratch"
+        fi
+        if [ "$root" = /projects ]; then
+            chgrp -R acwork "$scratch"
+            chmod -R g+rwX,o-rwx "$scratch"
+            find "$scratch" -type d -exec chmod g+s {} \;
+        fi
+        mv "$scratch" "$root/$name"
+        trap - EXIT
+        use "$name"; exit;;
+esac
+[ -f "$root/.active" ] || fail 'Create or select a project first'
+read -r name < "$root/.active"
+valid "$name" && [ ! -L "$root/$name" ] || fail 'Invalid project'
+cd "$root/$name"
+case "$cmd" in
+    where) pwd;;
+    network)
+        folder="$root/.network"
+        policy="$folder/$name"
+        case "${1:-}" in
+            '') if [ ! -f "$policy" ]; then echo default
+                elif [ ! -s "$policy" ]; then echo offline
+                else cat "$policy"; fi; exit;;
+            default) rm -f "$policy"; exit;;
+            off) shift; [ "$#" = 0 ] || fail 'Use network off';;
+            only) shift; [ "$#" -gt 0 ] && [ "$#" -le 13 ] || fail 'Select hosts';;
+            *) fail 'Use network only HOST ... | off | default';;
+        esac
+        mkdir -p "$folder"
+        tmp=$(mktemp "$folder/.pending.XXXXXX")
+        trap 'rm -f "$tmp"' EXIT
+        for host do
+            case "$host" in
+                auth.openai.com|chatgpt.com|auth0.openai.com|dl-cdn.alpinelinux.org|downloads.claude.ai|api.anthropic.com|claude.ai|platform.claude.com|console.anthropic.com|github.com|api.github.com|registry.npmjs.org|pypi.org|files.pythonhosted.org) ;;
+                *) fail 'Host not available in terminal';;
+            esac
+            printf '%s:443\n' "$host" >> "$tmp"
+        done
+        mv "$tmp" "$policy"
+        trap - EXIT
+        echo 'Applies to new connections for the active project. Restart Linux to close existing connections.';;
+    worktree)
+        other=${1:-}
+        valid "$other" && [ ! -e "$root/$other" ] && [ ! -L "$root/$other" ] || fail 'Choose an unused name'
+        gitlocal rev-parse --verify -q HEAD >/dev/null || fail 'Make a first commit before creating a worktree'
+        gitlocal check-ref-format --branch "$other" >/dev/null || fail 'Invalid branch name'
+        if gitlocal show-ref --verify --quiet "refs/heads/$other"; then fail 'Branch exists'; fi
+        mkdir "$root/$other"
+        # Never delete a directory if Git or a parallel writer put files in it.
+        trap 'rmdir "$root/$other" 2>/dev/null || true' EXIT
+        if [ "$root" = /projects ]; then
+            chown acproject:acwork "$root/$other"
+            chmod 2770 "$root/$other"
+        fi
+        if [ -f "$root/.network/$name" ]; then cp "$root/.network/$name" "$root/.network/$other"; fi
+        gitlocal worktree add -b "$other" "$root/$other" HEAD
+        trap - EXIT;;
+    restore)
+        [ "${2:-}" = --confirm ] || fail 'Review emocio plan first, then restore MANAGER --confirm'
+        case "${1:-}" in
+            npm) lock=package-lock.json; set -- npm ci --ignore-scripts --no-audit --no-fund;;
+            pnpm) lock=pnpm-lock.yaml; set -- pnpm install --frozen-lockfile --ignore-scripts;;
+            bun) lock=bun.lock; set -- bun install --frozen-lockfile --ignore-scripts;;
+            uv) lock=uv.lock; set -- uv sync --frozen --no-install-project --no-build;;
+            *) fail 'Select npm, pnpm, bun or uv';;
+        esac
+        [ -f "$lock" ] && [ ! -L "$lock" ] || fail 'Missing regular lockfile'
+        [ "$root" = /projects ] || fail 'Restoration requires the terminal VM'
+        command -v "$1" >/dev/null || fail 'Install selected tool first'
+        projectuser "$@";;
+    plan) plan;;
+    diff) gitlocal status -sb; gitlocal diff --no-ext-diff --no-textconv; gitlocal diff --cached --no-ext-diff --no-textconv;;
+    branch) valid "${1:-}" || fail 'Invalid branch'; gitlocal switch -c "$1";;
+    commit)
+        valid "${1:-}" && [ -n "${2:-}" ] && [ -f "$1" ] && [ ! -L "$1" ] || fail 'Select a regular top-level file and message'
+        gitlocal add -- "$1"
+        gitlocal commit --only -qm "$2" -- "$1";;
+    rollback)
+        [ -z "$(gitlocal status --porcelain)" ] || fail 'Save or review local edits first'
+        gitlocal revert --no-edit HEAD;;
+    login|logout|run|remote|status)
+        case "${1:-}" in codex|claude) agent=$1;; *) fail 'Select codex or claude';; esac
+        [ "$root" = /projects ] || fail 'Agent requires the terminal VM'
+        command -v "$agent" >/dev/null || fail 'Run setup-claude first'
+        # Only fixed commands and validated names cross the user boundary.
+        export AC_MODE="$cmd" AC_AGENT="$agent" AC_NAME="$name"
+        exec su -s /bin/sh "ac$agent" -c 'exec /run/emocio/agent-session';;
+    *) fail 'Run emocio help';;
+esac

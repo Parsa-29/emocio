@@ -8,6 +8,7 @@ internal object DestinationPolicy {
         "api.github.com", "github.com")
 
     private val terminalHosts = setOf("dl-cdn.alpinelinux.org",
+        "auth.openai.com", "chatgpt.com", "auth0.openai.com",
         "downloads.claude.ai",
         "api.anthropic.com",
         "claude.ai",

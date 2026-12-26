@@ -4,6 +4,10 @@ The debug app has two mutually exclusive modes. **Start Linux** keeps the existi
 
 In the emulator lab, [Always-on](sealed-relay.md#always-on) starts only the terminal after the first unlock following a reboot. A network interruption keeps the current shell. A reboot ends its processes. An unclean shutdown can require a fresh Claude login because the previous checkpoint must be clean. No task is submitted at startup.
 
+## Studio accounts
+
+[Agent Studio](studio.md) mounts only the bundled Codex executable into the terminal. It also makes Git and Python available. Both agents can edit the same project under /projects using distinct unprivileged users. Their homes under /run are temporary. The following Remember Claude login instructions refer to the original shell's Claude profile only. Project folders and installed packages are persistent. These accounts share a Unix group and are suitable for trusted projects only.
+
 ## First run
 
 1. From the report tap **Start Linux terminal** or **გაუშვი Linux-ის ტერმინალი**. After the first boot tap **Open terminal**. Allow about 2.7 GiB free after APK installation for a clean setup. The new data image has a capacity of 1152 MiB.

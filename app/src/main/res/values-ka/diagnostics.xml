@@ -1,0 +1,31 @@
+<resources>
+    <string name="phone_pilot">ტელეფონის საცდელი ვერსია · პირადი საცავი</string>
+    <string name="check_linux">Linux-ის გასაშვებად</string>
+    <string name="check_platform">API %1$d · გვერდი %2$s · %3$d ბირთვი</string>
+    <string name="check_ram">ხელმისაწვდომი RAM · %1$s</string>
+    <string name="check_profile">შემდეგი გაშვება · %1$d MiB · %2$d ვირტუალური ბირთვი</string>
+    <string name="check_low">მეხსიერება არ კმარა. დახურე სხვა აპები და ხელახლა სცადე, როცა სულ მცირე 1.5 GiB RAM გათავისუფლდება.</string>
+    <string name="check_build">მხოლოდ დიაგნოსტიკა. Linux-ისთვის საჭიროა ტელეფონის ან ემულატორის შესაბამისი საცდელი ვერსია.</string>
+    <string name="check_sdk">ვერსია საცდელ დიაპაზონს სცდება. ტელეფონისთვის გამოიყენე API 34–36, ემულატორისთვის API 36.</string>
+    <string name="check_abi">Linux-ისთვის ძირითადი არქიტექტურა ARM64 უნდა იყოს.</string>
+    <string name="check_pages">Linux-ისთვის გვერდის ზომა უნდა იყოს 4 KiB ან 16 KiB.</string>
+    <string name="check_files">Linux-ის ფაილები აკლია. ხელახლა დააყენე სრული საცდელი APK.</string>
+    <string name="check_notify">შეტყობინებები გამორთულია. Linux-ის გასაჩერებლად დაბრუნდი აპში.</string>
+    <string name="check_notify_ok">შეტყობინებები ჩართულია</string>
+    <string name="check_power">ბატარეა და ტემპერატურა</string>
+    <string name="check_charging">იტენება ან დატენილია</string>
+    <string name="check_unplugged">არ იტენება</string>
+    <string name="check_temperature">%1$.1f °C</string>
+    <string name="check_heat">Android-ის თერმული სტატუსი · %1$s</string>
+    <string-array name="thermal_levels">
+        <item>ნორმალური</item><item>მსუბუქი</item><item>ზომიერი</item><item>მაღალი</item>
+        <item>კრიტიკული</item><item>საგანგებო</item><item>გამორთვა</item>
+    </string-array>
+    <string name="check_storage">საჭირო თავისუფალი ადგილი</string>
+    <string name="check_disk">%1$s · ახლა %2$s\nპირველ დაყენებაზე %3$s · მიმდინარე განახლებისთვის გათვალისწინებულია %4$s</string>
+    <string name="check_shell">ტერმინალი</string>
+    <string name="check_bench">ტერმინალის წარმადობა</string>
+    <string name="check_wait">გაუშვი Linux-ის ტერმინალი ჩატვირთვის, PTY-ის, Git-ისა და გამოთვლის დროის გასაზომად.</string>
+    <string name="check_result">%1$s · %2$s\nჩატვირთვა %3$d მწმ · PTY %4$d მწმ\nGit %5$d მწმ · გამოთვლა %6$d მწმ\nLinux ხედავს %7$d MiB-ს %8$d MiB-დან · %9$d ვირტუალური ბირთვი</string>
+    <string name="check_short">მოკლე ცდით ვერ დგინდება ხანგრძლივი სტაბილურობა ან აგენტების მხარდაჭერა.</string>
+</resources>

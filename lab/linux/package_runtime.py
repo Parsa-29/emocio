@@ -43,6 +43,7 @@ def native_files(folder, assets):
     sdk = Path(os.getenv('ANDROID_HOME', Path.home() / 'Library/Android/sdk'))
     tools = sdk / 'ndk/27.1.12297006/toolchains/llvm/prebuilt/darwin-x86_64/bin'
     subprocess.run([tools / 'aarch64-linux-android26-clang', '-O2', '-fPIE', '-pie',
+                    '-Wl,-z,max-page-size=16384,-z,common-page-size=16384',
                     '-o', folder / 'liblaunch.so', HERE / 'launch.c'], check=True)
 
     def dependencies(path):

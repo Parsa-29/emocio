@@ -39,6 +39,10 @@
   const pairAgain = byId('pair-again');
   const lab = ui === 'https://127.0.0.1:19444';
   const stop = byId('stop');
+  const upload = byId('upload');
+  const picker = byId('upload-folder');
+  const review = byId('upload-review');
+  let picking, handoff;
   const status = byId('status');
   const encoder = new TextEncoder();
   let active, access, recovery, saving = false, expiryTimer;
@@ -296,6 +300,9 @@
     trust.title = trusted ? 'Forget this profile locally. Revoke access on Android to remove the device.' :
       'Allow this private profile to reconnect after Linux restarts. Approve on Android.';
     stop.disabled = !live;
+    if (!live) clearUpload();
+    upload.hidden = !lab;
+    upload.disabled = !lab || !live || !!handoff;
     const saved = !!access?.saved;
     remember.hidden = !!(trusted || pending);
     remember.disabled = remember.hidden || saving || (!live && (!saved || reconnect.disabled));
@@ -587,6 +594,121 @@
       if (session === active) await post(session, '/send', packet);
     }).catch(error => disconnect(session, error));
     return session.queue;
+  }
+
+  // A folder picker does not expose link metadata. Only select a freshly reviewed --plain export.
+  const excluded = new Set(('node_modules venv vendor __pycache__ target build dist cache caches ' +
+    'coverage deriveddata pods env auth auth.json cookies cookies.sqlite logins.json chrome chromium ' +
+    'firefox profiles browser default sessions').split(' '));
+  const sensitive = /(^|[._-])(credentials?|secrets?|passwords?|tokens?|id_(rsa|dsa|ecdsa|ed25519)|google-services|service[-_]?account|api[-_]?keys?)([._-]|$)/i;
+  const skipped = /\.(pem|key|pfx|p12|p8|keystore|jks|kdbx|der|o|a|dylib|so|dll|exe|node|pyc|class|jar|apk|wasm|app|bin|zip|gz)$/i;
+  const credential = /-----BEGIN [^\n]*PRIVATE KEY|\bBearer\s+\S+|\b(?:sk-|gh[pousr]_|github_pat_)\S{8,}|AKIA[A-Z0-9]{16}|(?:token|secret|password|cookie|authorization|api[_-]?key)['"]?\s*[:=]\s*\S|https?:\/\/[^/\s]+@|[?&](?:key|signature|token)=/i;
+
+  function selection(files) {
+    if (!files.length || files.length > 64) throw new Error();
+    const seen = new Map();
+    let folder, size = 0;
+    const entries = files.map(file => {
+      const [root, ...parts] = file.webkitRelativePath.split('/');
+      const path = parts.join('/');
+      folder ??= root;
+      size += file.size;
+      if (!root || root !== folder || root.startsWith('.') || !path || path.length > 180 ||
+          credential.test(path) || size > 262144) throw new Error();
+      let prefix = '';
+      for (const [index, part] of parts.entries()) {
+        if (!/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(part) || part.endsWith('.') ||
+            excluded.has(part.toLowerCase()) || sensitive.test(part) || skipped.test(part)) throw new Error();
+        prefix += '/' + part;
+        const key = prefix.toLowerCase();
+        const leaf = index === parts.length - 1;
+        if (seen.has(key) && (leaf || seen.get(key) !== prefix)) throw new Error();
+        seen.set(key, leaf ? null : prefix);
+      }
+      return { path, file };
+    });
+    entries.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+    return { entries, size };
+  }
+
+  async function bundle(files, current) {
+    const { entries, size } = selection(files);
+    const pairs = [];
+    const decoder = new TextDecoder('utf-8', { fatal: true });
+    for (const { path, file } of entries) {
+      const data = new Uint8Array(await file.arrayBuffer());
+      if (current !== handoff || data.length !== file.size) throw new Error();
+      const text = decoder.decode(data);
+      if (text.includes('\0') || text.startsWith('MZ') || text.startsWith('\x7fELF') ||
+          credential.test(text)) throw new Error();
+      let raw = '';
+      for (let i = 0; i < data.length; i += 8192)
+        raw += String.fromCharCode(...data.subarray(i, i + 8192));
+      pairs.push([path, btoa(raw)]);
+    }
+    const bytes = encoder.encode(JSON.stringify(pairs));
+    if (bytes.length > 393216) throw new Error();
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    return { bytes, hash, size, names: entries.map(row => row.path) };
+  }
+
+  function clearUpload() {
+    picking = handoff = null;
+    picker.value = '';
+    if (review.open) review.close();
+    byId('upload-files').textContent = byId('upload-summary').textContent = '';
+    upload.disabled = !lab || !active || keys.disabled;
+  }
+
+  if (lab) {
+    upload.onclick = () => {
+      if (!active || upload.disabled) return;
+      picking = active;
+      picker.click();
+    };
+    picker.onchange = async () => {
+      const session = picking;
+      const files = Array.from(picker.files);
+      picker.value = '';
+      picking = null;
+      if (!session || session !== active || upload.disabled || !files.length) return;
+      upload.disabled = true;
+      const current = handoff = { session };
+      try {
+        const result = await bundle(files, current);
+        if (current !== handoff || session !== active) return;
+        Object.assign(current, result);
+        byId('upload-files').textContent = result.names.join('\n');
+        byId('upload-summary').textContent = result.names.length + ' selected · ' + result.size + ' bytes';
+        review.showModal();
+      } catch {
+        if (current !== handoff) return;
+        clearUpload();
+        byId('hint').textContent = 'Select a reviewed --plain folder with up to 64 safe text files and 256 KiB total.';
+      }
+    };
+    review.oncancel = byId('upload-cancel').onclick = clearUpload;
+    byId('upload-send').onclick = async () => {
+      const current = handoff;
+      if (!review.open || !current?.bytes || current.session !== active || keys.disabled) return;
+      review.close();
+      const { hash, bytes, session } = current;
+      const hint = byId('hint');
+      for (let offset = 0; offset < bytes.length; offset += 12000) {
+        const data = bytes.subarray(offset, offset + 12000);
+        const chunk = new Uint8Array(40 + data.length);
+        const header = new DataView(chunk.buffer);
+        chunk.set(hash);
+        header.setUint32(32, bytes.length);
+        header.setUint32(36, offset);
+        chunk.set(data, 40);
+        hint.textContent = 'Sending folder · ' + Math.floor(100 * offset / bytes.length) + '%';
+        await send(6, chunk);
+        if (current !== handoff || session !== active || keys.disabled) return;
+      }
+      clearUpload();
+      hint.textContent = 'Look for Ready in the terminal. Review with emocio inbox. Import with emocio receive NAME. To resume, reselect the folder.';
+    };
   }
 
   function input(bytes) {

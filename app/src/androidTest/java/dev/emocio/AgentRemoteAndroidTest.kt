@@ -1,0 +1,50 @@
+package dev.emocio
+
+import android.app.AlertDialog
+import android.content.Intent
+import android.view.WindowManager
+import android.widget.TextView
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.*
+import org.junit.Test
+
+class AgentRemoteAndroidTest {
+    @Test fun commandPreviewIsSecureAndOnlyExplicitConfirmationWritesOnce() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val host = inst.startActivitySync(Intent(inst.targetContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val writes = mutableListOf<String>()
+        val studio = StudioPalette(host, writes::add)
+        fun choose(index: Int) {
+            val list = requireNotNull(studio.dialog).listView
+            list.performItemClick(null, index, list.adapter.getItemId(index))
+        }
+        try {
+            inst.runOnMainSync {
+                studio.open()
+                choose(0)
+                choose(3)
+                val preview = requireNotNull(studio.dialog)
+                val flags = requireNotNull(preview.window).attributes.flags
+                assertTrue(flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+                val text = requireNotNull(preview.findViewById<TextView>(android.R.id.message)).text.toString()
+                assertTrue(text.startsWith("emocio remote codex\n"))
+                preview.cancel()
+                assertTrue(writes.isEmpty())
+                studio.open()
+                choose(1)
+                choose(0)
+                assertTrue(writes.isEmpty())
+                val submit = requireNotNull(studio.dialog).getButton(AlertDialog.BUTTON_POSITIVE)
+                submit.performClick()
+                submit.performClick()
+                assertEquals(listOf("emocio status claude"), writes)
+            }
+        } finally {
+            inst.runOnMainSync {
+                studio.dismiss()
+                host.finish()
+            }
+        }
+    }
+}

@@ -2,6 +2,7 @@
 from contextlib import suppress
 from http.client import HTTPSConnection, HTTPException
 import os
+from pathlib import Path
 import re
 import socket
 import ssl
@@ -17,7 +18,8 @@ ALLOWED = {b"auth.openai.com:443", b"chatgpt.com:443", b"api.openai.com:443",
            b"auth0.openai.com:443", b"api.github.com:443", b"github.com:443"}
 
 
-TERMINAL = {b"dl-cdn.alpinelinux.org:443",
+TERMINAL = {b"auth.openai.com:443", b"chatgpt.com:443", b"auth0.openai.com:443",
+            b"dl-cdn.alpinelinux.org:443",
             b"downloads.claude.ai:443",
             b"api.anthropic.com:443",
             b"claude.ai:443",
@@ -28,6 +30,28 @@ TERMINAL = {b"dl-cdn.alpinelinux.org:443",
             b"registry.npmjs.org:443",
             b"pypi.org:443",
             b"files.pythonhosted.org:443"}
+
+
+def project_hosts(root):
+    """Narrow new connections for the active shell. No policy can add a host."""
+    try:
+        active = root / '.active'
+        if not active.exists():
+            return TERMINAL
+        name = active.read_bytes().rstrip(b'\n')
+        if not re.fullmatch(rb'[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,63}', name):
+            return set()
+        path = root / '.network' / name.decode('ascii')
+        if path.is_symlink():
+            return set()
+        if not path.exists():
+            return TERMINAL
+        with path.open('rb') as stream:
+            data = stream.read(1025)
+        hosts = set(data.splitlines())
+        return hosts if len(data) <= 1024 and hosts <= TERMINAL else set()
+    except OSError:
+        return set()
 
 
 def connect_request(sock):
@@ -41,6 +65,7 @@ def connect_request(sock):
             head, _, pending = header.partition(b"\r\n\r\n")
             parts = bytes(head).split(b"\r\n", 1)[0].split(b" ")
             if (len(parts) == 3 and parts[0] == b"CONNECT" and parts[1] in ALLOWED
+                    and (ALLOWED is not TERMINAL or parts[1] in project_hosts(Path("/workspace/projects")))
                     and parts[2] in (b"HTTP/1.0", b"HTTP/1.1")):
                 return parts[1], pending
             break

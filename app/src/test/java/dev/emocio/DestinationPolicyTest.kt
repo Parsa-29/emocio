@@ -8,6 +8,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DestinationPolicyTest {
+    @Test fun terminalIncludesChatGptLoginWithoutOpeningArbitraryHosts() {
+        for (host in listOf("auth.openai.com", "chatgpt.com", "auth0.openai.com", "api.anthropic.com"))
+            assertEquals(host, DestinationPolicy.host("$host:443", true))
+        assertNull(DestinationPolicy.host("chatgpt.com.evil:443", true))
+        assertNull(DestinationPolicy.host("localhost:443", true))
+    }
+
     @Test fun exactAuthoritiesOnly() {
         for (host in listOf("auth.openai.com", "chatgpt.com", "api.openai.com", "auth0.openai.com", "api.github.com", "github.com")) {
             assertEquals(host, DestinationPolicy.host("$host:443"))

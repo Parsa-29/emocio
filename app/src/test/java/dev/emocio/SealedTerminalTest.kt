@@ -67,7 +67,7 @@ class SealedTerminalTest {
         }
     }
 
-    private var endpoint = SealedTerminal(id, states::add, states::add, { time }, ::Request)
+    private var endpoint = SealedTerminal(id, states::add, states::add, { time }, ::Request, labHost = "10.0.2.2")
     private lateinit var key: ByteArray
 
     @After fun stop() {
@@ -144,6 +144,19 @@ class SealedTerminalTest {
     }
 
 
+    @Test fun transferRemainsASeparateFrameAndCannotBecomeShellInput() {
+        open()
+        val browser = Browser()
+        browser.prove()
+        browser.ready()
+        val block = ByteArray(41) { 8 }
+        send(8, browser.crypto.input.seal(6, block))
+        val received = checkNotNull(keys.poll(2, TimeUnit.SECONDS))
+        assertEquals(6, received.first)
+        assertArrayEquals(block, received.second)
+        assertTrue(keys.isEmpty())
+    }
+
     private val seed = ByteArray(32) { 7 }
 
     @Test fun enrollmentRequiresLocalApprovalAndNeverEntersTerminalOrReplay() {
@@ -202,7 +215,7 @@ class SealedTerminalTest {
 
     @Test fun trustedSessionPinsTheFirstProvenSlotAndDoesNotShareReplay() {
         val master = javax.crypto.spec.SecretKeySpec(seed, "HmacSHA256")
-        endpoint = SealedTerminal(id, states::add, states::add, { time }, ::Request, trustKeys = { listOf(master) })
+        endpoint = SealedTerminal(id, states::add, states::add, { time }, ::Request, labHost = "10.0.2.2", trustKeys = { listOf(master) })
         endpoint.start()
         state(BrowserStatus.PAIR)
         val offer = request("open")
@@ -225,7 +238,7 @@ class SealedTerminalTest {
     private val trustedKey = javax.crypto.spec.SecretKeySpec(ByteArray(32) { 9 }, "HmacSHA256")
 
     private fun automated(keys: List<javax.crypto.SecretKey> = listOf(trustedKey)) {
-        endpoint = SealedTerminal(id, states::add, states::add, { time }, ::Request,
+        endpoint = SealedTerminal(id, states::add, states::add, { time }, ::Request, labHost = "10.0.2.2",
             trustKeys = { keys }, automatic = true)
         endpoint.start()
     }

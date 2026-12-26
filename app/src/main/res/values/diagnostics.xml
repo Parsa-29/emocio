@@ -1,0 +1,32 @@
+<resources>
+    <string name="phone_pilot">Phone pilot · Private workspace</string>
+    <string name="check_linux">Linux readiness</string>
+    <string name="check_platform">API %1$d · %2$s pages · CPU cores · %3$d</string>
+    <string name="check_ram">%1$s RAM available</string>
+    <string name="check_profile">Next launch · %1$d MiB · vCPUs · %2$d</string>
+    <string name="check_low">Low memory. Close other apps and retry with at least 1.5 GiB of RAM available.</string>
+    <string name="check_build">Diagnostics only. Linux requires the matching phone or emulator debug build.</string>
+    <string name="check_sdk">Outside the pilot range. Use API 34–36 on a phone or API 36 on an emulator.</string>
+    <string name="check_abi">Linux requires ARM64 as the primary ABI.</string>
+    <string name="check_pages">Linux requires 4 KiB or 16 KiB pages.</string>
+    <string name="check_files">Runtime files are missing. Reinstall the full debug APK.</string>
+    <string name="check_notify">Notifications are off. Return to the app to stop Linux.</string>
+    <string name="check_notify_ok">Notifications enabled</string>
+    <string name="check_power">Battery and temperature</string>
+    <string name="check_charging">Charging or full</string>
+    <string name="check_unplugged">Not charging</string>
+    <string name="check_temperature">%1$.1f °C</string>
+    <string name="check_heat">Android thermal status · %1$s</string>
+    <string-array name="thermal_levels">
+        <item>Normal</item><item>Light</item><item>Moderate</item><item>Severe</item>
+        <item>Critical</item><item>Emergency</item><item>Shutdown</item>
+    </string-array>
+    <string name="check_storage">Free space needed</string>
+    <string name="check_disk">%1$s · %2$s now\nFresh install %3$s · Includes %4$s for updates now</string>
+    <string name="check_shell">Terminal</string>
+    <string name="check_project" translatable="false">Codex</string>
+    <string name="check_bench">Terminal benchmark</string>
+    <string name="check_wait">Start the Linux terminal to measure startup, PTY, Git and computation.</string>
+    <string name="check_result">%1$s · %2$s\nBoot %3$d ms · PTY %4$d ms\nGit %5$d ms · Calculation %6$d ms\nLinux sees %7$d of %8$d MiB · vCPUs · %9$d</string>
+    <string name="check_short">This short test cannot establish sustained performance or agent support.</string>
+</resources>

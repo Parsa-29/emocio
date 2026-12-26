@@ -1,0 +1,28 @@
+<resources>
+    <string name="studio">სტუდია</string>
+    <string name="studio_title">აგენტები და პროექტები</string>
+    <string name="studio_list">პროექტების სია</string>
+    <string name="studio_where">აქტიური პროექტის ჩვენება</string>
+    <string name="studio_new">პროექტის შექმნა</string>
+    <string name="studio_use">პროექტის არჩევა</string>
+    <string name="studio_clone">GitHub-იდან კლონირება</string>
+    <string name="studio_receive">შემოწმებული პროექტის მიღება</string>
+    <string name="studio_plan">დამოკიდებულებების ნახვა</string>
+    <string name="studio_tools">დაყენებული ხელსაწყოების შემოწმება</string>
+    <string name="studio_space">საცავი და პაკეტები</string>
+    <string name="studio_diff">Git-ის ცვლილებების ნახვა</string>
+    <string name="studio_setup">Claude Code-ის დაყენება</string>
+    <string name="studio_status">შესვლის სტატუსის შემოწმება</string>
+    <string name="studio_login">შესვლა</string>
+    <string name="studio_run">გაშვება აქტიურ პროექტში</string>
+    <string name="studio_remote">დისტანციური მართვის დაწყება</string>
+    <string name="studio_name">პროექტის სახელი</string>
+    <string name="studio_repo">GitHub-ის მფლობელი/რეპოზიტორია</string>
+    <string name="studio_invalid">თითოეულ სახელში გამოიყენე 1–64 ლათინური ასო, ციფრი, ქვედა ტირე, წერტილი ან დეფისი. დაიწყე ასოთი, ციფრით ან ქვედა ტირეთი.</string>
+    <string name="studio_preview">ბრძანების გადახედვა</string>
+    <string name="studio_warning">%1$s\n\nგაგზავნე მხოლოდ მაშინ, როცა ბრძანების სტრიქონი ცარიელია და მზადაა. ბრძანება ამავე ტერმინალში დაუყოვნებლივ გაეშვება.</string>
+    <string name="studio_agent">ჯერ აირჩიე პროექტი. Codex და Claude ცალკე დროებით ანგარიშებს იყენებენ. შესვლისა და კავშირის სტატუსი გადაამოწმე ტერმინალში. Ctrl+C აჩერებს მიმდინარე პროცესს.</string>
+    <string name="studio_send">ბრძანების გაგზავნა</string>
+    <string name="studio_logout">ანგარიშიდან გასვლა</string>
+    <string name="studio_worktree">Git-ის ახალი სამუშაო ასლი</string>
+</resources>

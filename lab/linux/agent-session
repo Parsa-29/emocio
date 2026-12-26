@@ -1,0 +1,28 @@
+#!/bin/sh
+# Called by su with one of two isolated, non-root users.
+set -eu
+[ "$(id -un)" = "ac$AC_AGENT" ] || exit 1
+[ "$(id -u)" != 0 ] || exit 1
+case "$AC_NAME" in ''|[!a-zA-Z0-9_]*|*[!a-zA-Z0-9_.-]*) exit 1;; esac
+cd "/projects/$AC_NAME"
+umask 007
+export HOME="/run/ac$AC_AGENT" PATH=/run/emocio:/usr/local/bin:/usr/bin:/bin
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$PWD"
+export CODEX_HOME="$HOME/.codex" CLAUDE_CONFIG_DIR="$HOME/.claude" DISABLE_AUTOUPDATER=1 DISABLE_TELEMETRY=1
+mkdir -p "$CODEX_HOME" "$CLAUDE_CONFIG_DIR"
+case "$AC_AGENT/$AC_MODE" in
+    codex/status) exec codex login status;;
+    claude/status) exec claude auth status;;
+    codex/login) exec codex login --device-auth;;
+    claude/login) exec claude auth login;;
+    codex/logout) exec codex logout;;
+    claude/logout) exec claude auth logout;;
+    codex/remote)
+        codex login status >/dev/null 2>&1 || { echo 'Run emocio login codex first'; exit 1; }
+        exec codex remote-control --no-daemon;;
+    claude/remote)
+        claude auth status >/dev/null 2>&1 || { echo 'Run emocio login claude first'; exit 1; }
+        exec claude remote-control;;
+    codex/run|claude/run) exec "$AC_AGENT";;
+    *) exit 1;;
+esac

@@ -18,6 +18,8 @@ For Trusted Devices use only the loopback lab and a disposable Chrome profile. V
 
 For Always-on use an isolated app ID, disposable profile and local relay. Check first-unlock boot without opening the activity, rejected fresh profiles, both radios off and restored while asleep, same shell and single execution, explicit Stop, disabled boot and preservation of the primary disks. Never auto-run a model task.
 
+For [Studio](docs/studio.md) include the migration, harness and APK tests listed there. Use synthetic files and isolated profiles. Never import credentials or execute unknown project files. Keep phone pilot APK checks separate from emulator runs.
+
 For the separately approved [hosted pilot](docs/hosted-relay.md), use `-PhostedRelay` and Emocio_API_36 only. Keep lab trust out of hosted builds. Run the sealed tests, compare served assets, and exercise pairing, screen off, reload and Stop on an approved deployment. Require approval for future deploys, DNS edits and enrollment changes.
 
 For Claude persistence test only synthetic fixtures on the private virtio port and in isolated Android tests. Never print or export the live credential. Require a clean final checkpoint before restore. For browser persistence test full Chrome exit with a disposable non-incognito lab profile, rejected access in a second profile and Stop. Keep these tests local and separate from hosted deployment.

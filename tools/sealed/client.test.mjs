@@ -24,7 +24,7 @@ function load(name, context) {
   runInNewContext(readFileSync(file, 'utf8'), context);
 }
 
-const primitives = { TextEncoder, Uint8Array, DataView, atob, btoa, crypto: webcrypto };
+const primitives = { TextEncoder, TextDecoder, Uint8Array, DataView, atob, btoa, crypto: webcrypto };
 
 test('trusted page masks the link and uses only local scripts and styles', () => {
   const file = new URL('./index.html', import.meta.url);
@@ -83,7 +83,7 @@ async function until(predicate) {
 function page({ href = link, storage = new Map(), streamStatus = [], sendStatus = [], claim = token,
                 target = relay, loading = false, indexedDB, master, nonce, nonceStatus = [], claimStatus = 200 } = {}) {
   const r = [], elements = {}, intervals = new Map(), timeouts = new Map();
-  const el = name => elements[name] ??= { dataset: {}, addEventListener() {}, focus() {},
+  const el = name => elements[name] ??= { dataset: {}, addEventListener() {}, focus() {}, click() { this.clicked = true; },
     close() { this.open = false; }, showModal() { this.open = true; } };
   const p = { storage, r, el, intervals, timeouts, href, sends: () => r.filter(x => x.url === target + '/send'),
     client: () => r.at(-1).headers['X-Client-Id'],
@@ -819,4 +819,115 @@ test('Always-on handles a stale live token after Android has already reopened th
   assert.deepEqual(p.r.slice(6).map(x => x.url.slice(relay.length)), ['/stream', '/nonce', '/claim', '/stream']);
   p.el('cancel-retry').onclick();
   assert.equal(p.r.at(-1).signal.aborted, true);
+});
+
+function selected(path, content = 'a') {
+  const blob = new Blob([content]);
+  return { webkitRelativePath: path, size: blob.size, arrayBuffer: () => blob.arrayBuffer() };
+}
+
+async function uploadPage(options) {
+  const p = page(options);
+  await p.prove();
+  assert.equal(p.el('upload').disabled, true);
+  p.stream.enqueue(p.output(0, 0));
+  await until(() => p.sends().length === 2);
+  p.select = async files => {
+    p.el('upload').onclick();
+    const picker = p.el('upload-folder');
+    assert.equal(picker.clicked, true);
+    picker.files = files;
+    await picker.onchange();
+    assert.equal(picker.value, '');
+  };
+  return p;
+}
+
+test('folder review sends deterministic encrypted data only after consent without shell input', async () => {
+  const p = await uploadPage();
+  const first = selected('reviewed/src/a.js');
+  const second = selected('reviewed/readme.md', 'ა'.repeat(15000));
+  await p.select([first, second]);
+  assert.equal(p.el('upload-review').open, true);
+  assert.match(p.el('upload-files').textContent, /src\/a\.js/);
+  assert.equal(p.sends().length, 2);
+  p.el('upload-cancel').onclick();
+  await p.el('upload-send').onclick();
+  assert.equal(p.sends().length, 2);
+  await p.select([first, second]);
+  const expected = Buffer.from(JSON.stringify([['readme.md', Buffer.from('ა'.repeat(15000)).toString('base64')],
+    ['src/a.js', 'YQ==']]));
+  const hash = createHash('sha256').update(expected).digest();
+  const count = Math.ceil(expected.length / 12000);
+  for (const repeat of [false, true]) {
+    if (repeat) await p.select([second, first]);
+    const start = p.sends().length;
+    await p.el('upload-send').onclick();
+    assert.equal(p.sends().length - start, count);
+    for (let i = 0; i < count; i++) {
+      const req = p.sends()[start + i];
+      assert.ok(!Buffer.from(req.body).includes('src/a.js'));
+      const plain = packet(p.client(), 'input', start + i, req.body);
+      assert.equal(plain[0], 6);
+      assert.deepEqual(plain.subarray(1, 33), hash);
+      assert.equal(plain.readUInt32BE(33), expected.length);
+      assert.equal(plain.readUInt32BE(37), i * 12000);
+      assert.deepEqual(plain.subarray(41), expected.subarray(i * 12000, (i + 1) * 12000));
+    }
+    assert.match(p.el('hint').textContent, /Ready.*emocio inbox.*emocio receive NAME/);
+    assert.equal(p.el('upload-files').textContent, '');
+    assert.ok(!JSON.stringify([...p.storage]).includes('src/a.js'));
+  }
+});
+
+test('upload refuses unsafe paths, mismatched roots, credentials, extra files and oversized selections', async () => {
+  const p = await uploadPage();
+  const many = Array.from({ length: 65 }, (_, i) => selected('dir/file' + i));
+  const invalid = ['a', 'dir//x', 'dir/../x', 'dir/.env', 'dir/.git/config', 'dir/test key',
+    'dir/credentials.json', 'dir/node_modules/a', 'dir/app.node', 'dir/Cookies', 'dir/id_rsa',
+    'dir/HISTORY/secret.txt', 'dir/' + 'a'.repeat(181)].map(path => [selected(path)]);
+  for (const files of [...invalid, many, [selected('dir/a'), selected('other/b')],
+    [selected('dir/file'), selected('dir/FILE')], [selected('dir/a'), selected('dir/a/b')],
+    [selected('dir/a', 'x'.repeat(262145))], [selected('dir/a', 'key\x00')],
+    [selected('dir/a', 'token=fixture-private')], [selected('dir/a', Uint8Array.of(255))]]) {
+    await p.select(files);
+    assert.ok(!p.el('upload-review').open);
+    assert.equal(p.sends().length, 2);
+    assert.match(p.el('hint').textContent, /reviewed/i);
+    assert.equal(p.el('upload').disabled, false);
+  }
+  await p.select([selected('dir/a', 'x'.repeat(262144))]);
+  assert.equal(p.el('upload-review').open, true);
+});
+
+test('upload aborts on Stop during review, file read, and interrupted network without replay', async () => {
+  for (const mode of ['stop', 'reading', 'network']) {
+    const p = await uploadPage({ sendStatus: [204, 204, 503] });
+    const file = selected('dir/a', 'x'.repeat(25000));
+    if (mode === 'reading') {
+      const read = file.arrayBuffer;
+      file.arrayBuffer = async () => { await p.el('stop').onclick(); return read(); };
+    }
+    await p.select([file]);
+    if (mode === 'stop') await p.el('stop').onclick();
+    await p.el('upload-send').onclick();
+    assert.ok(!p.el('upload-review').open);
+    assert.equal(p.el('upload').disabled, true);
+    assert.equal(p.sends().length, mode === 'network' ? 3 : 2);
+    assert.equal(p.el('upload-files').textContent, '');
+    if (mode === 'network') {
+      p.el('reconnect').onclick();
+      await until(() => p.r.at(-1).url === relay + '/stream');
+      assert.equal(p.sends().length, 3);
+    }
+  }
+});
+
+test('hosted origin never exposes an upload handler', async () => {
+  const p = await uploadPage({ href: link.replace(origin, hostedUI), target: hostedRelay });
+  assert.equal(p.el('upload').hidden, true);
+  assert.equal(p.el('upload').disabled, true);
+  assert.equal(p.el('upload').onclick, undefined);
+  assert.equal(p.el('upload-folder').onchange, undefined);
+  assert.equal(p.el('upload-send').onclick, undefined);
 });

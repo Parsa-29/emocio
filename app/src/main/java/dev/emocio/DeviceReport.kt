@@ -1,30 +1,88 @@
 package dev.emocio
 
 import android.app.ActivityManager
+import android.app.NotificationManager
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
+import android.os.BatteryManager
 import android.os.Build
+import android.os.PowerManager
 import android.os.StatFs
+import android.system.Os
+import android.system.OsConstants
+import java.io.File
 
 data class DeviceReport(
     val virtual: Boolean, val release: String, val architecture: String?,
-    val ram: Long?, val free: Long?, val lab: LinuxLabReport? = null
+    val ram: Long?, val free: Long?, val lab: LinuxLabReport?,
+    val target: RuntimeTarget, val available: Long?, val cores: Int, val limits: GuestLimits?,
+    val charging: Boolean?, val batteryTenths: Int?, val thermal: Int?, val notifications: Boolean,
+    val terminalStorage: StoragePlan?, val projectStorage: StoragePlan?
 ) {
     companion object {
+        private fun memory(context: Context) = ActivityManager.MemoryInfo().also {
+            context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(it)
+        }
+
+        fun limits(context: Context): GuestLimits? {
+            if (!BuildConfig.PHONE_PILOT) return GuestLimits(1536, 2)
+            val info = memory(context)
+            return GuestLimits.choose(info.availMem, Runtime.getRuntime().availableProcessors(), info.lowMemory)
+        }
+
+        fun target(context: Context): RuntimeTarget {
+            val app = context.applicationInfo
+            val native = File(app.nativeLibraryDir)
+            return RuntimeTarget(app.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0, BuildConfig.PHONE_PILOT,
+                DeviceCheck.isVirtual(Build.HARDWARE, Build.MODEL, Build.FINGERPRINT), Build.VERSION.SDK_INT,
+                Build.SUPPORTED_ABIS.firstOrNull(), Os.sysconf(OsConstants._SC_PAGESIZE),
+                listOf("liblaunch.so", "libloader.so", "libqemu.so", "libandroidhost.so").all {
+                    File(native, it).isFile
+                })
+        }
+
+        // Called on the worker before offering Linux. Check the complete packaged file list.
+        fun payloadPresent(context: Context): Boolean = runCatching {
+            val native = File(context.applicationInfo.nativeLibraryDir)
+            val names = context.assets.list("runtime").orEmpty().toSet()
+            names.containsAll(listOf("manifest.txt", "terminal.txt", "libraries.txt", "Image.acimg",
+                "initrd.acimg", "linux.ext4.acimg", "terminal.ext4.acimg", "workspace.ext4.acimg")) &&
+                context.assets.open("runtime/libraries.txt").bufferedReader().useLines { lines ->
+                    lines.all { File(native, it.substringAfter(' ')).isFile }
+                }
+        }.getOrDefault(false)
+
         fun read(context: Context): DeviceReport {
-            val info = ActivityManager.MemoryInfo()
-            context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info)
-            val free = try {
-                StatFs(context.filesDir.path).availableBytes
-            } catch (_: IllegalArgumentException) {
-                null
+            val info = memory(context)
+            val free = runCatching { StatFs(context.filesDir.path).availableBytes }.getOrNull()
+            val device = target(context)
+            val target = device.copy(payload = device.payload && payloadPresent(context))
+            val cores = Runtime.getRuntime().availableProcessors()
+            val battery = runCatching {
+                context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            }.getOrNull()
+            val charging = when (battery?.getIntExtra(BatteryManager.EXTRA_STATUS, -1)) {
+                BatteryManager.BATTERY_STATUS_CHARGING, BatteryManager.BATTERY_STATUS_FULL -> true
+                BatteryManager.BATTERY_STATUS_DISCHARGING, BatteryManager.BATTERY_STATUS_NOT_CHARGING -> false
+                else -> null
             }
-            val virtual = DeviceCheck.isVirtual(Build.HARDWARE, Build.MODEL, Build.FINGERPRINT)
-            val debug = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
-            return DeviceReport(
-                virtual, Build.VERSION.RELEASE, Build.SUPPORTED_ABIS.firstOrNull(),
-                info.totalMem.takeIf { it > 0 }, free, LinuxLabReport.read(context.filesDir, debug, virtual)
-            )
+            val temperature = battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
+                ?.takeIf { it != Int.MIN_VALUE }
+            val thermal = if (Build.VERSION.SDK_INT >= 29) runCatching {
+                context.getSystemService(PowerManager::class.java)?.currentThermalStatus
+            }.getOrNull() else null
+            val files = RuntimeFiles(File(context.noBackupFilesDir, "runtime")) { free ?: 0L }
+            fun estimate(name: String) = if (!target.payload) null else runCatching {
+                files.estimate(context.assets.open("runtime/$name").bufferedReader().use { it.readText() })
+            }.getOrNull()
+            return DeviceReport(target.virtual, Build.VERSION.RELEASE, target.abi,
+                info.totalMem.takeIf { it > 0 }, free, LinuxLabReport.read(context.filesDir, target.debug, target.virtual),
+                target, info.availMem.takeIf { it > 0 }, cores, limits(context),
+                charging, temperature, thermal,
+                context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true,
+                estimate("terminal.txt"), estimate("manifest.txt"))
         }
     }
 }

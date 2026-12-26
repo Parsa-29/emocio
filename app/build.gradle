@@ -7,6 +7,12 @@ if (project.hasProperty('hostedRelay') && project.hasProperty('remoteLab')) {
     throw new GradleException('Choose either -PhostedRelay or -PremoteLab. Hosted builds require system TLS trust.')
 }
 
+def pilot = project.hasProperty('phonePilot')
+if (pilot && (['hostedRelay', 'remoteLab', 'isolatedChecks', 'liveBrowserCheck'].any { project.hasProperty(it) } ||
+        gradle.startParameter.taskNames.any { it.toLowerCase(Locale.ROOT).contains('connected') })) {
+    throw new GradleException('Build -PphonePilot separately from relay builds and connected tests.')
+}
+
 def browserAssets = tasks.register('browserAssets', Sync) {
     from(rootProject.file('tools/web')) { include 'index.html', 'style.css', 'client.js' }
     into(layout.buildDirectory.dir('browserAssets/browser'))
@@ -15,9 +21,14 @@ def browserAssets = tasks.register('browserAssets', Sync) {
 android {
     namespace = 'dev.emocio'
     compileSdk = 36
+    buildFeatures { buildConfig = true }
+    if (pilot) buildTypes.debug.applicationIdSuffix = '.phone'
     defaultConfig {
         applicationId = 'dev.emocio'
         minSdk = 26
+        buildConfigField 'boolean', 'PHONE_PILOT', pilot.toString()
+        buildConfigField 'String', 'AVD_ADDRESS', pilot ? '""' : '"10.0.2.15"'
+        buildConfigField 'String', 'AVD_HOST', pilot ? '""' : '"10.0.2.2"'
         targetSdk = 36
         resValue 'bool', 'hosted_relay', project.hasProperty('hostedRelay') ? 'true' : 'false'
         resValue 'bool', 'sealed_lab', project.hasProperty('remoteLab') ? 'true' : 'false'
@@ -73,10 +84,11 @@ dependencies {
 def packageRuntime = tasks.register('packageRuntime', Exec) {
     workingDir rootProject.projectDir
     inputs.files(rootProject.fileTree('lab/linux') {
-        include '*.py', 'init', 'session.sh', 'terminal.sh', 'setup-claude', 'packages.lock', 'launch.c'
+        include '*.py', 'init', 'session.sh', 'terminal.sh', 'setup-claude', 'emocio', 'agent-session', 'packages.lock', 'launch.c'
         exclude 'test_*.py'
     })
     inputs.file(rootProject.file('lab/checkout/shipping.py'))
+    inputs.file(rootProject.file('tools/harness/migrate.py'))
     outputs.dir(rootProject.file('build/one-tap'))
     commandLine 'python3', '-B', 'lab/linux/package_runtime.py'
     if (gradle.startParameter.offline) args '--offline'
@@ -90,7 +102,8 @@ def androidHost = tasks.register('androidHost', Exec) {
     inputs.file(source)
     outputs.file(output)
     doFirst { output.parentFile.mkdirs() }
-    commandLine compiler, '-O2', '-fPIC', '-shared', '-nostdlib', '-fno-stack-protector', source, '-o', output
+    commandLine compiler, '-O2', '-fPIC', '-shared', '-nostdlib', '-fno-stack-protector',
+            '-Wl,-z,max-page-size=16384,-z,common-page-size=16384', source, '-o', output
 }
 
 tasks.configureEach {

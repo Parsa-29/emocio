@@ -20,3 +20,41 @@ object DeviceCheck {
 
     fun canRunSample(bytes: Long?): Boolean = bytes != null && bytes >= 1024L * 1024
 }
+
+enum class RuntimeBlock { BUILD, SDK, ABI, PAGES, FILES }
+
+data class RuntimeTarget(val debug: Boolean, val pilot: Boolean, val virtual: Boolean,
+                         val sdk: Int, val abi: String?, val pageBytes: Long, val payload: Boolean) {
+    fun blocker(): RuntimeBlock? = when {
+        !debug || pilot == virtual -> RuntimeBlock.BUILD
+        if (pilot) sdk !in 34..36 else sdk != 36 -> RuntimeBlock.SDK
+        abi != "arm64-v8a" -> RuntimeBlock.ABI
+        pageBytes != 4096L && pageBytes != 16384L -> RuntimeBlock.PAGES
+        !payload -> RuntimeBlock.FILES
+        else -> null
+    }
+}
+
+data class GuestLimits(val ramMiB: Int, val cores: Int) {
+    companion object {
+        // Keep at least 512 MiB available outside the VM and cap the translation workload.
+        fun choose(availableBytes: Long, cores: Int, low: Boolean): GuestLimits? {
+            val free = availableBytes / 1048576
+            if (low || free < 1536 || cores < 1) return null
+            return GuestLimits(if (free >= 2048) 1536 else 1024, if (cores >= 3) 2 else 1)
+        }
+    }
+}
+
+data class GuestSample(val memoryKiB: Int, val cores: Int, val gitMs: Int, val computeMs: Int, val ptyMs: Int) {
+    companion object {
+        fun parse(line: String, limits: GuestLimits): GuestSample {
+            check(line.matches(Regex("AC METRICS [0-9]{1,7} [12]( [0-9]{1,6}){3}")))
+            val values = line.split(' ').drop(2).map(String::toInt)
+            val expected = limits.ramMiB * 1024
+            // Linux subtracts reserved kernel memory from MemTotal.
+            check(values[0] in (expected * 3 / 4)..expected && values[1] == limits.cores)
+            return GuestSample(values[0], values[1], values[2], values[3], values[4])
+        }
+    }
+}

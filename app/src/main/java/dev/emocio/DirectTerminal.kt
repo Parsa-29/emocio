@@ -50,11 +50,11 @@ internal class DirectTerminal(
             try {
                 val local = bind("127.0.0.1")
                 // The AVD's NAT ingress is separate from Android loopback. Never bind Wi-Fi or wildcard.
-                val nat = try { bind("10.0.2.15") } catch (_: IOException) { null }
+                val nat = if (BuildConfig.PHONE_PILOT) null else try { bind(BuildConfig.AVD_ADDRESS) } catch (_: IOException) { null }
                 if (stopped.get()) return@thread
                 timer.scheduleWithFixedDelay(::expire, 1, 1, TimeUnit.SECONDS)
                 changed(BrowserStatus.PAIR)
-                if (nat != null) thread(name = "Emocio-AVD") { accept(nat, "10.0.2.2") }
+                if (nat != null) thread(name = "Emocio-AVD") { accept(nat, BuildConfig.AVD_HOST) }
                 accept(local, "127.0.0.1")
             } catch (_: IOException) {
                 finish(BrowserStatus.FAILED)

@@ -26,7 +26,8 @@ internal class SealedTerminal(
     private val connection: (URL) -> HttpsURLConnection,
     private val hosted: HostedRelay? = null,
     private val trustKeys: () -> List<javax.crypto.SecretKey> = { emptyList() },
-    private val automatic: Boolean = false
+    private val automatic: Boolean = false,
+    labHost: String = BuildConfig.AVD_HOST
 ) : WebEndpoint {
     constructor(id: String, changed: (BrowserStatus) -> Unit, ended: (BrowserStatus) -> Unit, hosted: HostedRelay?,
                 automatic: Boolean = false) :
@@ -36,7 +37,7 @@ internal class SealedTerminal(
     init { require(SealedCrypto.canonical(id, 16) && (!automatic || hosted == null)) }
 
     val address = RelayIdentity.address(id, hosted != null)
-    private val relayHost = if (hosted == null) "10.0.2.2:19443" else HostedRelay.HOST
+    private val relayHost = if (hosted == null) "$labHost:19443" else HostedRelay.HOST
 
     private enum class Phase { CHALLENGE, REPLAY, READY }
 
@@ -261,7 +262,9 @@ internal class SealedTerminal(
             } finally { plain.fill(0) }
             return
         }
-        check(kind in 1..2 && plain.size > 1)
+        if (kind == 6) {
+            check(hosted == null && current.phase == Phase.READY && plain.size in 42..12041)
+        } else check(kind in 1..2 && plain.size > 1)
         if (kind == 2) {
             check(plain.size == 5)
             val size = ByteBuffer.wrap(plain, 1, 4)
