@@ -1,5 +1,6 @@
 """Bounded commands between Android and the in-guest services. Never echo RPC data."""
 from http.client import HTTPResponse
+import math
 import os
 import queue
 import select
@@ -123,6 +124,11 @@ def control(serial, client, proxy, repo):
         threading.Thread(target=run, args=(command,), daemon=True).start()
 
     expires = 0
+    inputs = select.poll()
+    inputs.register(serial, select.POLLIN)
+    # Only the Agent consumes server output. Unread notifications must not
+    # wake the idle loop, but a disconnected server still ends the session.
+    inputs.register(client.server.stdout, select.POLLHUP)
     start("PROBE")
     buffer = b""
     while client.server.poll() is None:
@@ -146,8 +152,14 @@ def control(serial, client, proxy, repo):
                     signal.alarm(0)
             emit("AC ALIVE")
             next_check = now + 20
-        if not select.select([serial], [], [], 0.25)[0]:
+        # Workers enqueue replies without a file descriptor. Only check their
+        # queue every 250 ms while active, otherwise wait for the heartbeat.
+        remaining_ms = max(0, math.ceil((next_check - time.monotonic()) * 1000))
+        ready = inputs.poll(min(250, remaining_ms) if active else remaining_ms)
+        if not ready:
             continue
+        if serial not in dict(ready):
+            raise RuntimeError("Codex exited")
         commands, buffer = frames(buffer, os.read(serial, 4096))
         for command in commands:
             if command == "STOP":

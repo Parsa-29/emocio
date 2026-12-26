@@ -45,6 +45,14 @@ class ProjectsActivity : Activity() {
     private var outputView: TextView? = null
     private var last: ProjectState? = null
     private var prompt = ""
+    private val preview = ProjectPreview(
+        schedule = { scroll.postDelayed(it, 100L) },
+        remove = { scroll.removeCallbacks(it) },
+        render = { next ->
+            updateLive(next, last)
+            last = next
+        }
+    )
 
     override fun attachBaseContext(base: Context) {
         val tag = base.getSharedPreferences("ui", MODE_PRIVATE).getString("locale", null)
@@ -81,6 +89,7 @@ class ProjectsActivity : Activity() {
 
     override fun onStop() {
         LocalRuntime.detach(::show)
+        preview.cancel()
         super.onStop()
     }
 
@@ -260,27 +269,28 @@ class ProjectsActivity : Activity() {
         updateLive(p)
     }
 
-    private fun updateLive(p: ProjectState) {
-        logView?.text = p.activity.trimEnd().lines().takeLast(7).joinToString("\n")
-        logView?.visibility = if (p.activity.isBlank()) View.GONE else View.VISIBLE
-        outputView?.text = if (p.op == "run" && p.output.isBlank())
-            getString(R.string.project_waiting) else p.output.takeLast(1600)
+    private fun updateLive(p: ProjectState, previous: ProjectState? = null) {
+        if (p.activity !== previous?.activity) {
+            logView?.text = p.activity.trimEnd().lines().takeLast(7).joinToString("\n")
+            logView?.visibility = if (p.activity.isBlank()) View.GONE else View.VISIBLE
+        }
+        if (p.output !== previous?.output) {
+            outputView?.text = if (p.op == "run" && p.output.isBlank())
+                getString(R.string.project_waiting) else p.output.takeLast(1600)
+        }
     }
 
     private fun show(state: LocalState) {
         if (state.phase != LocalPhase.READY || !state.agent.canBrowse) {
+            preview.cancel()
             finish()
             return
         }
         val p = state.project
         if (last === p) return // Returning from another app keeps the unsent draft.
-        val previous = last
+        if (preview.defer(last, p)) return
         last = p
         if (p.result in setOf("done", "applied", "discarded")) prompt = ""
-        if (p.busy && previous?.op == p.op && p.id == previous.id && previous.cancelling == p.cancelling) {
-            updateLive(p)
-            return
-        }
         scroll.keepScreenOn = p.busy
         body.removeAllViews()
         logView = null

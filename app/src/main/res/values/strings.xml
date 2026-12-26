@@ -94,4 +94,6 @@
     <string name="agent_saved">Codex fixed shipping.py. Docker passed both boundary checks.</string>
     <string name="agent_file">Saved fix in shipping.py</string>
     <string name="agent_logout">Sign out of ChatGPT</string>
+    <string name="service_ready">Linux running · Ready for tasks</string>
+    <string name="service_working">Linux running · Task in progress</string>
 </resources>

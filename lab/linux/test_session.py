@@ -1,4 +1,7 @@
 """Exercise signed-out, signed-in, failure and actual task command ordering."""
+import os
+import select
+import threading
 import unittest
 from unittest.mock import Mock, patch
 import session
@@ -83,6 +86,81 @@ class SessionTest(unittest.TestCase):
             sock.makefile.return_value = io.BytesIO(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nNO")
             with self.assertRaises(RuntimeError):
                 session.ping_docker()
+
+
+class ControlTest(unittest.TestCase):
+    def setUp(self):
+        self.serial, self.commands = os.pipe()
+        self.stdout, server = os.pipe()
+        self.server = self.enterContext(os.fdopen(server, "wb", buffering=0))
+        for fd in (self.serial, self.commands, self.stdout):
+            self.addCleanup(os.close, fd)
+        self.client = Mock()
+        self.client.server.stdout = self.stdout
+        self.client.server.poll.return_value = None
+        self.client.signed_in.return_value = False
+        self.events = []
+        self.poller = select.poll()
+        poller = Mock(wraps=self.poller)
+        self.wait = poller.poll
+        self.enterContext(patch("select.poll", return_value=poller))
+        self.enterContext(patch("session.emit", self.events.append))
+        self.enterContext(patch("tunnel.probe", return_value=False))
+        self.enterContext(patch("session.ping_docker"))
+        self.enterContext(patch("session.signal"))
+        self.clock = self.enterContext(patch("session.time")).monotonic
+        self.clock.return_value = 0
+        # Complete the initial probe deterministically before the first idle wait.
+        self.enterContext(patch("threading.Thread.start", threading.Thread.run))
+
+    def test_idle_waits_until_heartbeat_and_stop_interrupts_it(self):
+        def wait(milliseconds):
+            if self.wait.call_count == 1:
+                self.clock.return_value += milliseconds / 1000
+            else:
+                os.write(self.commands, b"STOP\n")
+            return self.poller.poll(0)
+
+        def account_check():
+            self.clock.return_value += 2
+            return False
+
+        self.client.signed_in.side_effect = account_check
+        self.wait.side_effect = wait
+        session.control(self.serial, self.client, "proxy", Mock())
+        self.assertEqual(self.clock.return_value, 22)
+        self.wait.assert_called_with(18000)
+        self.assertEqual(self.events.count("AC ALIVE"), 1)
+        self.assertEqual(session.ping_docker.call_count, 2)
+        self.client.signed_in.assert_called_once()
+
+    def test_server_notifications_do_not_wake_idle_loop_but_disconnect_does(self):
+        def wait(milliseconds):
+            self.assertEqual(self.poller.poll(0), [])
+            self.server.close()
+            return self.poller.poll(0)
+
+        self.wait.side_effect = wait
+        self.server.write(b"pending notification")
+        with self.assertRaisesRegex(RuntimeError, "Codex exited"):
+            session.control(self.serial, self.client, "proxy", Mock())
+        self.assertEqual(os.read(self.stdout, 100), b"pending notification")
+
+    def test_active_probe_preserves_worker_latency_and_exclusive_account_access(self):
+        def wait(milliseconds):
+            self.assertEqual(milliseconds, 250)
+            if self.wait.call_count == 1:
+                self.clock.return_value = 20
+            else:
+                os.write(self.commands, b"STOP\n")
+            return self.poller.poll(0)
+
+        self.wait.side_effect = wait
+        with patch("threading.Thread.start"):
+            session.control(self.serial, self.client, "proxy", Mock())
+        self.assertEqual(self.events.count("AC ALIVE"), 1)
+        self.assertEqual(session.ping_docker.call_count, 2)
+        self.client.signed_in.assert_not_called()
 
 
 class GuestBootTest(unittest.TestCase):

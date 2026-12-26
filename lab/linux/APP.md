@@ -2,9 +2,17 @@
 
 ## Local boundary
 
-This is a debug prototype for the dedicated 4 KiB page ARM64 Android 16 emulator. The Mac builds and installs the application. The app starts Linux as its own Android UID. No computer-side VM, shell-provisioned image, root, background service or inbound TCP port is involved. The older ADB developer lab remains offline.
+This is a debug prototype for the dedicated 4 KiB page ARM64 Android 16 emulator. The Mac builds and installs the application. The app starts Linux as its own Android UID. There is no computer-side Linux VM, shell-provisioned image, root access or inbound TCP port. The older ADB developer lab remains offline.
 
 The system image is a QEMU snapshot. A second, 128 MiB ext4 volume in private no-backup storage contains the guest Git repository. The app verifies the bundled seed on first creation only. A different size or a mount failure stops the session and preserves the existing disk. Guest boot distinguishes both drives by serial. Docker state, tool caches and login credentials do not share the project volume. A synchronous mount and an atomic file replacement protect the sample. On boot the sole writer can recover a verified change interrupted between file replacement and commit. Shutdown syncs and unmounts the volume. Clearing app data, test-runner uninstall and device reset remove it. This is local persistence without a backup or disk encryption supplied by Emocio.
+
+## Running in the background
+
+A visible Start action launches one unexported debug foreground service of type specialUse. The persistent notification exposes generic state and a Stop action. Allow notifications to see it. Closing an activity leaves the running session alone. Tap the notification to return. The service is non-sticky. Process death and reboot require a fresh manual start and login. They never retry an account task.
+
+During startup, login, operations and shutdown, a partial CPU wake lock is bounded to 17 minutes. An idle guest releases that lock and waits on serial input or the next 20-second health check. A sleeping device, low memory, battery restrictions or lost connectivity can still interrupt service. This emulator test does not establish 24-hour uptime. Physical devices and Play distribution remain untested.
+
+When stopping during installation the app can cancel a copy before a VM exists. Once launched it waits for the guest’s serial protocol to become ready, requests shutdown once and requires the unmount acknowledgement. A hung guest can still exceed a deadline and fail. The snapshot OS is replaceable. The user volume is retained.
 
 ## Network and identity
 
@@ -30,7 +38,7 @@ Only the final answer of the matching completed turn is eligible. The code must 
 
 ## Reproduce on Emocio_API_36
 
-Run the verification commands in the root README before login. Use a fresh APK install. Record the short workspace hash and compare it after Stop and restart, then after an Android force-stop and cold launch. Check the QEMU process belongs to the app UID. Never record a sign-in code or export account data. The app mirrors only the validated shipping fixture for the independent host verifier. Check the current guest state first and confirm the export matches it.
+Run the verification commands in the root README before login. For an existing workspace install the update with `adb install -r`. Use a clean test target only for first-install tests. Record the short workspace hash and compare it after Stop and restart, then after an Android force-stop and cold launch. Check the QEMU process belongs to the app UID. Never record a sign-in code or export account data. The app mirrors only the validated shipping fixture for the independent host verifier. Check the current guest state first and confirm the export matches it.
 
 ```sh
 test "$(adb -s emulator-5580 emu avd name | head -1 | tr -d '\r')" = Emocio_API_36 || exit 1

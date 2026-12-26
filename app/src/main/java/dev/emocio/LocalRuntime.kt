@@ -1,6 +1,7 @@
 package dev.emocio
 
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.os.Handler
@@ -45,6 +46,18 @@ object LocalRuntime {
 
     fun start(context: Context) {
         if (current != null || !available(context)) return
+        try {
+            context.startForegroundService(Intent(context, RuntimeService::class.java)
+                .setAction(RuntimeService.START))
+        } catch (_: IllegalStateException) {
+            publish(LocalState(LocalPhase.FAILED, detail = "Foreground start unavailable"))
+        } catch (_: SecurityException) {
+            publish(LocalState(LocalPhase.FAILED, detail = "Foreground start denied"))
+        }
+    }
+
+    internal fun startSession(context: Context) {
+        if (current != null || !available(context)) return
         val session = Session(context.applicationContext)
         current = session
         publish(LocalState(LocalPhase.INSTALLING))
@@ -73,6 +86,7 @@ object LocalRuntime {
         val next = state.project.start(op)
         val wire = next.command(args)
         if (wire.length > 16000) return false
+        session.response = next
         publish(state.copy(project = next))
         session.send(wire)
         return true
@@ -85,17 +99,24 @@ object LocalRuntime {
     }
 
     private fun guest(session: Session, line: String, fixture: String) {
+        // The serial reader owns the response stream for one command. Keep JSON,
+        // base64, and diff assembly off the input thread and publish in wire order.
+        val update = if (line.startsWith("AC PROJECT ")) {
+            try {
+                session.response.receive(line.removePrefix("AC PROJECT ")).also { session.response = it }
+            } catch (_: Exception) {
+                session.abort()
+                return
+            }
+        } else null
         main.post {
             if (session !== current || session.cancelled || state.phase != LocalPhase.READY) return@post
             try {
-                if (line.startsWith("AC PROJECT ")) {
-                    val update = try {
-                        state.project.receive(line.removePrefix("AC PROJECT "))
-                    } catch (_: Exception) {
-                        session.abort()
-                        return@post
-                    }
-                    publish(state.copy(project = update))
+                if (update != null) {
+                    if (state.project.id != update.id) return@post
+                    val result = if (update.busy && state.project.cancelling)
+                        update.copy(cancelling = true) else update
+                    publish(state.copy(project = result))
                     return@post
                 }
                 val agent = state.agent.receive(line, fixture)
@@ -118,9 +139,14 @@ object LocalRuntime {
 }
 
 private class Session(context: Context) {
+    @Volatile var response = ProjectState()
     private val assets = context.assets
-    @Volatile var cancelled = false
-        private set
+    private val shutdown = ShutdownGate {
+        // A synchronous idle account check in the guest can take up to 40 s.
+        deadline = SystemClock.uptimeMillis() + 65_000
+        send("STOP")
+    }
+    val cancelled get() = shutdown.cancelled
     @Volatile private var child: Process? = null
     @Volatile private var deadline = Long.MAX_VALUE
     @Volatile private var timedOut = false
@@ -168,13 +194,7 @@ private class Session(context: Context) {
 
     fun abort() { child?.destroyForcibly() }
 
-    fun stop() {
-        cancelled = true
-        if (ready) {
-            deadline = SystemClock.uptimeMillis() + 30_000
-            send("STOP")
-        } else abort()
-    }
+    fun stop() = shutdown.stop()
 
     private fun checkRunning() {
         if (cancelled) throw InterruptedException()
@@ -196,13 +216,13 @@ private class Session(context: Context) {
                 last = percent
             }
             checkRunning()
+            Log.i(TAG, "Runtime files ready in " + (SystemClock.uptimeMillis() - started) + "ms")
             report(LocalState(LocalPhase.BOOTING))
             val fixture = assets.open("shipping.py").bufferedReader().use { it.readText() }
             Files.deleteIfExists(File(root, "net.sock").toPath())
             val process = launch()
             child = process
             tunnel.start()
-            checkRunning()
             val events = GuestEvents()
             deadline = SystemClock.uptimeMillis() + 480_000
             timer.scheduleWithFixedDelay({
@@ -215,11 +235,10 @@ private class Session(context: Context) {
             var reason = "Startup"
             process.inputStream.bufferedReader().useLines { lines ->
                 lines.forEach { line ->
-                    if (cancelled && !ready) throw InterruptedException()
                     if (line == "AC STOPPED" && cancelled) {
                         stopped = true
                         Log.i(TAG, "Workspace unmounted")
-                    } else if (!cancelled && line.startsWith("AC ")) {
+                    } else if ((!cancelled || !ready) && line.startsWith("AC ")) {
                         if (ready && line != "AC ALIVE") {
                             if (line.startsWith("AC FAILED")) throw IOException()
                             guest(line, fixture)
@@ -228,8 +247,9 @@ private class Session(context: Context) {
                                 reason = line.removePrefix("AC FAILED ")
                             val phase = events.accept(line)
                             if (phase == LocalPhase.READY || line == "AC ALIVE") {
-                                ready = true
                                 deadline = SystemClock.uptimeMillis() + 85_000
+                                ready = true
+                                shutdown.ready()
                             }
                             if (phase != null) {
                                 reason = phase.name
@@ -242,13 +262,13 @@ private class Session(context: Context) {
                 }
             }
             val exit = process.waitFor()
-            if (cancelled && (!ready || stopped)) return LocalState(LocalPhase.STOPPED)
+            if (shutdown.cleanExit(stopped)) return LocalState(LocalPhase.STOPPED)
             Log.e(TAG, "VM exit $exit at $reason")
             return LocalState(LocalPhase.FAILED, detail = if (timedOut) "Timeout" else reason)
         } catch (e: NoRuntimeSpace) {
             return LocalState(LocalPhase.NO_SPACE)
         } catch (e: Exception) {
-            if (cancelled && !ready) return LocalState(LocalPhase.STOPPED)
+            if (cancelled && child == null) return LocalState(LocalPhase.STOPPED)
             Log.e(TAG, "Session ended (${e.javaClass.simpleName})")
             return LocalState(LocalPhase.FAILED, detail = if (timedOut) "Timeout" else "")
         } finally {

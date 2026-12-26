@@ -88,4 +88,6 @@
     <string name="agent_saved">Codex-მა შეასწორა shipping.py. Docker-ში ორივე შემოწმება წარმატებით დასრულდა.</string>
     <string name="agent_file">შენახული შესწორება · shipping.py</string>
     <string name="agent_logout">გამოდი ChatGPT-დან</string>
+    <string name="service_ready">Linux მუშაობს · მზადაა დავალებისთვის</string>
+    <string name="service_working">Linux მუშაობს · დავალება სრულდება</string>
 </resources>

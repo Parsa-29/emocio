@@ -4,7 +4,7 @@ Emocio boots an ARM64 Linux guest from an Android debug APK. The private workspa
 
 ## Run from the app
 
-1. Allow 1.7 GiB of free storage after installation. Open Emocio, tap **Install and start** or **დააყენე და გაუშვი**, and keep the app open. Updating an older test APK can temporarily need extra space while replacing the OS image.
+1. Allow 1.7 GiB of free storage after installation. Open Emocio, tap **Install and start** or **დააყენე და გაუშვი**, and allow notifications to see the running session and its Stop action. Once started you can use Home or turn the screen off. Updating an older test APK can temporarily need extra space while replacing the OS image.
 2. The app checks Linux, Git, Docker, Codex and TLS to OpenAI. Git and Docker work offline. The separate 128 MiB workspace keeps the shipping exercise and its commits. **Stop** syncs and unmounts the volume. **Start Linux** opens it again. Uninstalling or clearing app data removes it.
 3. For the online exercise, tap **Sign in with ChatGPT**. Use the code only at [OpenAI device login](https://auth.openai.com/codex/device) in a trusted browser. Never send it to another person. See the [Codex sign-in guide](https://developers.openai.com/codex/auth/) if device login is disabled. This debug build keeps credentials for the running session only.
 4. Tap **Run sample with Codex** to send the bundled shipping function and one instruction to Codex using your ChatGPT allowance. This button never submits automatically. The model provides the proposed code, the guest checks its exact contents and runs two boundary checks in an isolated Docker container, then saves and commits it. A solved workspace shows the stored correction and prevents a duplicate submission.
@@ -28,8 +28,10 @@ adb -s emulator-5580 shell am start -n dev.emocio/.MainActivity
 Replace `emulator-5580` with the serial of the intended emulator. Our test profile is `Emocio_API_36` with an Android 16 ARM64 system image, 4 cores, 4 GB RAM and an 8 GB data partition. On the development Mac the emulator can also be started from the SDK.
 
 ```sh
-"$ANDROID_HOME/emulator/emulator" -avd Emocio_API_36 -gpu swiftshader_indirect -no-snapshot -port 5580
+"$ANDROID_HOME/emulator/emulator" -avd Emocio_API_36 -gpu host -no-snapshot -port 5580
 ```
+
+Use host graphics on the tested Apple Silicon Mac. If the host renderer is unavailable, try the emulator’s auto mode. To sample rendering, open the report and run `sh tools/measure-runtime.sh emulator-5580` once with Linux stopped and again after it is ready. The script resets only the app frame counters and scrolls the 1080 × 2340 report. Compare repeated runs under similar host load. See the [performance results and background checks](docs/runtime-performance.md).
 
 ## Optional sample walkthrough
 

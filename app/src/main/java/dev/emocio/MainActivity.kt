@@ -1,11 +1,13 @@
 package dev.emocio
 
+import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.view.WindowManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -34,6 +36,7 @@ import kotlin.math.roundToInt
 
 private const val PREFS = "ui"
 private const val LOCALE = "locale"
+private const val NOTIFICATION_REQUEST = 1
 private val MINT = Color.rgb(101, 243, 202)
 private val INK = Color.rgb(10, 25, 29)
 private val WHITE = Color.rgb(241, 247, 252)
@@ -54,6 +57,8 @@ class MainActivity : Activity() {
     private lateinit var report: DeviceReport
     private var freeStorage: TextView? = null
     private var localAvailable = false
+    private var installed = false
+    private var lastPhase: LocalPhase? = null
     private var localCard: RuntimeCard? = null
     private var screen = Screen.INTRO
     private var stage = Stage.EMPTY
@@ -113,33 +118,57 @@ class MainActivity : Activity() {
 
     private fun showRuntime(state: LocalState) {
         val secure = WindowManager.LayoutParams.FLAG_SECURE
-        if (state.agent.code != null) window.addFlags(secure) else window.clearFlags(secure)
-        scroll.keepScreenOn = when (state.phase) {
-            LocalPhase.READY -> state.project.busy || state.agent.status in setOf(AgentPhase.LOGIN, AgentPhase.CODE, AgentPhase.RUNNING)
+        val hideCode = state.agent.code != null
+        if (hideCode != (window.attributes.flags and secure != 0)) {
+            if (hideCode) window.addFlags(secure) else window.clearFlags(secure)
+        }
+        val keepOn = when (state.phase) {
+            LocalPhase.READY -> state.project.busy || when (state.agent.status) {
+                AgentPhase.LOGIN, AgentPhase.CODE, AgentPhase.RUNNING -> true
+                else -> false
+            }
             LocalPhase.INSTALLING, LocalPhase.BOOTING, LocalPhase.GIT,
             LocalPhase.DOCKER, LocalPhase.CODEX, LocalPhase.STOPPING -> true
             else -> false
         }
-        localCard?.show(state)
-        if (localAvailable && screen != Screen.INTRO) {
-            when (state.phase) {
-                LocalPhase.BOOTING, LocalPhase.READY, LocalPhase.STOPPED,
-                LocalPhase.FAILED, LocalPhase.NO_SPACE -> refreshStorage()
-                else -> Unit
-            }
+        if (scroll.keepScreenOn != keepOn) scroll.keepScreenOn = keepOn
+        if (state.phase == LocalPhase.BOOTING || state.phase == LocalPhase.READY) installed = true
+        if (localAvailable && state.phase.refreshStorageAfter(lastPhase)) {
+            // A stop can race with installing the marker just before boot.
+            if (screen != Screen.INTRO || !installed) refreshStorage()
         }
+        lastPhase = state.phase
+        localCard?.show(state)
     }
 
     // Recheck the space used by the guest without rebuilding the screen or interrupting Stop.
     private fun refreshStorage() {
         val app = applicationContext
+        val readReport = screen != Screen.INTRO
         worker.execute {
-            val snapshot = DeviceReport.read(app)
+            val snapshot = if (readReport) DeviceReport.read(app) else null
+            val hasMarker = LocalRuntime.installed(app)
             runOnUiThread {
                 if (isDestroyed || isFinishing) return@runOnUiThread
-                report = snapshot
-                freeStorage?.text = capacity(snapshot.free)
+                if (snapshot != null) {
+                    report = snapshot
+                    freeStorage?.text = capacity(snapshot.free)
+                }
+                if (!installed && hasMarker) {
+                    installed = true
+                    localCard?.show(LocalRuntime.state)
+                }
             }
+        }
+    }
+
+    private fun startLinux() {
+        LocalRuntime.start(applicationContext)
+        // Notification visibility is optional. Denying the prompt must not block the session.
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+            !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATION_REQUEST)
         }
     }
 
@@ -156,6 +185,7 @@ class MainActivity : Activity() {
         worker.execute {
             val snapshot = DeviceReport.read(app)
             val available = LocalRuntime.available(app)
+            val hasMarker = available && LocalRuntime.installed(app)
             var message: Int? = null
             val next = try {
                 val source = app.assets.open("shipping.py").bufferedReader().use { it.readText() }
@@ -178,6 +208,7 @@ class MainActivity : Activity() {
                 busy = false
                 report = snapshot
                 localAvailable = available
+                installed = installed || hasMarker
                 stage = next
                 error = if (stage == Stage.CONFLICT) R.string.conflict else message
                 screen = when {
@@ -403,6 +434,9 @@ class MainActivity : Activity() {
         private var phase: LocalPhase? = null
         private var currentAgent: AgentState? = null
         private var projectBusy = false
+        private var agentBody: LinearLayout? = null
+        private var wasInstalled = false
+        private var percent = -1
         private var installTitle = R.string.local_installing
 
         init {
@@ -414,21 +448,31 @@ class MainActivity : Activity() {
 
         fun show(state: LocalState) {
             val installing = state.phase == LocalPhase.INSTALLING
-            if (installing) {
+            if (installing && (phase != state.phase || percent != state.percent)) {
                 if (phase != state.phase) {
-                    installTitle = if (LocalRuntime.installed(applicationContext)) R.string.local_verifying
+                    installTitle = if (installed) R.string.local_verifying
                         else R.string.local_installing
                 }
+                percent = state.percent
                 progress.isIndeterminate = false
                 progress.progress = state.percent.coerceIn(0, 100)
                 title.text = getString(installTitle, progress.progress)
             }
             // Keep the same Stop button and scroll position throughout the installation.
-            if (phase == state.phase && phase != LocalPhase.FAILED && currentAgent == state.agent &&
+            if (phase == state.phase && wasInstalled == installed && phase != LocalPhase.FAILED && currentAgent == state.agent &&
                 projectBusy == state.project.busy) return
             projectBusy = state.project.busy
             currentAgent = state.agent
+            wasInstalled = installed
+            if (phase == LocalPhase.READY && state.phase == LocalPhase.READY) {
+                agentBody?.apply {
+                    removeAllViews()
+                    showAgent(state.agent)
+                }
+                return
+            }
             phase = state.phase
+            agentBody = null
             body.removeAllViews()
             val failed = phase == LocalPhase.FAILED || phase == LocalPhase.NO_SPACE
             val idle = phase == LocalPhase.IDLE || phase == LocalPhase.STOPPED
@@ -454,24 +498,21 @@ class MainActivity : Activity() {
             }
             when {
                 idle -> {
-                    val installed = LocalRuntime.installed(applicationContext)
                     body.label(getString(R.string.local_summary), 15, GRAY, top = 12)
                     if (!installed) body.label(getString(R.string.local_storage), 14, WHITE, top = 12)
-                    body.action(if (installed) R.string.local_start else R.string.local_install, 18) {
-                        LocalRuntime.start(applicationContext)
-                    }
+                    body.action(if (installed) R.string.local_start else R.string.local_install, 18, click = ::startLinux)
                 }
                 failed -> {
                     val reason = if (phase == LocalPhase.NO_SPACE) {
-                        getString(if (LocalRuntime.installed(applicationContext)) R.string.local_reclaim
+                        getString(if (installed) R.string.local_reclaim
                             else R.string.local_storage)
                     } else state.detail.take(160).replace(Regex("[\\p{C}\\s]+"), " ").trim()
                     if (reason.isNotEmpty()) body.label(reason, 14, GRAY, top = 12)
-                    body.action(R.string.local_retry, 18) { LocalRuntime.start(applicationContext) }
+                    body.action(R.string.local_retry, 18, click = ::startLinux)
                 }
                 !stopping -> {
                     if (!installing) checks(state.phase)
-                    if (phase == LocalPhase.READY) showAgent(state.agent)
+                    if (phase == LocalPhase.READY) agentBody = body.block().apply { showAgent(state.agent) }
                     else body.label(getString(R.string.local_no_job), 14, GRAY, top = 14)
                     body.action(R.string.local_stop, 10, primary = phase != LocalPhase.READY) { LocalRuntime.stop() }
                 }
@@ -495,7 +536,7 @@ class MainActivity : Activity() {
             if (current != LocalPhase.READY) check(3, R.string.lab_codex, R.string.local_signed_out)
         }
 
-        private fun showAgent(agent: AgentState) = with(body) {
+        private fun LinearLayout.showAgent(agent: AgentState) {
             val signedIn = agent.allows("LOGOUT") || agent.status in setOf(AgentPhase.RUNNING, AgentPhase.LOGOUT)
             statusRow(R.string.lab_codex, if (signedIn) R.string.agent_signed_in else R.string.local_signed_out,
                 if (signedIn) MINT else GRAY)
@@ -510,7 +551,7 @@ class MainActivity : Activity() {
                     startActivity(Intent(this@MainActivity, ProjectsActivity::class.java))
                 }
             }
-            if (projectBusy) return@with
+            if (projectBusy) return
             if (agent.commit.isNotEmpty()) label("shipping.py  ·  " + agent.commit.take(10), 13, GRAY, top = 14, mono = true)
             if (agent.fixed) {
                 label(getString(if (agent.status == AgentPhase.SAVED) R.string.agent_saved else R.string.agent_file),
