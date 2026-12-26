@@ -61,15 +61,43 @@ object LocalRuntime {
 
     fun send(command: String) {
         val session = current ?: return
-        if (state.phase != LocalPhase.READY || !state.agent.allows(command)) return
+        if (state.phase != LocalPhase.READY || state.project.busy || !state.agent.allows(command)) return
         publish(state.copy(agent = state.agent.request(command)))
         session.send(command)
+    }
+
+    fun project(op: String, args: Map<String, Any> = emptyMap()): Boolean {
+        val session = current ?: return false
+        if (state.phase != LocalPhase.READY || !state.agent.canBrowse ||
+            !state.project.allows(op, state.agent.allows("LOGOUT"))) return false
+        val next = state.project.start(op)
+        val wire = next.command(args)
+        if (wire.length > 16000) return false
+        publish(state.copy(project = next))
+        session.send(wire)
+        return true
+    }
+
+    fun cancelProject() {
+        if (!state.project.canCancel) return
+        publish(state.copy(project = state.project.copy(cancelling = true)))
+        current?.send("CANCEL_PROJECT")
     }
 
     private fun guest(session: Session, line: String, fixture: String) {
         main.post {
             if (session !== current || session.cancelled || state.phase != LocalPhase.READY) return@post
             try {
+                if (line.startsWith("AC PROJECT ")) {
+                    val update = try {
+                        state.project.receive(line.removePrefix("AC PROJECT "))
+                    } catch (_: Exception) {
+                        session.abort()
+                        return@post
+                    }
+                    publish(state.copy(project = update))
+                    return@post
+                }
                 val agent = state.agent.receive(line, fixture)
                 if (agent.status == AgentPhase.LOGOUT && state.agent.status == AgentPhase.CANCELLING)
                     session.send("LOGOUT")

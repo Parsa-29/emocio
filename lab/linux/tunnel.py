@@ -14,7 +14,7 @@ HEADER = struct.Struct("!BIH")
 OPEN, READY, DATA, CLOSE = 1, 2, 3, 4
 LIMIT = 16384
 ALLOWED = {b"auth.openai.com:443", b"chatgpt.com:443", b"api.openai.com:443",
-           b"auth0.openai.com:443"}
+           b"auth0.openai.com:443", b"api.github.com:443", b"github.com:443"}
 
 
 def connect_request(sock):

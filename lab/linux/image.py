@@ -34,7 +34,7 @@ def install_session_files(scripts, opt):
     if any((opt / name).exists() for name in ('shipping.py', 'verify.py')):
         raise ValueError("Refusing to reuse developer lab files in the app guest")
     shutil.copyfile(scripts / 'codex_check.py', opt / 'codex_protocol.py')
-    for name in ('agent.py', 'tunnel.py', 'workspace.py'):
+    for name in ('agent.py', 'tunnel.py', 'workspace.py', 'projects.py', 'live_task.py', 'github_repo.py'):
         shutil.copyfile(scripts / name, opt / name)
     shutil.copyfile(scripts.parent / 'checkout/shipping.py', opt / 'fixture.py')
 

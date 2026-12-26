@@ -1,6 +1,6 @@
 # Emocio
 
-Emocio boots an ARM64 Linux guest from an Android debug APK. A private Git project persists across sessions. The guest can reach the OpenAI services required for ChatGPT device login and one Codex exercise. Select English or Georgian from the top bar. Only Emocio_API_36 is a supported test target.
+Emocio boots an ARM64 Linux guest from an Android debug APK. The private workspace persists across sessions. Connect to GitHub, open a small repository, and ask Codex to explain it or propose changes. Select English or Georgian from the top bar. Only Emocio_API_36 is a supported test target.
 
 ## Run from the app
 
@@ -8,7 +8,9 @@ Emocio boots an ARM64 Linux guest from an Android debug APK. A private Git proje
 2. The app checks Linux, Git, Docker, Codex and TLS to OpenAI. Git and Docker work offline. The separate 128 MiB workspace keeps the shipping exercise and its commits. **Stop** syncs and unmounts the volume. **Start Linux** opens it again. Uninstalling or clearing app data removes it.
 3. For the online exercise, tap **Sign in with ChatGPT**. Use the code only at [OpenAI device login](https://auth.openai.com/codex/device) in a trusted browser. Never send it to another person. See the [Codex sign-in guide](https://developers.openai.com/codex/auth/) if device login is disabled. This debug build keeps credentials for the running session only.
 4. Tap **Run sample with Codex** to send the bundled shipping function and one instruction to Codex using your ChatGPT allowance. This button never submits automatically. The model provides the proposed code, the guest checks its exact contents and runs two boundary checks in an isolated Docker container, then saves and commits it. A solved workspace shows the stored correction and prevents a duplicate submission.
-5. **Sign out** ends the Codex login. A Linux restart also needs a new login. No Android root, external daemon, ADB provisioning, API key, or host project is needed.
+5. For your own task, open **GitHub repositories**. Try **octocat/Hello-World**, enter an exact owner/repo, search by keyword or use @owner. For private repositories, choose **Connect GitHub** and supply a fine-grained, selected-repository token with Contents read-only. An empty search then lists accessible repositories. Use only projects you are allowed to share with OpenAI.
+6. Select a repository to fetch its default branch or reopen the local copy. Sign in to ChatGPT, return to the repository, enter a task, and tap **Run with Codex**. This sends the prompt and requested repository context to OpenAI. Each run uses your account allowance. Follow tool activity and streamed responses or tap **Cancel task**. Review the full proposed diff and choose **Save local commit** or **Discard proposal**. There is no automatic synchronization or push.
+7. **Sign out of ChatGPT** ends the Codex login. For GitHub use **Switch repository** then **Forget GitHub token**. Stopping Linux clears both credentials and any pending proposal, keeping local copies. A Linux restart also needs a new login. No Android root, external daemon, ADB provisioning, API key, or host project is needed.
 
 See [runtime and verification](lab/linux/APP.md) for limits, persistence, and host verification. The older offline sample below remains independent of the Codex exercise.
 
@@ -56,10 +58,10 @@ python3 -I -B lab/test_verify.py -v
 python3 -B -m unittest discover -s lab/linux
 ```
 
-Run the following on a dedicated emulator with no other Android target connected. Gradle can uninstall the test application and its data, so reinstall the APK for a manual demo afterward.
+Run the following on a dedicated emulator with no other Android target connected. Use the isolated test application ID to keep the primary workspace intact. Rebuild the normal debug APK before installing it for a manual demo.
 
 ```sh
-./gradlew :app:connectedDebugAndroidTest
+./gradlew -PisolatedChecks :app:connectedDebugAndroidTest
 ```
 
 The negative control `python3 -I -B lab/control/verify.py lab/checkout/shipping.py` must return exit 1 at 10000. A saved correction should produce `PASS 6`. The verifier rejects files outside the three exact exercise variants. Keep personal or generated code out of the exercise.

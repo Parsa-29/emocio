@@ -14,6 +14,11 @@ android {
         versionName = '0.1'
         testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
     }
+    // connectedAndroidTest uninstalls its target. Preserve the primary AVD workspace.
+    if (project.hasProperty('isolatedChecks') ||
+        gradle.startParameter.taskNames.any { it.toLowerCase(Locale.ROOT).contains('connected') }) {
+        buildTypes.debug.applicationIdSuffix = '.uitest'
+    }
     bundle { language { enableSplit = false } }
     sourceSets.main.assets.srcDir('../lab/checkout')
     sourceSets.debug.assets.srcDir(rootProject.file('build/one-tap/assets'))

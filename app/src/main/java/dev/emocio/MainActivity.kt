@@ -115,7 +115,7 @@ class MainActivity : Activity() {
         val secure = WindowManager.LayoutParams.FLAG_SECURE
         if (state.agent.code != null) window.addFlags(secure) else window.clearFlags(secure)
         scroll.keepScreenOn = when (state.phase) {
-            LocalPhase.READY -> state.agent.status in setOf(AgentPhase.LOGIN, AgentPhase.CODE, AgentPhase.RUNNING)
+            LocalPhase.READY -> state.project.busy || state.agent.status in setOf(AgentPhase.LOGIN, AgentPhase.CODE, AgentPhase.RUNNING)
             LocalPhase.INSTALLING, LocalPhase.BOOTING, LocalPhase.GIT,
             LocalPhase.DOCKER, LocalPhase.CODEX, LocalPhase.STOPPING -> true
             else -> false
@@ -402,6 +402,7 @@ class MainActivity : Activity() {
         private val body: LinearLayout
         private var phase: LocalPhase? = null
         private var currentAgent: AgentState? = null
+        private var projectBusy = false
         private var installTitle = R.string.local_installing
 
         init {
@@ -423,7 +424,9 @@ class MainActivity : Activity() {
                 title.text = getString(installTitle, progress.progress)
             }
             // Keep the same Stop button and scroll position throughout the installation.
-            if (phase == state.phase && phase != LocalPhase.FAILED && currentAgent == state.agent) return
+            if (phase == state.phase && phase != LocalPhase.FAILED && currentAgent == state.agent &&
+                projectBusy == state.project.busy) return
+            projectBusy = state.project.busy
             currentAgent = state.agent
             phase = state.phase
             body.removeAllViews()
@@ -502,6 +505,12 @@ class MainActivity : Activity() {
                 else -> R.string.agent_online
             }
             statusRow(R.string.agent_network, net, if (net == R.string.agent_online) MINT else GRAY)
+            if (agent.canBrowse) {
+                action(if (projectBusy) R.string.project_live else R.string.project_github, 16) {
+                    startActivity(Intent(this@MainActivity, ProjectsActivity::class.java))
+                }
+            }
+            if (projectBusy) return@with
             if (agent.commit.isNotEmpty()) label("shipping.py  ·  " + agent.commit.take(10), 13, GRAY, top = 14, mono = true)
             if (agent.fixed) {
                 label(getString(if (agent.status == AgentPhase.SAVED) R.string.agent_saved else R.string.agent_file),

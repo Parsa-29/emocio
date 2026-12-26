@@ -87,5 +87,5 @@
     <string name="agent_result_error">პასუხის შემოწმება ან შენახვა ვერ მოხერხდა. ფაილის სანახავად ხელახლა გაუშვი Linux.</string>
     <string name="agent_saved">Codex-მა შეასწორა shipping.py. Docker-ში ორივე შემოწმება წარმატებით დასრულდა.</string>
     <string name="agent_file">შენახული შესწორება · shipping.py</string>
-    <string name="agent_logout">გამოდი ანგარიშიდან</string>
+    <string name="agent_logout">გამოდი ChatGPT-დან</string>
 </resources>

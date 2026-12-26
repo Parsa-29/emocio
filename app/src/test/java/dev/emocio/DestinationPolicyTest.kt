@@ -9,10 +9,10 @@ import org.junit.Test
 
 class DestinationPolicyTest {
     @Test fun exactAuthoritiesOnly() {
-        for (host in listOf("auth.openai.com", "chatgpt.com", "api.openai.com", "auth0.openai.com")) {
+        for (host in listOf("auth.openai.com", "chatgpt.com", "api.openai.com", "auth0.openai.com", "api.github.com", "github.com")) {
             assertEquals(host, DestinationPolicy.host("$host:443"))
         }
-        for (bad in listOf("10.0.2.2:443", "localhost:443", "chatgpt.com", "chatgpt.com:80",
+        for (bad in listOf("github.com:80", "api.github.com.evil:443", "raw.github.com:443", "10.0.2.2:443", "localhost:443", "chatgpt.com", "chatgpt.com:80",
             "x.chatgpt.com:443", "chatgpt.com.:443", "chatgpt.com.evil:443",
             "evil@auth.openai.com:443", "auth.openai.com:443\u0000", "api.openai.com:443\n")) {
             assertNull(bad, DestinationPolicy.host(bad))

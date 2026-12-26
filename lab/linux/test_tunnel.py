@@ -9,6 +9,12 @@ from unittest.mock import patch
 import tunnel
 
 
+class GitHostsTest(unittest.TestCase):
+    def test_github_endpoints(self):
+        self.assertTrue({b"github.com:443", b"api.github.com:443"} <= tunnel.ALLOWED)
+        self.assertFalse({b"github.com:80", b"github.com.example:443"} & tunnel.ALLOWED)
+
+
 def read(sock, count):
     data = bytearray()
     while len(data) < count:

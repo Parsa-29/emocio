@@ -12,6 +12,28 @@ class SessionTest(unittest.TestCase):
         self.events = []
         self.trial = session.Trial(self.client, "proxy", self.repo, self.events.append)
 
+    def test_project_requests_use_same_auth_and_shared_cancel(self):
+        self.trial.projects = Mock()
+        self.trial.authenticated = True
+        self.trial.execute("PROJECT payload")
+        self.trial.projects.execute.assert_called_once_with(
+            "PROJECT payload", True, self.trial.cancel_project)
+        self.trial.stop()
+        self.assertTrue(self.trial.cancel_project.is_set())
+        self.trial.projects.stop.assert_called_once()
+
+    def test_wire_handles_split_long_requests_and_multiple_commands(self):
+        line = b"PROJECT " + b"x" * 10000
+        rest = b""
+        received = []
+        for part in (line[:4096], line[4096:], b"\nCANCEL_PROJECT\nST", b"OP\n"):
+            commands, rest = session.frames(rest, part)
+            received.extend(commands)
+        self.assertEqual(received, [line.decode(), "CANCEL_PROJECT", "STOP"])
+        self.assertFalse(rest)
+        with self.assertRaises(ValueError):
+            session.frames(b"x" * 16384, b"y")
+
     def test_signed_out_and_unknown_commands_do_not_run_a_turn(self):
         for command in ["RUN", "RUN shell", "random"]:
             with self.assertRaises(ValueError):

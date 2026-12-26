@@ -31,7 +31,7 @@ class RuntimePackagingTest(unittest.TestCase):
             opt = root / "opt"
             scripts.mkdir()
             opt.mkdir()
-            for name in ("agent.py", "tunnel.py", "workspace.py", "codex_check.py"):
+            for name in ("agent.py", "tunnel.py", "projects.py", "live_task.py", "github_repo.py", "workspace.py", "codex_check.py"):
                 (scripts / name).write_text(name)
             (root / "checkout").mkdir()
             (root / "checkout/shipping.py").write_bytes(b"sample")
@@ -39,7 +39,7 @@ class RuntimePackagingTest(unittest.TestCase):
             (root / "control/verify.py").write_bytes(b"host verifier")
             image.install_session_files(scripts, opt)
             self.assertEqual({f.name for f in opt.iterdir()},
-                             {"agent.py", "tunnel.py", "workspace.py", "fixture.py", "codex_protocol.py"})
+                             {"agent.py", "tunnel.py", "projects.py", "live_task.py", "github_repo.py", "workspace.py", "fixture.py", "codex_protocol.py"})
             self.assertEqual((opt / "fixture.py").read_bytes(), b"sample")
             (opt / "verify.py").touch()
             with self.assertRaises(ValueError):

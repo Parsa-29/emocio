@@ -4,7 +4,8 @@ import java.net.Inet4Address
 import java.net.InetAddress
 
 internal object DestinationPolicy {
-    private val hosts = setOf("auth.openai.com", "chatgpt.com", "api.openai.com", "auth0.openai.com")
+    private val hosts = setOf("auth.openai.com", "chatgpt.com", "api.openai.com", "auth0.openai.com",
+        "api.github.com", "github.com")
 
     fun host(authority: String): String? = hosts.firstOrNull { authority == "$it:443" }
 

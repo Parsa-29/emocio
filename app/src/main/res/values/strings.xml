@@ -93,5 +93,5 @@
     <string name="agent_result_error">Could not verify or save the answer. Restart Linux to check the saved file.</string>
     <string name="agent_saved">Codex fixed shipping.py. Docker passed both boundary checks.</string>
     <string name="agent_file">Saved fix in shipping.py</string>
-    <string name="agent_logout">Sign out</string>
+    <string name="agent_logout">Sign out of ChatGPT</string>
 </resources>

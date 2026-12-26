@@ -28,15 +28,22 @@ class Trial:
         self.authenticated = False
         self.saving = threading.Lock()
         self.stopping = False
+        self.projects = None
+        self.cancel_project = threading.Event()
 
     def stop(self):
         # Only wait for a publication already in flight. The model and Docker
         # have no access to the volume when they are interrupted.
         with self.saving:
             self.stopping = True
+        self.cancel_project.set()
+        if self.projects is not None:
+            self.projects.stop()
 
     def execute(self, command):
-        if command == "PROBE":
+        if command.startswith("PROJECT ") and self.projects is not None:
+            self.projects.execute(command, self.authenticated, self.cancel_project)
+        elif command == "PROBE":
             import tunnel
             self.emit("AC ONLINE" if tunnel.probe(self.proxy) else "AC OFFLINE")
         elif command == "LOGIN" and not self.authenticated:
@@ -79,9 +86,18 @@ def emit(line):
     print(line, flush=True)
 
 
+def frames(previous, block):
+    parts = (previous + block).split(b"\n")
+    if any(len(part) > 16384 for part in parts):
+        raise ValueError("invalid command")
+    return [part.strip().decode("ascii") for part in parts[:-1]], parts[-1]
+
+
 def control(serial, client, proxy, repo):
     events = queue.Queue()
     trial = Trial(client, proxy, repo, events.put)
+    from projects import Projects
+    trial.projects = Projects(proxy, client, events.put)
     ping_docker()
     emit("AC READY")
     emit(repo.evidence())
@@ -98,8 +114,10 @@ def control(serial, client, proxy, repo):
 
     def start(command):
         nonlocal active, expires
-        active = command
-        expires = time.monotonic() + {"LOGIN": 960, "RUN": 420}.get(command, 60)
+        active = "PROJECT" if command.startswith("PROJECT ") else command
+        expires = time.monotonic() + {"LOGIN": 960, "RUN": 420, "PROJECT": 600}.get(active, 60)
+        if active == "PROJECT":
+            trial.cancel_project.clear()
         if command == "LOGIN":
             client.cancel.clear()
         threading.Thread(target=run, args=(command,), daemon=True).start()
@@ -130,22 +148,28 @@ def control(serial, client, proxy, repo):
             next_check = now + 20
         if not select.select([serial], [], [], 0.25)[0]:
             continue
-        buffer += os.read(serial, 128)
-        if len(buffer) > 128:
-            raise ValueError("invalid command")
-        while b"\n" in buffer:
-            raw, buffer = buffer.split(b"\n", 1)
-            command = raw.strip().decode("ascii")
+        commands, buffer = frames(buffer, os.read(serial, 4096))
+        for command in commands:
             if command == "STOP":
                 trial.stop()
                 return
+            if command == "CANCEL_PROJECT":
+                if active == "PROJECT":
+                    trial.cancel_project.set()
+                continue
             if command == "CANCEL":
                 if active == "LOGIN":
                     client.cancel.set()
                 continue
             if active:
-                raise ValueError("busy")
+                # A prompt UI reply can race the completion marker queued immediately
+                # after its terminal event. Never start another worker concurrently.
+                if events.get(timeout=1) is not None:
+                    raise ValueError("busy")
+                active = None
             start(command)
+        # Drop references to a command containing a token or prompt promptly.
+        command = commands = None
     raise RuntimeError("Codex exited")
 
 

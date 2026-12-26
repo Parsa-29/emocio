@@ -41,7 +41,7 @@ START = [reply(1, account=ACCOUNT),
          reply(3, turn={"id": "turn", "status": "inProgress"})]
 
 
-class AgentTest(unittest.TestCase):
+class PipeConnection:
     def connect(self, *replies):
         read_fd, write_fd = os.pipe()
         with os.fdopen(write_fd, "wb") as writer:
@@ -61,6 +61,8 @@ class AgentTest(unittest.TestCase):
     def requests(self):
         return list(map(json.loads, self.sent.getvalue().splitlines()))
 
+
+class AgentTest(PipeConnection, unittest.TestCase):
     def test_restricted_process_and_handshake(self):
         client = self.connect(reply(1, userAgent="test"), event("notice"),
                               reply(2, account=None), reply(3, account=ACCOUNT))
@@ -85,6 +87,7 @@ class AgentTest(unittest.TestCase):
         requests = self.requests()
         self.assertEqual([r["method"] for r in requests],
                          ["initialize", "initialized", "account/read", "account/read"])
+        self.assertEqual(requests[0]["params"].get("capabilities"), {"experimentalApi": True})
         self.assertNotIn("id", requests[1])
         self.assertEqual(requests[2]["params"], {"refreshToken": False})
         client.close()
@@ -152,6 +155,7 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(client.solve(SAMPLE), answer)
         _, thread, turn = self.requests()
         self.assertEqual(thread["method"], "thread/start")
+        self.assertNotIn("dynamicTools", thread["params"])
         self.assertTrue(thread["params"]["ephemeral"])
         self.assertEqual(thread["params"]["sandbox"], "read-only")
         self.assertEqual(thread["params"]["approvalPolicy"], "never")
@@ -213,6 +217,14 @@ class AgentTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             client.solve(SAMPLE)
         self.assertEqual(self.requests()[-1]["method"], "turn/interrupt")
+
+    def test_sample_does_not_serve_dynamic_tools(self):
+        client = self.connect(*START, {"id": 15, **event("item/tool/call", threadId="thread",
+            turnId="turn", callId="call_1", tool="list_files", arguments={})}, reply(4))
+        with self.assertRaises(RuntimeError):
+            client.solve(SAMPLE)
+        self.assertEqual(self.requests()[-1]["method"], "turn/interrupt")
+        self.assertEqual(len(self.requests()), 4)
 
     def test_turn_timeout_interrupts_the_matching_request(self):
         client = self.connect(*START, reply(4))
