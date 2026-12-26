@@ -94,6 +94,24 @@ class RuntimeTest {
         assertFalse(File(tmp.root, "install.part").exists())
     }
 
+    @Test fun sparseSystemUpdateHonorsReserveAndKeepsOldDiskOnFailure() {
+        val system = File(tmp.root, "linux.ext4")
+        val reserve = 192L * 1024 * 1024
+        RuntimeFiles(tmp.root) { Long.MAX_VALUE }.install(withWorkspace, { pack(sample) }) {}
+        fun refresh(data: ByteArray) {
+            val hash = MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) }
+            val manifest = withWorkspace.replace("linux.ext4 ${sample.size} $digest", "linux.ext4 ${data.size} $hash")
+            RuntimeFiles(tmp.root) { reserve + 512 * 1024 }.install(manifest, { pack(data) }) {}
+        }
+        val sparse = ByteArray(2 * 1024 * 1024).apply { this[lastIndex] = 1 }
+        assertThrows(NoRuntimeSpace::class.java) { refresh(ByteArray(sparse.size) { 2 }) }
+        assertFalse(File(tmp.root, "install.part").exists())
+        assertArrayEquals(sample, system.readBytes())
+        refresh(sparse)
+        assertArrayEquals(sparse, system.readBytes())
+        assertArrayEquals(sample, File(tmp.root, "workspace.ext4").readBytes())
+    }
+
     @Test fun freeSpaceCheckIncludesNewWorkspace() {
         val files = RuntimeFiles(tmp.root) { 192L * 1024 * 1024 + 3 * sample.size }
         assertThrows(NoRuntimeSpace::class.java) {

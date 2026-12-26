@@ -65,23 +65,31 @@ class RuntimeFiles(private val root: File, private val available: () -> Long) {
         var completed = 0L
         for (asset in assets) {
             val file = File(root, asset.name)
+            val systemUpdate = asset.name == "linux.ext4" && file.isFile
             fun matches(input: InputStream, output: OutputStream?): Boolean {
                 val hash = MessageDigest.getInstance("SHA-256")
                 var count = 0L
-                while (true) {
-                    val n = input.read(buffer)
-                    if (n < 0) break
+                // Charge only allocated blocks during replacement. Keep the old image
+                // until the entire new logical image has been hashed and synced.
+                val source = java.io.DataInputStream(input)
+                var budget = if (systemUpdate && output != null) available() - reserve else Long.MAX_VALUE
+                while (count < asset.bytes) {
+                    val n = minOf(buffer.size.toLong(), asset.bytes - count).toInt()
+                    source.readFully(buffer, 0, n)
                     count += n
-                    if (count > asset.bytes) return false
                     hash.update(buffer, 0, n)
-                    if (asset.name == terminal && output is java.io.FileOutputStream &&
+                    if ((asset.name == terminal || systemUpdate) && output is java.io.FileOutputStream &&
                         (0 until n).all { buffer[it] == 0.toByte() } && count < asset.bytes) {
                         // Sparse holes retain future room for APK updates on the emulator.
                         output.channel.position(count)
-                    } else output?.write(buffer, 0, n)
+                    } else if (output != null) {
+                        budget -= n
+                        if (budget < 0) throw NoRuntimeSpace()
+                        output.write(buffer, 0, n)
+                    }
                     progress(((completed + count) * 100 / total).toInt())
                 }
-                return count == asset.bytes && hash.digest().joinToString("") { "%02x".format(it) } == asset.digest
+                return source.read() == -1 && hash.digest().joinToString("") { "%02x".format(it) } == asset.digest
             }
             val seed = asset.name == workspace || asset.name == terminal
             val cached = if (seed) {
@@ -93,7 +101,7 @@ class RuntimeFiles(private val root: File, private val available: () -> Long) {
                 file.length() == asset.bytes && file.inputStream().use { matches(it, null) }
             }
             if (!cached) {
-                if (available() < asset.bytes + reserve) throw NoRuntimeSpace()
+                if (!systemUpdate && available() < asset.bytes + reserve) throw NoRuntimeSpace()
                 try {
                     open(asset.name + ".acimg").use { raw ->
                         GZIPInputStream(raw, 128 * 1024).use { input ->
@@ -103,6 +111,7 @@ class RuntimeFiles(private val root: File, private val available: () -> Long) {
                             }
                         }
                     }
+                    if (systemUpdate && available() < reserve) throw NoRuntimeSpace()
                     if (seed) {
                         // One app-private writer. Same directory, no overwrite, no hard link on Android.
                         Files.move(part.toPath(), file.toPath())
