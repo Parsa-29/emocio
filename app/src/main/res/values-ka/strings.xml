@@ -96,6 +96,15 @@
     <string name="web_pair">გახსენი მისამართი ამ Android-ის ბრაუზერში და შეიყვანე ერთჯერადი კოდი. მოქმედებს 2 წუთი. კოდი სხვას არ გაუზიარო.</string>
     <string name="web_connected">ბრაუზერი მართავს ტერმინალს. წვდომის გათიშვის შემდეგ Linux მუშაობას განაგრძობს.</string>
     <string name="web_reconnect">სესიის აღსადგენად 2 წუთში გახსენი იგივე ჩანართი. ახალი კოდისთვის გამორთე და თავიდან ჩართე ვებტერმინალი.</string>
+    <string name="web_sealed">დაშიფრული კავშირი</string>
+    <string name="sealed_lab_required">ემულატორზე ტესტისთვის გაუშვი ლოკალური Relay და ბრაუზერის გვერდი. დააყენე შესაბამისი სერტიფიკატით აწყობილი საცდელი APK.</string>
+    <string name="web_sealed_starting">მყარდება დაშიფრული კავშირი…</string>
+    <string name="web_sealed_pair">დაასკანერე ერთჯერადი QR-კოდი. 2 წუთში გახსენი ბმული სანდო ბრაუზერში იმ კომპიუტერზე, სადაც ემულატორი მუშაობს. ამ კოდით ტერმინალის მართვა ნებისმიერს შეუძლია.</string>
+    <string name="web_sealed_qr">ერთჯერადი QR-კოდი</string>
+    <string name="web_sealed_address">ბრაუზერის მუდმივი მისამართი</string>
+    <string name="web_sealed_desktop">მხოლოდ მისამართი დასაკავშირებლად საკმარისი არ არის. კომპიუტერზე გახსენი ეს მისამართი და დაკავშირების ველში ჩასვი დასკანერებული ბმული სრულად.</string>
+    <string name="web_sealed_connected">ბრაუზერთან დაშიფრული კავშირი აქტიურია მაქსიმუმ 8 საათით. წვდომის გათიშვის შემდეგ Linux მუშაობას განაგრძობს.</string>
+    <string name="web_sealed_reconnect">დაშიფრული სესიის აღსადგენად 15 წუთში დაუბრუნდი ბრაუზერის იმავე ჩანართს.</string>
     <string name="web_remote">დისტანციური HTTPS</string>
     <string name="web_remote_code">დაყენების 12-ნიშნა კოდი</string>
     <string name="web_remote_connect">დაკავშირება</string>

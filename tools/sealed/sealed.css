@@ -1,0 +1,11 @@
+#pin {
+  padding-inline: 12px;
+  text-align: left;
+  font-size: 16px;
+  letter-spacing: .12em;
+}
+#pairing { width: min(430px, 100% - 28px); }
+@media (max-height: 430px) {
+  #pairing { width: min(540px, 100% - 28px); }
+  #remote-help { margin-bottom: 8px; }
+}

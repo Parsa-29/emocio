@@ -1,0 +1,131 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash,randomBytes} from 'node:crypto';
+import {request} from 'node:https';
+import {once} from 'node:events';
+import {labTls} from './remote-lab.mjs';
+import {createSealedRelay} from './sealed-relay.mjs';
+
+const tls = labTls();
+const token = n=>randomBytes(n).toString('base64url');
+const origin = 'https://127.0.0.1:19444';
+const url = '127.0.0.1:19443';
+const ticket = randomBytes(32);
+const proof = createHash('sha256').update(ticket).digest();
+async function lab(t) {
+  let time=0;
+  const {server,close}=createSealedRelay({...tls,now:()=>time});
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>{close();server.closeAllConnections()});
+  const id=token(16), client=token(16);
+  let device, browser;
+  async function post(path,body='',headers={},route=id) {
+    const android=['open','output','close'].includes(path);
+    const auth=android?device:(path==='claim'?ticket.toString('base64url'):browser);
+    const req=request({hostname:'127.0.0.1',port:server.address().port,ca:tls.cert,
+      method:'POST',path:'/d/'+route+'/'+path,headers:{
+        host:android?'10.0.2.2:19443':url,...android?{}:{origin,'x-client-id':client},
+        ...auth?{authorization:'Bearer '+auth}:{},...headers}});
+    const receive=once(req,'response');
+    req.end(body);
+    const [res]=await receive;
+    if (res.statusCode===200 && path==='open') {
+      device=res.headers['x-device-token'];
+      return res;
+    }
+    if(res.statusCode===200 && path==='stream')return res;
+    const chunks=[];
+    for await (const chunk of res)chunks.push(chunk);
+    if (res.statusCode===200 && path==='claim') browser=Buffer.concat(chunks).toString();
+    return res.statusCode;
+  }
+  return {post,client,advance:n=>time+=n};
+}
+async function read(stream,size) {
+  let chunk;
+  while(!(chunk=stream.read(size))) {
+    if(stream.readableEnded) throw Error('ended');
+    await once(stream,'readable');
+  }
+  return chunk;
+}
+async function packet(stream,kind,expected) {
+  const header=await read(stream,5);
+  assert.equal(header[0],kind);
+  assert.equal(header.readUInt32BE(1),expected.length);
+  assert.deepEqual(await read(stream,expected.length),expected);
+}
+
+test('one-time claim, origin, device and tab isolation, opaque forwarding and revocation',async t=>{
+  const {post,client}=await lab(t);
+  const android=await post('open',proof);
+  assert.equal(android.statusCode,200);
+  assert.equal(await post('open',proof),409);
+  assert.equal(await post('claim','',{origin:'https://elsewhere.test'}),403);
+  assert.equal(await post('claim','',{authorization:'Bearer '+token(32)}),403);
+  assert.equal(await post('claim','',{},token(16)),410);
+  assert.equal(await post('claim'),200);
+  assert.equal(await post('claim'),409);
+  assert.equal(await post('stream','',{authorization:'Bearer '+token(32)}),403);
+  const stream=await post('stream');
+  const cid=Buffer.from(client,'base64url');
+  await packet(android,4,cid);
+  assert.equal(await post('stream'),409);
+  const opaque=randomBytes(128);
+  assert.equal(await post('send',opaque,{'x-client-id':token(16)}),409);
+  assert.equal(await post('send','plaintext'),400);
+  assert.equal(await post('send',Buffer.alloc(16414)),413);
+  assert.equal(await post('send',opaque),204);
+  await packet(android,8,opaque);
+  const output=Buffer.concat([cid,opaque]);
+  assert.equal(await post('output',output,{authorization:'Bearer '+token(32)}),403);
+  assert.equal(await post('output',output),204);
+  await packet(stream,8,opaque);
+  stream.destroy();
+  await packet(android,4,Buffer.of(0));
+  const changed=token(16);
+  const next=await post('stream','',{'x-client-id':changed});
+  await packet(android,4,Buffer.from(changed,'base64url'));
+  assert.equal(await post('output',output),204);
+  const fresh=randomBytes(32);
+  assert.equal(await post('output',Buffer.concat([Buffer.from(changed,'base64url'),fresh])),204);
+  await packet(next,8,fresh);
+  assert.equal(await post('stop'),409);
+  assert.equal(await post('stop','',{'x-client-id':changed}),204);
+  await packet(android,6,Buffer.of(0));
+  assert.equal(await post('stream'),410);
+  assert.equal((await post('open',createHash('sha256').update(randomBytes(32)).digest())).statusCode,200);
+  assert.equal(await post('claim'),403);
+  assert.equal(await post('stream'),403);
+});
+test('pair expiry, tab lease and detached deadline',async t=>{
+  const {post,advance}=await lab(t);
+  await post('open',proof);
+  advance(120000);
+  assert.equal(await post('claim'),410);
+  await post('open',proof);
+  assert.equal(await post('claim'),200);
+  const s=await post('stream');
+  s.on('error',()=>{});
+  advance(80000);
+  assert.equal(await post('alive'),204);
+  advance(91000);
+  assert.equal(await post('alive'),409);
+  advance(900000);
+  assert.equal(await post('stream'),410);
+});
+test('Android close and hard deadline invalidate active browser',async t=>{
+  const {post,advance}=await lab(t);
+  for(const stop of [true,false]) {
+    await post('open',proof);
+    await post('claim');
+    const web=await post('stream');
+    const ended=once(web,'end');
+    web.resume();
+    if(stop) assert.equal(await post('close'),204);
+    else advance(8*3600000);
+    assert.equal(await post('alive'),410);
+    await ended;
+  }
+});

@@ -1,5 +1,7 @@
 # Remote HTTPS on Emocio_API_36
 
+This page covers the original **Remote HTTPS** mode. For the separate, end-to-end encrypted emulator lab see [Encrypted relay](sealed-relay.md).
+
 **Only use a dedicated gateway you control.** HTTPS protects each connection in transit. The gateway terminates both connections, serves the browser code and can see terminal data and execute commands as the Linux user. It has access to anything available in that shell, including authenticated tools. This prototype has no end-to-end encryption or independent security review. Keep the gateway private. Use an isolated browser profile and avoid typing secrets into a shared session.
 
 ## Connect

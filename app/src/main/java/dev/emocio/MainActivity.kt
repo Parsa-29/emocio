@@ -506,6 +506,7 @@ class MainActivity : Activity() {
         private var webEnabled = false
         private var browser = BrowserStatus.OFF
         private var remoteOrigin: String? = null
+        private var sealedAddress: String? = null
         private var currentAgent: AgentState? = null
         private var projectBusy = false
         private var agentBody: LinearLayout? = null
@@ -520,7 +521,39 @@ class MainActivity : Activity() {
             body = card.block()
         }
 
+        private fun showSealed(address: String) {
+            val hint = when (browser) {
+                BrowserStatus.STARTING -> R.string.web_sealed_starting
+                BrowserStatus.PAIR -> R.string.web_sealed_pair
+                BrowserStatus.CONNECTED -> R.string.web_sealed_connected
+                BrowserStatus.RECONNECT -> R.string.web_sealed_reconnect
+                BrowserStatus.FAILED -> R.string.web_failed
+                BrowserStatus.EXPIRED -> R.string.web_expired
+                BrowserStatus.OFF -> return
+            }
+            body.label(getString(hint), 14, WHITE, top = 10)
+            if (browser == BrowserStatus.PAIR) {
+                LocalRuntime.sealedPairingUrl?.let { url ->
+                    val qr = ImageView(this@MainActivity).apply {
+                        isSaveEnabled = false
+                        importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+                        if (Build.VERSION.SDK_INT >= 30) importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO
+                        contentDescription = getString(R.string.web_sealed_qr)
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                        setImageBitmap(QrPairing.bitmap(url))
+                    }
+                    body.addView(qr, LayoutParams(MATCH_PARENT, 224.dp).apply { topMargin = 12.dp })
+                }
+            }
+            body.label(getString(R.string.web_sealed_address), 13, GRAY, top = 12)
+            body.label(address.substringBefore('#'), 15, MINT, top = 4, mono = true)
+            if (browser == BrowserStatus.PAIR) {
+                body.label(getString(R.string.web_sealed_desktop), 14, GRAY, top = 8)
+            }
+        }
+
         private fun showBrowser() {
+            sealedAddress?.let { return showSealed(it) }
             val remote = remoteOrigin != null
             val hint = when (browser) {
                 BrowserStatus.OFF -> if (webEnabled) R.string.web_active else return
@@ -569,7 +602,8 @@ class MainActivity : Activity() {
             // Keep the same Stop button and scroll position throughout the installation.
             if (phase == state.phase && wasInstalled == installed && phase != LocalPhase.FAILED && currentAgent == state.agent &&
                 projectBusy == state.project.busy && webEnabled == state.webEnabled && browser == state.browser &&
-                remoteOrigin == state.remoteOrigin) return
+                remoteOrigin == state.remoteOrigin && sealedAddress == state.sealedAddress) return
+            sealedAddress = state.sealedAddress
             remoteOrigin = state.remoteOrigin
             browser = state.browser
             webEnabled = state.webEnabled
@@ -639,6 +673,15 @@ class MainActivity : Activity() {
                             body.action(R.string.web_enable, 10, primary = false) {
                                 LocalRuntime.startBrowser(applicationContext)
                             }
+                            body.action(R.string.web_sealed, 8, primary = false) {
+                                if (resources.getBoolean(R.bool.sealed_lab)) {
+                                    LocalRuntime.startSealed(applicationContext)
+                                } else {
+                                    AlertDialog.Builder(this@MainActivity).setTitle(R.string.web_sealed)
+                                        .setMessage(R.string.sealed_lab_required)
+                                        .setPositiveButton(android.R.string.ok, null).show()
+                                }
+                            }
                             body.action(R.string.web_remote, 8, primary = false) {
                                 RemoteSetup { origin, enrollment ->
                                     LocalRuntime.startRemote(applicationContext, origin, enrollment)
@@ -664,7 +707,9 @@ class MainActivity : Activity() {
                     body.action(R.string.local_stop, 10, primary = phase != LocalPhase.READY) { LocalRuntime.stop() }
                 }
             }
-            if (!failed && remoteOrigin == null) body.label(getString(R.string.local_caution), 13, GRAY, top = 14)
+            if (!failed && remoteOrigin == null && sealedAddress == null) {
+                body.label(getString(R.string.local_caution), 13, GRAY, top = 14)
+            }
         }
 
         private fun checks(current: LocalPhase) {

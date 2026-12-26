@@ -1,0 +1,285 @@
+package dev.emocio
+
+import android.os.SystemClock
+import java.io.DataInputStream
+import java.net.CookieHandler
+import java.net.URL
+import java.nio.ByteBuffer
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantLock
+import javax.net.ssl.HttpsURLConnection
+import kotlin.concurrent.thread
+import kotlin.concurrent.withLock
+
+/** AVD-only outbound relay. Pairing fragments are for the separate trusted browser origin. */
+internal class SealedTerminal(
+    private val id: String,
+    private val changed: (BrowserStatus) -> Unit,
+    private val ended: (BrowserStatus) -> Unit,
+    private val now: () -> Long,
+    private val connection: (URL) -> HttpsURLConnection
+) : WebEndpoint {
+    constructor(id: String, changed: (BrowserStatus) -> Unit, ended: (BrowserStatus) -> Unit) :
+        this(id, changed, ended, SystemClock::elapsedRealtime, { it.openConnection() as HttpsURLConnection })
+
+    init { require(SealedCrypto.canonical(id, 16)) }
+
+    private enum class Phase { CHALLENGE, REPLAY, READY }
+
+    private class Peer(val client: ByteArray, val crypto: SealedCrypto) {
+        var phase = Phase.CHALLENGE
+    }
+
+    private val random = SecureRandom()
+    private val ticket = ByteArray(32).also(random::nextBytes)
+    private val key = ByteArray(32).also(random::nextBytes)
+    private val token = AtomicReference<String?>()
+    private val active = ConcurrentHashMap.newKeySet<HttpsURLConnection>()
+    private val started = AtomicBoolean()
+    private val stopped = AtomicBoolean()
+    private val timer = Executors.newSingleThreadScheduledExecutor()
+    private val lock = ReentrantLock()
+    private val available = lock.newCondition()
+    private var peer: Peer? = null
+    private var paired = false
+    private var absolute = Long.MAX_VALUE
+    @Volatile private var deadline = Long.MAX_VALUE
+
+    // One bounded byte buffer holds live uploads and the last 128 KiB for authenticated reconnects.
+    private val history = ByteArray(1024 * 1024)
+    private var written = 0L
+    private var cursor = 0L
+
+    val pairingUrl: String?
+        get() = lock.withLock {
+            if (stopped.get() || paired || token.get() == null || now() >= deadline) return null
+            "${RelayIdentity.address(id)}#${SealedCrypto.encode(ticket)}.${SealedCrypto.encode(key)}"
+        }
+
+    fun start() {
+        if (!started.compareAndSet(false, true) || stopped.get()) return
+        thread(name = "SealedTerminal-input") {
+            try {
+                val digest = MessageDigest.getInstance("SHA-256").digest(ticket)
+                post("open", null, digest) { request ->
+                    check(request.responseCode == 200)
+                    val secret = requireNotNull(request.getHeaderField("X-Device-Token"))
+                    check(SealedCrypto.canonical(secret, 32))
+                    token.set(secret)
+                    if (stopped.get()) return@post revoke()
+                    val opened = now()
+                    absolute = opened + 8 * 3600000L
+                    deadline = opened + 120000L
+                    timer.scheduleWithFixedDelay({ live() }, 1, 1, TimeUnit.SECONDS)
+                    changed(BrowserStatus.PAIR)
+                    writer.start()
+                    DataInputStream(request.inputStream.buffered()).use(::read)
+                }
+            } catch (_: Exception) {
+                // Network and authentication errors end this session. Never log payloads or keys.
+                finish(BrowserStatus.FAILED)
+            }
+        }
+    }
+
+    private fun live(): Boolean {
+        if (now() >= deadline) finish(BrowserStatus.EXPIRED)
+        return !stopped.get()
+    }
+
+    private fun read(input: DataInputStream) {
+        while (live()) {
+            val kind = input.readUnsignedByte()
+            val length = input.readInt()
+            when (kind) {
+                4 -> check(length == 16 || length == 1)
+                5, 6 -> check(length == 1)
+                8 -> check(length in SealedCrypto.OVERHEAD..SealedCrypto.OVERHEAD + TerminalFrame.LIMIT)
+                else -> error("Unknown relay frame")
+            }
+            val bytes = ByteArray(length).also(input::readFully)
+            if (!live()) return
+            when (kind) {
+                4 -> if (length == 16) attach(bytes) else {
+                    check(bytes[0].toInt() == 0)
+                    detach()
+                }
+                5 -> check(bytes[0].toInt() == 0)
+                6 -> {
+                    check(bytes[0].toInt() in 0..1)
+                    return finish(if (bytes[0].toInt() == 0) BrowserStatus.OFF else BrowserStatus.EXPIRED)
+                }
+                8 -> receive(bytes)
+            }
+        }
+    }
+
+    private fun attach(client: ByteArray) {
+        val challenge = ByteArray(32).also(random::nextBytes)
+        val next = Peer(client, SealedCrypto(id, key, client, challenge))
+        lock.withLock {
+            check(peer == null && !stopped.get())
+            peer = next
+        }
+        upload(next, challenge)
+    }
+
+    private fun detach() = lock.withLock {
+        val old = checkNotNull(peer)
+        peer = null
+        // Failed or incomplete handshakes never renew the pairing or reconnect window.
+        if (old.phase == Phase.READY) {
+            deadline = minOf(absolute, now() + 15 * 60000L)
+            changed(BrowserStatus.RECONNECT)
+        }
+    }
+
+    private fun receive(packet: ByteArray) {
+        val current = lock.withLock { checkNotNull(peer) }
+        val plain = current.crypto.input.open(packet)
+        if (!live()) return
+        if (current.phase == Phase.CHALLENGE) {
+            check(plain.contentEquals(byteArrayOf(0)))
+            return authenticate(current)
+        }
+        val kind = plain[0].toInt()
+        check(kind in 1..2 && plain.size > 1)
+        if (kind == 2) {
+            check(plain.size == 5)
+            val size = ByteBuffer.wrap(plain, 1, 4)
+            check(size.short.toInt() in 1..1000 && size.short.toInt() in 1..1000)
+        }
+        check(live() && TerminalIO.fromWeb(this, kind, plain.copyOfRange(1, plain.size)))
+    }
+
+    private fun authenticate(current: Peer) {
+        val replay = lock.withLock {
+            if (!live()) return
+            current.phase = Phase.REPLAY
+            paired = true
+            ticket.fill(0)
+            deadline = absolute
+            cursor = written
+            val length = minOf(written, 128 * 1024L).toInt()
+            copyBytes(written - length, length)
+        }
+        // The reader owns the handshake. The writer takes over only after replay and ready are sent.
+        for (offset in replay.indices step TerminalFrame.LIMIT) {
+            val chunk = replay.copyOfRange(offset, minOf(replay.size, offset + TerminalFrame.LIMIT))
+            upload(current, current.crypto.output.seal(4, chunk))
+        }
+        upload(current, current.crypto.output.seal(0))
+        lock.withLock {
+            if (!live()) return
+            current.phase = Phase.READY
+            changed(BrowserStatus.CONNECTED)
+            available.signal()
+        }
+    }
+
+    override fun output(bytes: ByteArray) = lock.withLock {
+        if (!paired || stopped.get()) return
+        val uploading = peer?.let { it.phase != Phase.CHALLENGE } == true
+        if (bytes.size !in 1..TerminalFrame.LIMIT || (uploading && written + bytes.size - cursor > history.size)) {
+            return finish(BrowserStatus.FAILED)
+        }
+        val start = (written % history.size).toInt()
+        val first = minOf(bytes.size, history.size - start)
+        bytes.copyInto(history, start, 0, first)
+        bytes.copyInto(history, 0, first)
+        written += bytes.size
+        available.signal()
+    }
+
+    private fun copyBytes(from: Long, length: Int): ByteArray {
+        val start = (from % history.size).toInt()
+        val first = minOf(length, history.size - start)
+        val bytes = ByteArray(length)
+        history.copyInto(bytes, 0, start, start + first)
+        history.copyInto(bytes, first, 0, length - first)
+        return bytes
+    }
+
+    private val writer = thread(start = false, name = "SealedTerminal-output") {
+        try {
+            while (live()) {
+                val (current, bytes) = lock.withLock {
+                    while (!stopped.get() && (peer?.phase != Phase.READY || cursor == written)) available.await()
+                    if (stopped.get()) return@thread
+                    val count = minOf(written - cursor, TerminalFrame.LIMIT.toLong()).toInt()
+                    val chunk = copyBytes(cursor, count)
+                    cursor += count
+                    checkNotNull(peer) to chunk
+                }
+                upload(current, current.crypto.output.seal(3, bytes))
+            }
+        } catch (_: Exception) {
+            finish(BrowserStatus.FAILED)
+        }
+    }
+
+    private fun upload(current: Peer, bytes: ByteArray) {
+        if (!live()) return
+        post("output", checkNotNull(token.get()), current.client + bytes) { check(it.responseCode == 204) }
+    }
+
+    private fun post(path: String, bearer: String?, bytes: ByteArray, receive: (HttpsURLConnection) -> Unit) {
+        check(CookieHandler.getDefault() == null)
+        val request = connection(URL("https://10.0.2.2:19443/d/$id/$path"))
+        if (path != "close") active.add(request)
+        try {
+            if (path != "close" && !live()) return
+            request.apply {
+                instanceFollowRedirects = false
+                useCaches = false
+                connectTimeout = 10000
+                readTimeout = if (path == "open") 25000 else 10000
+                requestMethod = "POST"
+                doOutput = true
+                setFixedLengthStreamingMode(bytes.size)
+                setRequestProperty("Cache-Control", "no-store")
+                setRequestProperty("Content-Type", "application/octet-stream")
+                setRequestProperty("Accept-Encoding", "identity")
+                if (bearer != null) setRequestProperty("Authorization", "Bearer $bearer")
+                outputStream.use {
+                    if (path != "close" && !live()) return
+                    it.write(bytes)
+                }
+            }
+            receive(request)
+        } finally {
+            active.remove(request)
+            request.disconnect()
+        }
+    }
+
+    override fun close() = finish(BrowserStatus.OFF)
+
+    private fun finish(status: BrowserStatus) {
+        if (!stopped.compareAndSet(false, true)) return
+        timer.shutdownNow()
+        writer.interrupt()
+        lock.withLock {
+            ticket.fill(0)
+            key.fill(0)
+            history.fill(0)
+            peer = null
+        }
+        thread(name = "SealedTerminal-stop") {
+            active.forEach { runCatching { it.disconnect() } }
+            revoke()
+        }
+        ended(status)
+    }
+
+    private fun revoke() {
+        val secret = token.getAndSet(null) ?: return
+        runCatching { post("close", secret, byteArrayOf()) { it.responseCode } }
+    }
+}

@@ -8,6 +8,8 @@ Use **Start Linux terminal** on the debug emulator to boot a separate persistent
 
 For the Android-hosted server tap **Enable Web Terminal**, open `http://127.0.0.1:18787/` in the Android browser and enter the one-time code. A separate Mac-only option **Connect Mac via ADB** supports the old [launcher](tools/web-terminal.command). See the [connection, screen-off and revocation guide](docs/web-terminal.md).
 
+For the emulator, use **Encrypted relay** to pair by QR with a [separate trusted browser site](docs/sealed-relay.md). The stable local address identifies the installation. The relay forwards encrypted terminal packets. This requires the corresponding lab build.
+
 For a browser on another network, **Remote HTTPS** connects outbound to a [trusted gateway you operate](docs/remote-https.md). This mode gives the gateway operator full access to the Linux terminal. It is off by default.
 
 ## Run from the app

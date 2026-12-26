@@ -149,8 +149,32 @@ object LocalRuntime {
         browserSession(context, origin, enrollment)
     }
 
-    private fun browserSession(context: Context, origin: String?, enrollment: String?) {
+    internal val sealedPairingUrl get() = (web as? SealedTerminal)?.pairingUrl
+
+    private var pendingSealed: Any? = null
+
+    fun startSealed(context: Context) {
+        if (pendingSealed != null) return
+        val session = current ?: return
         if (!available(context) || !state.terminal || state.phase != LocalPhase.READY || state.webEnabled) return
+        val request = Any()
+        pendingSealed = request
+        // The VM occupies the single worker for its entire lifetime.
+        kotlin.concurrent.thread(name = "RelayIdentity") {
+            val id = runCatching { RelayIdentity.load(context.noBackupFilesDir) }.getOrNull()
+            main.post {
+                if (pendingSealed !== request) return@post
+                pendingSealed = null
+                if (current !== session || session.cancelled || state.webEnabled) return@post
+                if (id == null) publish(state.copy(browser = BrowserStatus.FAILED))
+                else browserSession(context, null, null, id)
+            }
+        }
+    }
+
+    private fun browserSession(context: Context, origin: String?, enrollment: String?, relayId: String? = null) {
+        if (!available(context) || !state.terminal || state.phase != LocalPhase.READY || state.webEnabled) return
+        pendingSealed = null
         lateinit var endpoint: WebEndpoint
         val changed: (BrowserStatus) -> Unit = { status ->
             main.post {
@@ -162,12 +186,16 @@ object LocalRuntime {
                 if (web === endpoint) {
                     web = null
                     TerminalIO.disableWeb()
-                    publish(state.copy(webEnabled = false, browser = status, remoteOrigin = null))
+                    publish(state.copy(webEnabled = false, browser = status, remoteOrigin = null, sealedAddress = null))
                 }
             }
         }
         val start: () -> Unit
-        if (origin == null) {
+        if (relayId != null) {
+            val encrypted = SealedTerminal(relayId, changed, ended)
+            endpoint = encrypted
+            start = encrypted::start
+        } else if (origin == null) {
             val local = DirectTerminal(context.assets, changed, ended)
             endpoint = local
             start = local::start
@@ -178,12 +206,14 @@ object LocalRuntime {
         }
         if (!TerminalIO.enableWeb(endpoint)) return
         web = endpoint
-        publish(state.copy(webEnabled = true, browser = BrowserStatus.STARTING, remoteOrigin = origin))
+        publish(state.copy(webEnabled = true, browser = BrowserStatus.STARTING, remoteOrigin = origin,
+            sealedAddress = relayId?.let(RelayIdentity::address)))
         start()
     }
 
     fun setWebEnabled(context: Context, enabled: Boolean) {
         if (!state.terminal || state.phase != LocalPhase.READY || state.webEnabled == enabled) return
+        pendingSealed = null
         if (enabled) {
             if (!available(context)) return
             val endpoint = WebTerminal(File(context.filesDir, "web.sock"))
@@ -202,10 +232,11 @@ object LocalRuntime {
             TerminalIO.disableWeb()
             web = null
         }
-        publish(state.copy(webEnabled = enabled, browser = BrowserStatus.OFF, remoteOrigin = null))
+        publish(state.copy(webEnabled = enabled, browser = BrowserStatus.OFF, remoteOrigin = null, sealedAddress = null))
     }
 
     fun stop() {
+        pendingSealed = null
         val session = current ?: return
         web = null
         TerminalIO.disableWeb()
