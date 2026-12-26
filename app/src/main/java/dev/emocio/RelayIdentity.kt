@@ -23,5 +23,6 @@ internal object RelayIdentity {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(Files.readAllBytes(path))
     }
 
-    fun address(id: String) = "https://127.0.0.1:19444/d/$id"
+    fun address(id: String, hosted: Boolean = false) =
+        if (hosted) "https://emocio.example.invalid/d/$id" else "https://127.0.0.1:19444/d/$id"
 }

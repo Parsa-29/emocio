@@ -1,5 +1,7 @@
 # Encrypted relay · Emocio_API_36
 
+For public HTTPS see the separate [hosted pilot](hosted-relay.md).
+
 This is a single-device emulator lab on macOS. The relay and the trusted browser site listen on host loopback only. Neither is an internet deployment. Use this mode only with test data. The older **Remote HTTPS** option has a different trust model and can read the terminal.
 
 ## Pair

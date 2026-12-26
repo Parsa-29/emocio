@@ -1,31 +1,52 @@
 import {readFileSync} from 'node:fs';
-import {createServer} from 'node:https';
-import {assets} from './web-terminal.mjs';
+import {createServer as httpServer} from 'node:http';
+import {createServer as httpsServer} from 'node:https';
+
+const term='../app/src/main/assets/term/';
+const routes=[
+  ['/','sealed/index.html','text/html; charset=utf-8'],
+  ['/client.js','sealed/client.js','text/javascript'],
+  ['/crypto.js','sealed/crypto.js','text/javascript'],
+  ['/sealed.css','sealed/sealed.css','text/css'],
+  ['/style.css','web/style.css','text/css'],
+  ['/xterm.js',term+'xterm.js','text/javascript'],
+  ['/xterm.css',term+'xterm.css','text/css'],
+  ['/addon-fit.js',term+'addon-fit.js','text/javascript'],
+  ['/xterm-6.0.0.LICENSE',term+'xterm-6.0.0.LICENSE','text/plain; charset=utf-8'],
+  ['/addon-fit-0.11.0.LICENSE',term+'addon-fit-0.11.0.LICENSE','text/plain; charset=utf-8'],
+];
 
 // Run separately from the untrusted relay, with an independent TLS identity.
-export function createSealedUI({cert,key}) {
+export function createSealedUI({cert,key,hosted=false}) {
+  const host=hosted?'emocio.example.invalid':'127.0.0.1:19444';
+  const relay=hosted?'https://emocio-relay.example.invalid':'https://127.0.0.1:19443';
   const files=new Map();
-  const routes=new Map(assets);
-  routes.set('/', ['sealed/index.html','text/html; charset=utf-8']);
-  routes.set('/client.js',['sealed/client.js','text/javascript']);
-  routes.set('/crypto.js',['sealed/crypto.js','text/javascript']);
-  routes.set('/sealed.css',['sealed/sealed.css','text/css']);
-  for (const [path,[file,type]] of routes) {
+  for (const [path,file,type] of routes) {
     files.set(path,{type,data:readFileSync(new URL(file,import.meta.url))});
   }
-  return createServer({cert,key,minVersion:'TLSv1.2',requestTimeout:10000,headersTimeout:8000},(req,res)=>{
+  const options={requestTimeout:10000,headersTimeout:8000};
+  const server=hosted?httpServer(options):httpsServer({...options,cert,key,minVersion:'TLSv1.2'});
+  server.on('request',(req,res)=>{
     res.setHeader('Cache-Control','no-store');
+    if (hosted && req.method==='GET' && req.url==='/healthz') {
+      return res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8'}).end('ok\n');
+    }
     res.setHeader('Referrer-Policy','no-referrer');
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Cross-Origin-Opener-Policy','same-origin');
     res.setHeader('Cross-Origin-Resource-Policy','same-origin');
     res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()');
-    res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; connect-src https://127.0.0.1:19443; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'");
-    if (req.headers.host!=='127.0.0.1:19444' || req.method!=='GET') return res.writeHead(403).end();
+    res.setHeader('Content-Security-Policy',`default-src 'none'; script-src 'self'; connect-src ${relay}; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'`);
+    if (req.method!=='GET' || req.headersDistinct.host?.length!==1 || req.headers.host!==host ||
+        (hosted && req.headers['x-forwarded-proto']!=='https') ||
+        (req.headers.origin!==undefined && req.headers.origin!=='https://'+host)) {
+      return res.writeHead(403).end();
+    }
     const path=/^\/d\/[A-Za-z0-9_-]{22}$/.test(req.url)?'/':req.url;
     const file=files.get(path);
     if (!file) return res.writeHead(404).end();
     res.writeHead(200,{'Content-Type':file.type});
     res.end(file.data);
   });
+  return server;
 }

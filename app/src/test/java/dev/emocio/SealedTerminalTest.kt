@@ -3,12 +3,17 @@ package dev.emocio
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.io.DataOutputStream
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
 import java.net.URL
+import java.security.KeyPairGenerator
 import java.security.MessageDigest
+import java.security.Signature
+import java.security.spec.ECGenParameterSpec
 import java.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
@@ -26,6 +31,8 @@ class SealedTerminalTest {
     private val waiting = CountDownLatch(1)
     private val resume = CountDownLatch(1)
     @Volatile private var stallUpload = false
+    private var challenge = SealedCrypto.encode(ByteArray(32) { 3 })
+    private var challengeStatus = 200
     private var openStatus = 200
     private var deviceToken = token
     @Volatile private var time = 0L
@@ -47,15 +54,20 @@ class SealedTerminalTest {
             }
             return body
         }
-        override fun getInputStream() = source
+        override fun getInputStream(): InputStream = if (url.path.endsWith("/challenge"))
+            ByteArrayInputStream(challenge.toByteArray()) else source
         override fun getHeaderField(name: String) = if (name == "X-Device-Token") deviceToken else null
         override fun getResponseCode(): Int {
             requests.add(this)
-            return if (url.path.endsWith("/open")) openStatus else 204
+            return when {
+                url.path.endsWith("/challenge") -> challengeStatus
+                url.path.endsWith("/open") -> openStatus
+                else -> 204
+            }
         }
     }
 
-    private val endpoint = SealedTerminal(id, states::add, states::add, { time }, ::Request)
+    private var endpoint = SealedTerminal(id, states::add, states::add, { time }, ::Request)
     private lateinit var key: ByteArray
 
     @After fun stop() {
@@ -129,6 +141,79 @@ class SealedTerminalTest {
             send(4, byteArrayOf(0))
             state(BrowserStatus.RECONNECT)
         }
+    }
+
+    private fun startHosted(): Request {
+        val signer = KeyPairGenerator.getInstance("EC").apply {
+            initialize(ECGenParameterSpec("secp256r1"))
+        }.generateKeyPair()
+        hostedPublicKey = signer.public
+        endpoint = SealedTerminal(id, states::add, states::add, { time }, ::Request, HostedRelay(signer.private))
+        endpoint.start()
+        val req = checkNotNull(requests.poll(2, TimeUnit.SECONDS))
+        assertEquals("https://emocio-relay.example.invalid/d/$id/challenge", req.url.toString())
+        assertEquals("POST", req.requestMethod)
+        assertEquals(0, req.length)
+        assertFalse(req.instanceFollowRedirects || req.useCaches)
+        assertNull(req.getRequestProperty("Origin"))
+        assertNull(req.getRequestProperty("Authorization"))
+        assertNull(req.getRequestProperty("X-Device-Signature"))
+        return req
+    }
+
+    private lateinit var hostedPublicKey: java.security.PublicKey
+
+    @Test fun hostedOpenSignsTheTicketDigestAndFreshChallengeForTheRelayOnly() {
+        startHosted()
+        state(BrowserStatus.PAIR)
+        val open = checkNotNull(requests.poll(2, TimeUnit.SECONDS))
+        assertEquals("https://emocio-relay.example.invalid/d/$id/open", open.url.toString())
+        assertFalse(open.instanceFollowRedirects || open.useCaches)
+        assertNull(open.getRequestProperty("Authorization"))
+        assertNull(open.getRequestProperty("Origin"))
+        assertTrue(open.getRequestProperty("X-Device-Challenge") == challenge)
+        val encoded = checkNotNull(open.getRequestProperty("X-Device-Signature"))
+        val signature = Base64.getUrlDecoder().decode(encoded)
+        assertTrue(encoded == SealedCrypto.encode(signature))
+        val body = open.body.toByteArray()
+        val url = checkNotNull(endpoint.pairingUrl)
+        assertTrue(url.substringBefore('#') == "https://emocio.example.invalid/d/$id")
+        val ticket = Base64.getUrlDecoder().decode(url.substringAfter('#').substringBefore('.'))
+        assertTrue(body.contentEquals(MessageDigest.getInstance("SHA-256").digest(ticket)))
+        val fields = listOf("Emocio/open/v1", "emocio-relay.example.invalid", id, challenge, SealedCrypto.encode(body))
+        val verifier = Signature.getInstance("SHA256withECDSA")
+        verifier.initVerify(hostedPublicKey)
+        verifier.update(fields.joinToString("\n").toByteArray())
+        assertTrue(verifier.verify(signature))
+        endpoint.close()
+        state(BrowserStatus.OFF)
+        val close = checkNotNull(requests.poll(2, TimeUnit.SECONDS))
+        assertEquals("https://emocio-relay.example.invalid/d/$id/close", close.url.toString())
+        assertNull(close.getRequestProperty("X-Device-Challenge"))
+        assertNull(close.getRequestProperty("X-Device-Signature"))
+        assertTrue(close.getRequestProperty("Authorization") == "Bearer $token")
+    }
+
+    @Test fun hostedRelayRejectsNonCanonicalChallengesBeforeSigning() {
+        challenge = "a".repeat(43)
+        startHosted()
+        state(BrowserStatus.FAILED)
+        assertNull(endpoint.pairingUrl)
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test fun hostedRelayRejectsTrailingChallengeDataAndNeverFallsBack() {
+        challenge += "\n"
+        startHosted()
+        state(BrowserStatus.FAILED)
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test fun hostedRelayRejectsChallengeRedirects() {
+        challengeStatus = 307
+        startHosted()
+        state(BrowserStatus.FAILED)
+        assertTrue(requests.isEmpty())
     }
 
     @Test fun requiresProofAndEncryptsTrafficInBothDirections() {

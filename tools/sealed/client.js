@@ -1,9 +1,32 @@
 'use strict';
 
-(() => {
-  const ui = 'https://127.0.0.1:19444';
-  const relay = 'https://127.0.0.1:19443';
+(async () => {
+  // Run before styles, xterm and crypto load. Keep the link in this scope only until parsed.
+  function takeLink() {
+    if (!location.hash) return null;
+    const link = location.href;
+    history.replaceState(null, '', location.pathname);
+    return link;
+  }
+  let initialLink = takeLink();
+  let onLink = link => { initialLink = link; };
+  addEventListener('hashchange', () => {
+    const link = takeLink();
+    if (link) onLink(link);
+  });
+  if (document.readyState === 'loading') {
+    await new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve, { once: true }));
+  }
+  const ui = location.origin;
+  const relay = new Map([
+    ['https://127.0.0.1:19444', 'https://127.0.0.1:19443'],
+    ['https://emocio.example.invalid', 'https://emocio-relay.example.invalid'],
+  ]).get(ui);
   const byId = id => document.getElementById(id);
+  if (!relay || !crypto.subtle) {
+    byId('hint').textContent = 'Open the trusted HTTPS address shown in Emocio.';
+    return;
+  }
   const { derive, encode, decode, ProtocolError, maxPacket, maxPayload } = SealedCrypto;
   const pairing = byId('pairing');
   const pin = byId('pin');
@@ -42,20 +65,10 @@
     access = null;
   }
 
-  // Remove credentials from the address bar before opening the terminal or contacting the relay.
-  function launch() {
-    const link = location.hash ? location.href : null;
-    if (link) history.replaceState(null, '', location.pathname);
-    if (location.origin !== ui || !crypto.subtle) {
-      byId('hint').textContent = 'Open the trusted HTTPS address shown in Emocio.';
-      return false;
-    }
-    try {
-      access = link ? parseLink(link) : restore();
-    } catch { /* Prompt for a fresh link. */ }
-    return true;
-  }
-  if (!launch()) return;
+  try {
+    access = initialLink ? parseLink(initialLink) : restore();
+  } catch { /* Prompt for a fresh link. */ }
+  initialLink = null;
 
   const encoder = new TextEncoder();
   const term = new Terminal({
@@ -113,11 +126,12 @@
   async function post(session, path, body = null) {
     const { id, token, ticket } = access;
     const stream = path === '/stream';
-    const signal = stream ? session.signal :
+    const keepalive = path === '/detach';
+    const signal = keepalive ? undefined : stream ? session.signal :
       AbortSignal.any([session.signal, AbortSignal.timeout(10000)]);
     const response = await fetch(relay + '/d/' + id + path, {
       method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error',
-      referrerPolicy: 'no-referrer', body, signal,
+      referrerPolicy: 'no-referrer', body, signal, keepalive,
       headers: { Authorization: 'Bearer ' + (path === '/claim' ? ticket : token),
         'X-Client-Id': encode(session.client) },
     });
@@ -160,10 +174,15 @@
         used = 0;
         if (part === header) {
           const size = new DataView(header.buffer).getUint32(1);
-          if (header[0] !== 8 || size < 29 || size > maxPacket) throw new ProtocolError();
+          if (header[0] === 5) {
+            if (size !== 1) throw new ProtocolError();
+          } else if (header[0] !== 8 || size < 29 || size > maxPacket) throw new ProtocolError();
           part = new Uint8Array(size);
         } else {
-          yield part;
+          // Proxy keepalives are outside the encrypted stream and never reach the terminal.
+          if (header[0] === 5) {
+            if (part[0] !== 0) throw new ProtocolError();
+          } else yield part;
           part = header;
         }
       }
@@ -225,6 +244,17 @@
     term.focus();
   }
 
+  // A reverse proxy can keep the old response open after the tab reloads.
+  // Release only our own attachment. Preserve the tab's session for the next page.
+  addEventListener('pagehide', () => {
+    if (!active || !access?.token) return;
+    post(active, '/detach').catch(() => {});
+    disconnect(active, new Error());
+  });
+  addEventListener('pageshow', event => {
+    if (event.persisted && access?.token) connect();
+  });
+
   async function connect() {
     if (active || !access) return;
     const session = active = new AbortController();
@@ -237,14 +267,17 @@
       const deadline = setTimeout(() => disconnect(session, new Error()), 30000);
       session.signal.addEventListener('abort', () => clearTimeout(deadline), { once: true });
       let stream;
-      try {
-        stream = await post(session, '/stream');
-      } catch (error) {
-        if (error.status !== 409) throw error;
-        // Reload can briefly overlap the previous attachment.
-        await new Promise(resolve => setTimeout(resolve, 900));
-        if (active !== session) return;
-        stream = await post(session, '/stream');
+      for (let retry = 0; ; retry++) {
+        try {
+          stream = await post(session, '/stream');
+          break;
+        } catch (error) {
+          // Allow one hosted proxy heartbeat for the old connection to drain.
+          if (error.status !== 409 || retry >= 19) throw error;
+          show('Connecting', 'Waiting for the previous tab to disconnect…');
+          await new Promise(resolve => setTimeout(resolve, 900));
+          if (active !== session) return;
+        }
       }
       let live = false;
       for await (const packet of records(stream.body)) {
@@ -308,6 +341,17 @@
       byId('pair-error').textContent = 'Paste the complete pairing link shown on Android.';
     } finally {
       pin.value = '';
+    }
+  };
+  onLink = text => {
+    if (active || !pairing.open) return;
+    try {
+      access = parseLink(text);
+      pin.value = '';
+      pairing.close();
+      connect();
+    } catch {
+      byId('pair-error').textContent = 'Invalid pairing link.';
     }
   };
   if (access) connect();

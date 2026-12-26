@@ -23,12 +23,16 @@ internal class SealedTerminal(
     private val changed: (BrowserStatus) -> Unit,
     private val ended: (BrowserStatus) -> Unit,
     private val now: () -> Long,
-    private val connection: (URL) -> HttpsURLConnection
+    private val connection: (URL) -> HttpsURLConnection,
+    private val hosted: HostedRelay? = null
 ) : WebEndpoint {
-    constructor(id: String, changed: (BrowserStatus) -> Unit, ended: (BrowserStatus) -> Unit) :
-        this(id, changed, ended, SystemClock::elapsedRealtime, { it.openConnection() as HttpsURLConnection })
+    constructor(id: String, changed: (BrowserStatus) -> Unit, ended: (BrowserStatus) -> Unit, hosted: HostedRelay?) :
+        this(id, changed, ended, SystemClock::elapsedRealtime, { it.openConnection() as HttpsURLConnection }, hosted)
 
     init { require(SealedCrypto.canonical(id, 16)) }
+
+    val address = RelayIdentity.address(id, hosted != null)
+    private val relayHost = if (hosted == null) "10.0.2.2:19443" else HostedRelay.HOST
 
     private enum class Phase { CHALLENGE, REPLAY, READY }
 
@@ -59,7 +63,7 @@ internal class SealedTerminal(
     val pairingUrl: String?
         get() = lock.withLock {
             if (stopped.get() || paired || token.get() == null || now() >= deadline) return null
-            "${RelayIdentity.address(id)}#${SealedCrypto.encode(ticket)}.${SealedCrypto.encode(key)}"
+            "$address#${SealedCrypto.encode(ticket)}.${SealedCrypto.encode(key)}"
         }
 
     fun start() {
@@ -67,7 +71,8 @@ internal class SealedTerminal(
         thread(name = "SealedTerminal-input") {
             try {
                 val digest = MessageDigest.getInstance("SHA-256").digest(ticket)
-                post("open", null, digest) { request ->
+                val challenge = hosted?.let { challenge() }
+                post("open", null, digest, challenge) { request ->
                     check(request.responseCode == 200)
                     val secret = requireNotNull(request.getHeaderField("X-Device-Token"))
                     check(SealedCrypto.canonical(secret, 32))
@@ -229,9 +234,22 @@ internal class SealedTerminal(
         post("output", checkNotNull(token.get()), current.client + bytes) { check(it.responseCode == 204) }
     }
 
-    private fun post(path: String, bearer: String?, bytes: ByteArray, receive: (HttpsURLConnection) -> Unit) {
+    private fun challenge(): String {
+        val bytes = ByteArray(43)
+        post("challenge", null, byteArrayOf()) { request ->
+            check(request.responseCode == 200)
+            DataInputStream(request.inputStream).use {
+                it.readFully(bytes)
+                check(it.read() == -1)
+            }
+        }
+        return bytes.decodeToString()
+    }
+
+    private fun post(path: String, bearer: String?, bytes: ByteArray, challenge: String? = null,
+                     receive: (HttpsURLConnection) -> Unit) {
         check(CookieHandler.getDefault() == null)
-        val request = connection(URL("https://10.0.2.2:19443/d/$id/$path"))
+        val request = connection(URL("https://$relayHost/d/$id/$path"))
         if (path != "close") active.add(request)
         try {
             if (path != "close" && !live()) return
@@ -247,6 +265,11 @@ internal class SealedTerminal(
                 setRequestProperty("Content-Type", "application/octet-stream")
                 setRequestProperty("Accept-Encoding", "identity")
                 if (bearer != null) setRequestProperty("Authorization", "Bearer $bearer")
+                if (path == "open" && hosted != null) {
+                    val signature = hosted.sign(id, requireNotNull(challenge), bytes)
+                    setRequestProperty("X-Device-Challenge", challenge)
+                    setRequestProperty("X-Device-Signature", signature)
+                }
                 outputStream.use {
                     if (path != "close" && !live()) return
                     it.write(bytes)

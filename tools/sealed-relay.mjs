@@ -1,10 +1,18 @@
-import {createHash, randomBytes, timingSafeEqual} from 'node:crypto';
-import {createServer} from 'node:https';
-import {frame} from './web-terminal.mjs';
+import {createHash, createPublicKey, randomBytes, timingSafeEqual, verify} from 'node:crypto';
+import {createServer as httpServer} from 'node:http';
+import {createServer as httpsServer} from 'node:https';
 
-const origin = 'https://127.0.0.1:19444';
+const relayHost = 'emocio-relay.example.invalid';
 const minute = 60_000;
 const token = () => randomBytes(32).toString('base64url');
+
+function frame(kind, payload) {
+  const data=Buffer.allocUnsafe(5+payload.length);
+  data[0]=kind;
+  data.writeUInt32BE(payload.length,1);
+  payload.copy(data,5);
+  return data;
+}
 
 function decode(text, length) {
   const bytes = Buffer.from(text ?? '', 'base64url');
@@ -17,13 +25,53 @@ function matches(header, expected) {
   return value.length === wanted.length && timingSafeEqual(value,wanted);
 }
 
-// Single-device lab. The relay has routing credentials, never terminal keys, JS or scrollback.
-export function createSealedRelay({cert,key,now=()=>performance.now()}) {
-  const server = createServer({cert,key,minVersion:'TLSv1.2',requestTimeout:10000,headersTimeout:8000},
-    (req,res)=>handle(req,res).catch(()=>res.destroy()));
-  server.maxConnections = 32;
+function registration(deviceId,publicKey,now) {
+  if (!decode(deviceId,16) || typeof publicKey!=='string') throw Error('Device ID and public key required');
+  const key=createPublicKey({format:'der',type:'spki',key:Buffer.from(publicKey,'base64')});
+  if (key.asymmetricKeyType!=='ec' || key.asymmetricKeyDetails.namedCurve!=='prime256v1' ||
+      key.export({format:'der',type:'spki'}).toString('base64')!==publicKey)
+    throw Error('Expected base64 DER P-256 public key');
+
+  const issued=new Map();
+  function expire() {
+    const time=now();
+    for (const [value,until] of issued) if (until<=time) issued.delete(value);
+  }
+  function issue() {
+    expire();
+    if (issued.size>=64) return null;
+    const value=token();
+    issued.set(value,now()+minute);
+    return value;
+  }
+  function authorize(headers,proof) {
+    const value=headers['x-device-challenge'];
+    const signature=headers['x-device-signature'];
+    const until=issued.get(value);
+    if (!issued.delete(value) || until<=now() || !signature || signature.length>96) return false;
+    const bytes=Buffer.from(signature,'base64url');
+    if (bytes.toString('base64url')!==signature) return false;
+    const message=['Emocio/open/v1',relayHost,deviceId,value,proof.toString('base64url')].join('\n');
+    if (!verify('sha256',Buffer.from(message),key,bytes)) return false;
+    issued.clear();
+    return true;
+  }
+  return {issue,authorize,expire};
+}
+
+// Only the trusted TLS reverse proxy may reach the hosted HTTP listener.
+// The relay has routing credentials, never terminal keys, JS or scrollback.
+export function createSealedRelay({cert,key,hosted=false,deviceId,publicKey,now=()=>performance.now()}) {
+  const auth=hosted ? registration(deviceId,publicKey,now) : null;
+  const origin=hosted?'https://emocio.example.invalid':'https://127.0.0.1:19444';
+  const options={requestTimeout:10000,headersTimeout:8000,connectionsCheckingInterval:1000,maxHeaderSize:8192};
+  const handler=(req,res)=>handle(req,res).catch(()=>res.destroy());
+  const server=hosted ? httpServer(options,handler) :
+    httpsServer({...options,cert,key,minVersion:'TLSv1.2'},handler);
+  server.maxConnections=32;
+  if (hosted) server.setTimeout(45000);
   let current;
-  const timer=setInterval(check,1000).unref();
+  const timer=setInterval(()=>{auth?.expire();check()},1000).unref();
   const heartbeat=setInterval(()=>{
     check();
     if(current) forward(current,current.android,5,Buffer.of(0));
@@ -50,6 +98,9 @@ export function createSealedRelay({cert,key,now=()=>performance.now()}) {
       const stale=s.browser;
       detach(s,stale);
       stale.destroy();
+    } else if (hosted && s.browser && now()>=s.nextPing) {
+      s.nextPing=now()+15000;
+      forward(s,s.browser,5,Buffer.of(0));
     }
   }
   function detach(s,stream) {
@@ -80,20 +131,24 @@ export function createSealedRelay({cert,key,now=()=>performance.now()}) {
   }
   async function handle(req,res) {
     const h=req.headers;
-    res.setHeader('Cache-Control','no-store');
+    res.setHeader('Cache-Control','no-store, no-transform');
+    if (hosted) res.setHeader('X-Accel-Buffering','no');
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Content-Security-Policy',"default-src 'none'; frame-ancestors 'none'");
     const reply=(code,data='')=>{
       res.writeHead(code,{'Content-Type':'text/plain'});
       res.end(data);
     };
-    const parts=/^\/d\/([A-Za-z0-9_-]{22})\/(open|output|close|claim|stream|send|alive|stop)$/.exec(req.url);
+    if (hosted && req.method==='GET' && req.url==='/healthz') return reply(200,'ok');
+    if (hosted && (h.host!==relayHost || h['x-forwarded-proto']!=='https')) return reply(403);
+    const parts=/^\/d\/([A-Za-z0-9_-]{22})\/(challenge|open|output|close|claim|stream|send|alive|detach|stop)$/.exec(req.url);
     if (!parts || !decode(parts[1],16)) return reply(404);
     const [,id,op]=parts;
-    if (['open','output','close'].includes(op)) {
-      if (h.host!=='10.0.2.2:19443' || h.origin!==undefined) return reply(403);
+    if (!hosted && op==='challenge') return reply(404);
+    if (['challenge','open','output','close'].includes(op)) {
+      if ((!hosted && h.host!=='10.0.2.2:19443') || h.origin!==undefined) return reply(403);
     } else {
-      if (h.host!=='127.0.0.1:19443' || h.origin!==origin) return reply(403);
+      if ((!hosted && h.host!=='127.0.0.1:19443') || h.origin!==origin) return reply(403);
       res.setHeader('Access-Control-Allow-Origin',origin);
       if (req.method==='OPTIONS') {
         res.setHeader('Access-Control-Allow-Methods','POST');
@@ -101,19 +156,35 @@ export function createSealedRelay({cert,key,now=()=>performance.now()}) {
         return reply(204);
       }
     }
+    if (hosted && id!==deviceId) return reply(403);
     if (req.method!=='POST') return reply(405);
     const limit=op==='output'?16429:op==='send'?16413:op==='open'?32:0;
-    if (h['transfer-encoding'] || Number(h['content-length'])>limit) return reply(413);
+    if ((!hosted && h['transfer-encoding']) || Number(h['content-length'])>limit) return reply(413);
     const before=current;
-    const chunks=[];
-    for await(const chunk of req) chunks.push(chunk);
+    // A proxy can translate HTTP/2 into chunked HTTP/1.1 without a declared length.
+    const buffer=Buffer.allocUnsafe(limit);
+    let length=0;
+    for await(const chunk of req.iterator({destroyOnReturn:false})) {
+      if (chunk.length>limit-length) {
+        res.setHeader('Connection','close');
+        return reply(413);
+      }
+      chunk.copy(buffer,length);
+      length+=chunk.length;
+    }
     if(res.destroyed) return;
-    const data=Buffer.concat(chunks);
+    const data=buffer.subarray(0,length);
     check();
     const s=current;
+    if (op==='challenge') {
+      if (s) return reply(409);
+      const value=auth.issue();
+      return value ? reply(200,value) : reply(429);
+    }
     if (op==='open') {
       if (s) return reply(409);
       if (data.length!==32) return reply(400);
+      if (hosted && !auth.authorize(h,data)) return reply(403);
       const next=current={id,proof:data,android:res,device:token(),deadline:now()+2*minute,absolute:now()+480*minute};
       res.once('close',()=>end(next));
       res.writeHead(200,{'X-Device-Token':next.device,'Content-Type':'application/octet-stream'});
@@ -145,6 +216,7 @@ export function createSealedRelay({cert,key,now=()=>performance.now()}) {
     if (op==='stream') {
       if (s.browser) return reply(409);
       s.browser=res;
+      if (hosted) s.nextPing=now()+15000;
       s.client=client;
       s.lease=now()+90000;
       s.deadline=Infinity;
@@ -154,6 +226,14 @@ export function createSealedRelay({cert,key,now=()=>performance.now()}) {
       return forward(s,s.android,4,client);
     }
     if (s.browser && !client.equals(s.client)) return reply(409);
+    if (op==='detach') {
+      const stream=s.browser;
+      if (stream) {
+        detach(s,stream);
+        stream.end();
+      }
+      return reply(204);
+    }
     if (op==='stop') {
       reply(204);
       return end(s);

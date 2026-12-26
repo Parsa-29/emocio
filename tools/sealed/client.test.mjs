@@ -13,6 +13,8 @@ const ticket = Buffer.alloc(32, 5).toString('base64url');
 const token = Buffer.alloc(32, 6).toString('base64url');
 const origin = 'https://127.0.0.1:19444';
 const relay = 'https://127.0.0.1:19443/d/' + id;
+const hostedUI = 'https://emocio.example.invalid';
+const hostedRelay = 'https://emocio-relay.example.invalid/d/' + id;
 const url = origin + '/d/' + id;
 const link = url + '#' + ticket + '.' + secret.toString('base64url');
 
@@ -31,7 +33,8 @@ test('trusted page masks the link and uses only local scripts and styles', () =>
   assert.match(html, /<input id="pin" type="password"[^>]*autocomplete="off"/);
   assert.match(html, /<meta name="referrer" content="no-referrer">/);
   assert.deepEqual([...html.matchAll(/(?:src|href)="([^"]+)"/g)].map(m => m[1]),
-    ['/xterm.css', '/style.css', '/sealed.css', '/xterm.js', '/addon-fit.js', '/crypto.js', '/client.js']);
+    ['/client.js', '/xterm.css', '/style.css', '/sealed.css', '/xterm.js', '/addon-fit.js', '/crypto.js']);
+  assert.match(html, /<script src="\/client.js"><\/script>/);
 });
 
 test('Web Crypto matches both fixed Android packets and rejects repeated counters', async () => {
@@ -77,11 +80,12 @@ async function until(predicate) {
   assert.ok(predicate(), 'expected browser state');
 }
 
-function page({ href = link, storage = new Map(), streamStatus = [], sendStatus = [], claim = token } = {}) {
+function page({ href = link, storage = new Map(), streamStatus = [], sendStatus = [], claim = token,
+                target = relay, loading = false } = {}) {
   const r = [], elements = {}, intervals = new Map(), timeouts = new Map();
   const el = name => elements[name] ??= { dataset: {}, addEventListener() {}, focus() {},
     close() { this.open = false; }, showModal() { this.open = true; } };
-  const p = { storage, r, el, intervals, timeouts, href, sends: () => r.filter(x => x.url === relay + '/send'),
+  const p = { storage, r, el, intervals, timeouts, href, sends: () => r.filter(x => x.url === target + '/send'),
     client: () => r.at(-1).headers['X-Client-Id'],
     output(seq, kind, text = '') {
       const plain = Buffer.concat([Buffer.from([kind]), Buffer.from(text)]);
@@ -105,8 +109,13 @@ function page({ href = link, storage = new Map(), streamStatus = [], sendStatus 
     setInterval(fn, ms) { intervals.set(fn, ms); return fn; },
     clearInterval(fn) { intervals.delete(fn); },
     location: new URL(href),
-    history: { replaceState(_, __, path) { p.href = new URL(path, href).href; } },
-    document: { getElementById: el },
+    history: { replaceState(_, __, path) { context.location.href = p.href = new URL(path, href).href; } },
+    addEventListener(event, fn) {
+      if (event === 'pagehide') p.hide = fn;
+      if (event === 'hashchange') p.navigate = url => { context.location.href = p.href = url; fn(); };
+    },
+    document: { getElementById: el, readyState: loading ? 'loading' : 'complete',
+      addEventListener(event, fn) { if (event === 'DOMContentLoaded') p.loaded = fn; } },
     sessionStorage: { getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v),
       removeItem: k => storage.delete(k) },
     ResizeObserver: class { observe() {} },
@@ -117,19 +126,81 @@ function page({ href = link, storage = new Map(), streamStatus = [], sendStatus 
     FitAddon: { FitAddon: class { activate() {} fit() { p.term.resize(90, 26); } } },
     async fetch(url, options) {
       r.push({ url, ...options, address: p.href });
-      if (url === relay + '/claim') return new Response(claim);
-      if (url === relay + '/stream') {
+      if (url === target + '/claim') return new Response(claim);
+      if (url === target + '/stream') {
         const status = streamStatus.shift() ?? 200;
         if (status !== 200) return new Response(null, { status });
         return new Response(new ReadableStream({ start(controller) { p.stream = controller; } }));
       }
-      return new Response(null, { status: url === relay + '/send' ? sendStatus.shift() ?? 204 : 204 });
+      return new Response(null, { status: url === target + '/send' ? sendStatus.shift() ?? 204 : 204 });
     },
   };
   load('crypto.js', context);
   load('client.js', context);
   return p;
 }
+
+test('hosted client strips credentials before assets are ready and uses only the hosted relay', async () => {
+  const p = page({ href: link.replace(origin, hostedUI), target: hostedRelay, loading: true });
+  assert.equal(p.href, hostedUI + '/d/' + id);
+  assert.equal(p.r.length, 0);
+  assert.equal(typeof p.loaded, 'function');
+  p.loaded();
+  await p.prove();
+  assert.deepEqual(p.r.map(req => req.url), ['/claim', '/stream', '/send'].map(path => hostedRelay + path));
+  for (const req of p.r) {
+    assert.equal(req.credentials, 'omit');
+    assert.equal(req.redirect, 'error');
+    assert.equal(req.referrerPolicy, 'no-referrer');
+    assert.ok(!JSON.stringify(req.headers).includes(secret.toString('base64url')));
+  }
+});
+
+test('same-tab pairing scrubs every fragment and does not replace an active session', async () => {
+  const pub = hostedUI + '/d/' + id;
+  const url = link.replace(origin, hostedUI);
+  const p = page({ href: pub, target: hostedRelay });
+  p.navigate(pub + '#invalid');
+  assert.equal(p.href, pub);
+  assert.equal(p.r.length, 0);
+  p.navigate(url);
+  assert.equal(p.href, pub);
+  await p.prove();
+  p.navigate(url);
+  assert.equal(p.href, pub);
+  assert.equal(p.r.filter(req => req.url.endsWith('/claim')).length, 1);
+});
+
+test('hosted and lab links never cross origins', () => {
+  for (const [href, foreign] of [[hostedUI, origin], [origin, hostedUI]]) {
+    const p = page({ href });
+    assert.equal(p.el('pairing').open, true);
+    p.el('pin').value = link.replace(origin, foreign);
+    p.el('pair').onsubmit({ preventDefault() {} });
+    assert.equal(p.r.length, 0);
+    assert.equal(p.el('pin').value, '');
+  }
+  for (const wrong of ['http://emocio.example.invalid', hostedUI + '.example.org', 'https://emocio-relay.example.invalid']) {
+    const p = page({ href: link.replace(origin, wrong) });
+    assert.equal(p.r.length, 0);
+    assert.ok(!p.href.includes('#'));
+  }
+});
+
+test('split heartbeats are ignored before and after the challenge without consuming sealed counters', async () => {
+  const p = page();
+  await until(() => p.stream);
+  const beat = Buffer.of(5, 0, 0, 0, 1, 0);
+  for (const byte of beat) p.stream.enqueue(Buffer.of(byte));
+  await p.prove();
+  p.stream.enqueue(Buffer.concat([beat, p.output(0, 0), beat, p.output(1, 3, 'ready')]));
+  await until(() => p.term.buffer.active.getLine(0).translateToString(true) === 'ready');
+  assert.equal(p.sends().length, 2);
+  assert.equal(p.el('status').textContent, 'Connected');
+  p.stream.enqueue(Buffer.of(5, 0, 0, 0, 1, 1));
+  await until(() => p.r[1].signal.aborted);
+  assert.equal(p.el('keys').disabled, true);
+});
 
 test('claim strips the fragment before networking, authenticates direction and waits for ready', async () => {
   const p = page();
@@ -209,9 +280,13 @@ test('tab reload uses fresh attachment, retries only a busy stream, and forgets 
   await p.prove();
   assert.equal(p.storage.size, 1);
   assert.ok(![...p.storage.values()].join('').includes(ticket));
-  const q = page({ href: url, storage: p.storage, streamStatus: [409, 410] });
+  const q = page({ href: url, storage: p.storage, streamStatus: [409, 409, 410] });
   await until(() => q.el('pairing').open);
-  assert.deepEqual(q.r.map(req => req.url), [relay + '/stream', relay + '/stream']);
+  assert.deepEqual(q.r.map(req => req.url), Array(3).fill(relay + '/stream'));
+  p.hide();
+  assert.equal(p.r.at(-1).url, relay + '/detach');
+  assert.equal(p.r.at(-1).keepalive, true);
+  assert.equal(p.r.at(-1).headers['X-Client-Id'], p.r[1].headers['X-Client-Id']);
   assert.notEqual(q.client(), p.client());
   assert.equal(p.storage.size, 0);
 });

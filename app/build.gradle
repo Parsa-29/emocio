@@ -3,6 +3,10 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
+if (project.hasProperty('hostedRelay') && project.hasProperty('remoteLab')) {
+    throw new GradleException('Choose either -PhostedRelay or -PremoteLab. Hosted builds require system TLS trust.')
+}
+
 def browserAssets = tasks.register('browserAssets', Sync) {
     from(rootProject.file('tools/web')) { include 'index.html', 'style.css', 'client.js' }
     into(layout.buildDirectory.dir('browserAssets/browser'))
@@ -15,6 +19,7 @@ android {
         applicationId = 'dev.emocio'
         minSdk = 26
         targetSdk = 36
+        resValue 'bool', 'hosted_relay', project.hasProperty('hostedRelay') ? 'true' : 'false'
         resValue 'bool', 'sealed_lab', project.hasProperty('remoteLab') ? 'true' : 'false'
         versionCode = 1
         versionName = '0.1'

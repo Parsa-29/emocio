@@ -14,6 +14,8 @@ For [remote HTTPS](docs/remote-https.md) include `node --test tools/remote-gatew
 
 For the [sealed relay](docs/sealed-relay.md), run `node --test tools/*.test.mjs tools/web/client.test.mjs tools/sealed/*.test.mjs app/src/test/js/terminal.test.js` and verify both lab services with `tools/sealed-browser.command --check`. Keep the trusted UI independent of the relay. Never log a QR or its fragment. Test pairing, reload, expiry and revocation on the dedicated emulator only.
 
+For the separately approved [hosted pilot](docs/hosted-relay.md), use `-PhostedRelay` and Emocio_API_36 only. Keep lab trust out of hosted builds. Run the sealed tests, compare served assets, and exercise pairing, screen off, reload and Stop on an approved deployment. Require approval for future deploys, DNS edits and enrollment changes.
+
 For the optional ARM64 emulator lab, run `python3 -B -m unittest discover -s lab/linux` and follow [lab/linux/README.md](lab/linux/README.md) on Emocio_API_36 only. Keep the guest offline. A Codex handshake alone does not verify a model turn.
 
 For the one-tap flow use the debug APK on the ARM64 Emocio_API_36 emulator. Use the unexported debug foreground service, test Home, screen off, notification Stop and the release of the idle wake lock. Benchmark using `sh tools/measure-runtime.sh emulator-5580`. Verify a fresh install on an empty target or a preserving update on an existing target, the app UID, the live Docker and Codex checks, Stop and restart. Never use a shell-launched VM or an imported summary as evidence of in-app startup. Keep guest disks and packaged binaries under ignored build directories.

@@ -105,6 +105,7 @@
     <string name="web_sealed">Encrypted relay</string>
     <string name="sealed_lab_required">For the emulator lab, start the local relay and trusted browser site. Install the matching test build with the lab certificate.</string>
     <string name="web_sealed_starting">Connecting to the encrypted relay…</string>
+    <string name="web_hosted_pair">Scan this one-time QR code and open the link in a trusted browser within 2 minutes. Anyone with the code can control the terminal.</string>
     <string name="web_sealed_pair">Scan this one-time QR code. Open the link in a trusted browser on the emulator host within 2 minutes. Anyone with the code can control the terminal.</string>
     <string name="web_sealed_qr">One-time pairing QR code</string>
     <string name="web_sealed_address">Permanent browser address</string>

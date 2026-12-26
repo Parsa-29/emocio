@@ -99,6 +99,7 @@
     <string name="web_sealed">დაშიფრული კავშირი</string>
     <string name="sealed_lab_required">ემულატორზე ტესტისთვის გაუშვი ლოკალური Relay და ბრაუზერის გვერდი. დააყენე შესაბამისი სერტიფიკატით აწყობილი საცდელი APK.</string>
     <string name="web_sealed_starting">მყარდება დაშიფრული კავშირი…</string>
+    <string name="web_hosted_pair">დაასკანერე ერთჯერადი QR-კოდი და 2 წუთში გახსენი ბმული სანდო ბრაუზერში. ამ კოდით ტერმინალის მართვა ნებისმიერს შეუძლია.</string>
     <string name="web_sealed_pair">დაასკანერე ერთჯერადი QR-კოდი. 2 წუთში გახსენი ბმული სანდო ბრაუზერში იმ კომპიუტერზე, სადაც ემულატორი მუშაობს. ამ კოდით ტერმინალის მართვა ნებისმიერს შეუძლია.</string>
     <string name="web_sealed_qr">ერთჯერადი QR-კოდი</string>
     <string name="web_sealed_address">ბრაუზერის მუდმივი მისამართი</string>

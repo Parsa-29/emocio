@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash,randomBytes} from 'node:crypto';
+import {createHash,generateKeyPairSync,randomBytes,sign} from 'node:crypto';
 import {request} from 'node:https';
+import {request as proxyRequest} from 'node:http';
 import {once} from 'node:events';
 import {labTls} from './remote-lab.mjs';
 import {createSealedRelay} from './sealed-relay.mjs';
@@ -40,7 +41,7 @@ async function lab(t) {
     if (res.statusCode===200 && path==='claim') browser=Buffer.concat(chunks).toString();
     return res.statusCode;
   }
-  return {post,client,advance:n=>time+=n};
+  return {post,client,advance:n=>time+=n,server};
 }
 async function read(stream,size) {
   let chunk;
@@ -100,7 +101,9 @@ test('one-time claim, origin, device and tab isolation, opaque forwarding and re
   assert.equal(await post('stream'),403);
 });
 test('pair expiry, tab lease and detached deadline',async t=>{
-  const {post,advance}=await lab(t);
+  const {post,advance,server}=await lab(t);
+  // Lab browser streams have no relay heartbeat. Rely on the authenticated lease.
+  assert.equal(server.timeout,0);
   await post('open',proof);
   advance(120000);
   assert.equal(await post('claim'),410);
@@ -128,4 +131,138 @@ test('Android close and hard deadline invalidate active browser',async t=>{
     assert.equal(await post('alive'),410);
     await ended;
   }
+});
+
+const relayHost='emocio-relay.example.invalid';
+const webOrigin='https://emocio.example.invalid';
+const keys=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
+const spki=key=>key.export({format:'der',type:'spki'}).toString('base64');
+const publicKey=spki(keys.publicKey);
+
+async function hostedRelay(t) {
+  let time=0;
+  const deviceId=token(16),client=token(16);
+  const {server,close}=createSealedRelay({hosted:true,deviceId,publicKey,now:()=>time});
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>{close();server.closeAllConnections()});
+  async function send(op,body='',headers={},method='POST',id=deviceId) {
+    const req=proxyRequest({hostname:'127.0.0.1',port:server.address().port,method,
+      path:op==='healthz'?'/healthz':'/d/'+id+'/'+op,
+      headers:{host:relayHost,'x-forwarded-proto':'https',...headers}});
+    const receive=once(req,'response');
+    if (Array.isArray(body)) {
+      for(const part of body) req.write(part);
+      req.end();
+    } else req.end(body);
+    const [res]=await receive;
+    if (res.statusCode===200 && ['open','stream'].includes(op)) return res;
+    const parts=[];
+    for await (const chunk of res) parts.push(chunk);
+    res.text=Buffer.concat(parts).toString();
+    return res;
+  }
+  function signed(challenge,body=proof,key=keys.privateKey) {
+    const message=['Emocio/open/v1',relayHost,deviceId,challenge,body.toString('base64url')].join('\n');
+    return {'x-device-challenge':challenge,
+      'x-device-signature':sign('sha256',Buffer.from(message),key).toString('base64url')};
+  }
+  return {send,signed,advance:delta=>time+=delta,client};
+}
+
+test('hosted mode requires one canonical device ID and one P-256 SPKI',()=>{
+  const options={hosted:true,deviceId:token(16),publicKey};
+  for(const invalid of [{deviceId:undefined},{deviceId:'bad'},{publicKey:undefined},
+      {publicKey:publicKey+' '},{publicKey:spki(generateKeyPairSync('ec',{namedCurve:'secp384r1'}).publicKey)}]) {
+    assert.throws(()=>createSealedRelay({...options,...invalid}));
+  }
+});
+
+test('hosted relay permits only the pinned route, HTTPS proxy and trusted UI',async t=>{
+  const {send}=await hostedRelay(t);
+  assert.equal((await send('healthz','',{host:'localhost','x-forwarded-proto':'http'},'GET')).statusCode,200);
+  for(const headers of [{host:'localhost'}, {'x-forwarded-proto':'http'}, {'x-forwarded-proto':'https,http'},
+      {origin:webOrigin}]) assert.equal((await send('challenge','',headers)).statusCode,403);
+  assert.equal((await send('challenge','',{},'POST',token(16))).statusCode,403);
+  assert.equal((await send('challenge','x')).statusCode,413);
+  assert.equal((await send('claim','',{origin},'OPTIONS')).statusCode,403);
+  const stale=token(16);
+  assert.equal((await send('stream','',{origin:webOrigin},'OPTIONS',stale)).statusCode,204);
+  const denied=await send('stream','',{origin:webOrigin},'POST',stale);
+  assert.equal(denied.statusCode,403);
+  assert.equal(denied.headers['access-control-allow-origin'],webOrigin);
+  const preflight=await send('stream','',{origin:webOrigin},'OPTIONS');
+  assert.equal(preflight.statusCode,204);
+  assert.equal(preflight.headers['access-control-allow-origin'],webOrigin);
+  assert.equal((await send('open',proof)).statusCode,403);
+  assert.equal((await send('open',proof,{origin:webOrigin})).statusCode,403);
+});
+
+test('hosted signed opening binds the proof, expires in a minute and is single use',async t=>{
+  const {send,signed,advance}=await hostedRelay(t);
+  const challenge=async ()=>(await send('challenge')).text;
+  const first=await challenge();
+  assert.match(first,/^[\w-]{43}$/);
+  const second=await challenge();
+  assert.ok(first!==second);
+  const otherKey=generateKeyPairSync('ec',{namedCurve:'prime256v1'}).privateKey;
+  assert.equal((await send('open',proof,signed(first,proof,otherKey))).statusCode,403);
+  assert.equal((await send('open',randomBytes(32),signed(second))).statusCode,403);
+  const invalid=signed(await challenge());
+  assert.equal((await send('open',proof,{...invalid,'x-device-signature':invalid['x-device-signature']+'='})).statusCode,403);
+  assert.equal((await send('open',proof,invalid)).statusCode,403);
+  const expired=signed(await challenge());
+  advance(60000);
+  assert.equal((await send('open',proof,expired)).statusCode,403);
+  const signedHeaders=signed(await challenge());
+  const device=await send('open',[proof.subarray(0,4),proof.subarray(4)],signedHeaders);
+  assert.equal(device.statusCode,200);
+  assert.equal((await send('close','',{authorization:'Bearer '+device.headers['x-device-token']})).statusCode,204);
+  await packet(device,6,Buffer.of(0));
+  assert.equal((await send('open',proof,signedHeaders)).statusCode,403);
+});
+
+test('hosted proxy bounds chunked bodies and forwards opaque frames with browser keepalives',
+    {timeout:5000},async t=>{
+  const {send,signed,client,advance}=await hostedRelay(t);
+  const signedHeaders=signed((await send('challenge')).text);
+  const device=await send('open',proof,signedHeaders);
+  const browser={origin:webOrigin,'x-client-id':client,authorization:'Bearer '+ticket.toString('base64url')};
+  const claim=await send('claim','',browser);
+  assert.equal(claim.statusCode,200);
+  browser.authorization='Bearer '+claim.text;
+  const stream=await send('stream','',browser);
+  assert.equal(stream.statusCode,200);
+  for(const response of [device,stream]) {
+    assert.match(response.headers['cache-control'],/no-transform/);
+    assert.equal(response.headers['x-accel-buffering'],'no');
+  }
+  await packet(device,4,Buffer.from(client,'base64url'));
+  const bytes=randomBytes(16413);
+  assert.equal((await send('send',[bytes,Buffer.of(0)],browser)).statusCode,413);
+  assert.equal((await send('send',[bytes],browser)).statusCode,204);
+  await packet(device,8,bytes);
+  advance(15000);
+  assert.equal((await send('alive','',browser)).statusCode,204);
+  await packet(stream,5,Buffer.of(0));
+  const newer={...browser,'x-client-id':token(16)};
+  assert.equal((await send('detach','',newer)).statusCode,409);
+  assert.equal((await send('detach','',browser)).statusCode,204);
+  await packet(device,4,Buffer.of(0));
+  const next=await send('stream','',newer);
+  assert.equal(next.statusCode,200);
+  await packet(device,4,Buffer.from(newer['x-client-id'],'base64url'));
+  assert.equal((await send('detach','',browser)).statusCode,409);
+  assert.equal((await send('alive','',newer)).statusCode,204);
+  browser['x-client-id']=newer['x-client-id'];
+  assert.equal((await send('stop','',browser)).statusCode,204);
+  await packet(device,6,Buffer.of(0));
+});
+
+test('hosted challenges are bounded and recover on expiry',async t=>{
+  const {send,advance}=await hostedRelay(t);
+  for(let i=0;i<64;i++) assert.equal((await send('challenge')).statusCode,200);
+  assert.equal((await send('challenge')).statusCode,429);
+  advance(60000);
+  assert.equal((await send('challenge')).statusCode,200);
 });

@@ -81,6 +81,13 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (resources.getBoolean(R.bool.hosted_relay)) {
+            val app = applicationContext
+            worker.execute {
+                // Provision locally, without connecting. StartSealed retries and reports an unavailable key.
+                if (LocalRuntime.available(app)) runCatching { HostedRelay.prepare(app.noBackupFilesDir) }
+            }
+        }
         scroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
             isFillViewport = true
@@ -524,7 +531,8 @@ class MainActivity : Activity() {
         private fun showSealed(address: String) {
             val hint = when (browser) {
                 BrowserStatus.STARTING -> R.string.web_sealed_starting
-                BrowserStatus.PAIR -> R.string.web_sealed_pair
+                BrowserStatus.PAIR -> if (resources.getBoolean(R.bool.hosted_relay))
+                    R.string.web_hosted_pair else R.string.web_sealed_pair
                 BrowserStatus.CONNECTED -> R.string.web_sealed_connected
                 BrowserStatus.RECONNECT -> R.string.web_sealed_reconnect
                 BrowserStatus.FAILED -> R.string.web_failed
@@ -674,7 +682,7 @@ class MainActivity : Activity() {
                                 LocalRuntime.startBrowser(applicationContext)
                             }
                             body.action(R.string.web_sealed, 8, primary = false) {
-                                if (resources.getBoolean(R.bool.sealed_lab)) {
+                                if (resources.getBoolean(R.bool.sealed_lab) || resources.getBoolean(R.bool.hosted_relay)) {
                                     LocalRuntime.startSealed(applicationContext)
                                 } else {
                                     AlertDialog.Builder(this@MainActivity).setTitle(R.string.web_sealed)
