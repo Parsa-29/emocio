@@ -45,7 +45,7 @@ mount -t tmpfs -o nosuid,nodev tmpfs run
 mkdir -m 700 run/claude
 cd /
 stage=terminal
-# Keep the relay policy private to this guest. No account control channel.
+# Keep the relay policy private to this guest. The credential port is separate from the PTY.
 python3 -B -S -c 'import sys; sys.path.insert(0, "/opt"); import tunnel, terminal; tunnel.ALLOWED = tunnel.TERMINAL; terminal.main()'
 stage=terminal-shutdown
 # Close only remaining jobs rooted in this terminal before unmounting.

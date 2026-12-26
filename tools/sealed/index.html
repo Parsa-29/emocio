@@ -19,7 +19,7 @@
       <div class="brand"><span aria-hidden="true">&gt;_</span> Emocio · Encrypted Terminal</div>
       <h2 id="pair-title">Pair this browser</h2>
       <p id="pair-info">Anyone with the link can take control of your Linux terminal. Keep it private.</p>
-      <p id="remote-help">Scan the QR code or paste the full link from Android within 2 minutes. Access lasts up to 8 hours. If disconnected, reconnect in this tab within 15 minutes.</p>
+      <p id="remote-help">Scan the QR code or paste the full link from Android within 2 minutes. Access lasts up to 8 hours. On a private device, choose Remember browser after connecting to reopen this address within 15 minutes of disconnecting.</p>
       <label for="pin">One-time pairing link</label>
       <input id="pin" type="password" autocomplete="off" autofocus required
              autocapitalize="none" spellcheck="false" aria-describedby="pair-error">
@@ -34,6 +34,7 @@
     </svg>Emocio <span id="mode">Encrypted Terminal</span></h1>
     <div id="status" role="status">Offline</div>
     <div class="actions">
+      <button id="remember" title="Only on a private device. Anyone using this browser profile can reconnect to this session." disabled>Remember browser</button>
       <button id="reconnect" disabled>Reconnect</button>
       <button id="stop" title="Revoke browser access" disabled>Stop remote access</button>
     </div>

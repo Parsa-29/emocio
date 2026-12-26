@@ -4,6 +4,8 @@ Emocio boots an ARM64 Linux guest from an Android debug APK. The private workspa
 
 ## Linux terminal
 
+Two independent settings are off by default. [Remember Claude login](docs/linux-terminal.md#remember-claude-login) restores a login across clean Linux stops. [Remember browser](docs/sealed-relay.md#return-after-quitting-chrome) lets a trusted Chrome profile reconnect to a running session without another QR. This browser change is local until the trusted web UI is explicitly deployed.
+
 Use **Start Linux terminal** on the debug emulator to boot a separate persistent Alpine shell with an interactive PTY. Open the terminal and run `apk add --no-cache jq` or `setup-claude`. Run `claude` to begin interactive setup. Stop the current VM before switching to the Codex workflow. See [terminal setup, supported network destinations and shutdown](docs/linux-terminal.md).
 
 For the Android-hosted server tap **Enable Web Terminal**, open `http://127.0.0.1:18787/` in the Android browser and enter the one-time code. A separate Mac-only option **Connect Mac via ADB** supports the old [launcher](tools/web-terminal.command). See the [connection, screen-off and revocation guide](docs/web-terminal.md).

@@ -16,6 +16,8 @@ For the [sealed relay](docs/sealed-relay.md), run `node --test tools/*.test.mjs 
 
 For the separately approved [hosted pilot](docs/hosted-relay.md), use `-PhostedRelay` and Emocio_API_36 only. Keep lab trust out of hosted builds. Run the sealed tests, compare served assets, and exercise pairing, screen off, reload and Stop on an approved deployment. Require approval for future deploys, DNS edits and enrollment changes.
 
+For Claude persistence test only synthetic fixtures on the private virtio port and in isolated Android tests. Never print or export the live credential. Require a clean final checkpoint before restore. For browser persistence test full Chrome exit with a disposable non-incognito lab profile, rejected access in a second profile and Stop. Keep these tests local and separate from hosted deployment.
+
 For the optional ARM64 emulator lab, run `python3 -B -m unittest discover -s lab/linux` and follow [lab/linux/README.md](lab/linux/README.md) on Emocio_API_36 only. Keep the guest offline. A Codex handshake alone does not verify a model turn.
 
 For the one-tap flow use the debug APK on the ARM64 Emocio_API_36 emulator. Use the unexported debug foreground service, test Home, screen off, notification Stop and the release of the idle wake lock. Benchmark using `sh tools/measure-runtime.sh emulator-5580`. Verify a fresh install on an empty target or a preserving update on an existing target, the app UID, the live Docker and Codex checks, Stop and restart. Never use a shell-launched VM or an imported summary as evidence of in-app startup. Keep guest disks and packaged binaries under ignored build directories.

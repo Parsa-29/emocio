@@ -24,7 +24,7 @@ object LocalRuntime {
     private val worker = Executors.newSingleThreadExecutor()
     private var current: Session? = null
     private val listeners = mutableSetOf<(LocalState) -> Unit>()
-    var state = LocalState(LocalPhase.IDLE)
+    @Volatile var state = LocalState(LocalPhase.IDLE)
         private set
 
     fun available(context: Context): Boolean =
@@ -45,7 +45,8 @@ object LocalRuntime {
     }
 
     fun start(context: Context, terminal: Boolean = false) {
-        if (current != null || !available(context)) return
+        if (current != null || state.serviceActive || !available(context)) return
+        publish(LocalState(LocalPhase.INSTALLING, terminal = terminal))
         try {
             context.startForegroundService(Intent(context, RuntimeService::class.java)
                 .setAction(if (terminal) RuntimeService.TERMINAL else RuntimeService.START))
@@ -58,6 +59,10 @@ object LocalRuntime {
 
     internal fun startSession(context: Context, terminal: Boolean = false) {
         if (current != null || !available(context)) return
+        if (state.phase == LocalPhase.STOPPING) {
+            publish(LocalState(LocalPhase.STOPPED, terminal = terminal))
+            return
+        }
         val session = Session(context.applicationContext, terminal)
         TerminalIO.bind(session.pty)
         current = session
@@ -243,7 +248,11 @@ object LocalRuntime {
 
     fun stop() {
         pendingSealed = null
-        val session = current ?: return
+        val session = current
+        if (session == null) {
+            if (state.phase == LocalPhase.INSTALLING) publish(state.copy(phase = LocalPhase.STOPPING))
+            return
+        }
         web = null
         TerminalIO.disableWeb()
         publish(LocalState(LocalPhase.STOPPING, terminal = state.terminal))
@@ -287,6 +296,7 @@ private class Session(context: Context, private val terminal: Boolean) {
     }
 
     private val tunnel = CodexTunnel(File(root, "net.sock"), terminal)
+    private val claude = if (terminal) ClaudeConnection(context, File(root, "auth.sock")) else null
     val pty = if (terminal) TerminalConnection(File(root, "pty.sock")) {
         // A failing transport still needs a clean unmount.
         Handler(Looper.getMainLooper()).post { if (child?.isAlive == true && !cancelled) stop() }
@@ -337,10 +347,14 @@ private class Session(context: Context, private val terminal: Boolean) {
             report(LocalState(LocalPhase.BOOTING))
             val fixture = assets.open("shipping.py").bufferedReader().use { it.readText() }
             Files.deleteIfExists(File(root, "net.sock").toPath())
-            if (terminal) Files.deleteIfExists(File(root, "pty.sock").toPath())
+            if (terminal) {
+                Files.deleteIfExists(File(root, "pty.sock").toPath())
+                Files.deleteIfExists(File(root, "auth.sock").toPath())
+            }
             val process = launch()
             child = process
             tunnel.start()
+            claude?.start()
             pty?.start()
             val events = GuestEvents(terminal)
             deadline = SystemClock.uptimeMillis() + 480_000
@@ -393,6 +407,7 @@ private class Session(context: Context, private val terminal: Boolean) {
         } finally {
             timer.shutdownNow()
             commands.shutdownNow()
+            claude?.close()
             pty?.close()
             tunnel.close()
             child?.let {
@@ -437,7 +452,9 @@ private class Session(context: Context, private val terminal: Boolean) {
             "-device", "virtserialport,chardev=tunnel,name=ac.net,nr=1"
         ) + if (terminal) listOf(
             "-chardev", "socket,id=pty,path=pty.sock,server=on,wait=off",
-            "-device", "virtserialport,chardev=pty,name=ac.pty,nr=2"
+            "-device", "virtserialport,chardev=pty,name=ac.pty,nr=2",
+            "-chardev", "socket,id=claude,path=auth.sock,server=on,wait=off",
+            "-device", "virtserialport,chardev=claude,name=ac.auth,nr=3"
         ) else emptyList()
         return ProcessBuilder(cmd).directory(root).redirectErrorStream(true).apply {
             environment().apply {

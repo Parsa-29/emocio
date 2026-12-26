@@ -81,7 +81,7 @@ async function until(predicate) {
 }
 
 function page({ href = link, storage = new Map(), streamStatus = [], sendStatus = [], claim = token,
-                target = relay, loading = false } = {}) {
+                target = relay, loading = false, indexedDB } = {}) {
   const r = [], elements = {}, intervals = new Map(), timeouts = new Map();
   const el = name => elements[name] ??= { dataset: {}, addEventListener() {}, focus() {},
     close() { this.open = false; }, showModal() { this.open = true; } };
@@ -99,7 +99,7 @@ function page({ href = link, storage = new Map(), streamStatus = [], sendStatus 
     },
   };
   const context = {
-    ...primitives, URL, AbortController, AbortSignal,
+    ...primitives, URL, AbortController, AbortSignal, indexedDB,
     setTimeout(fn, ms) {
       if (ms === 900) return setTimeout(fn, 1);
       timeouts.set(fn, ms);
@@ -139,6 +139,151 @@ function page({ href = link, storage = new Map(), streamStatus = [], sendStatus 
   load('client.js', context);
   return p;
 }
+
+// Separate pages share only this store. Clone keys and buffers as IndexedDB does.
+function database() {
+  const records = new Map();
+  return { records, open() {
+    const open = {};
+    queueMicrotask(() => {
+      open.result = { close() {}, transaction() {
+        const tx = { objectStore: () => ({
+          get(id) {
+            const req = {};
+            queueMicrotask(() => {
+              req.result = structuredClone(records.get(id));
+              req.onsuccess();
+              tx.oncomplete();
+            });
+            return req;
+          },
+          put(value, id) { records.set(id, structuredClone(value)); },
+          delete(id) { records.delete(id); },
+        }) };
+        return tx;
+      } };
+      open.onsuccess();
+    });
+    return open;
+  } };
+}
+
+async function remembered(indexedDB = database()) {
+  const p = page({ indexedDB });
+  await p.prove();
+  assert.equal(p.el('remember').disabled, true);
+  p.stream.enqueue(p.output(0, 0));
+  await until(() => p.sends().length === 2);
+  assert.equal(indexedDB.records.size, 0);
+  await p.el('remember').onclick();
+  assert.equal(p.el('remember').textContent, 'Forget browser');
+  return { p, indexedDB };
+}
+
+test('remember is opt-in and a fresh browser page waits for Reconnect, then verifies Android', async () => {
+  const { p, indexedDB } = await remembered();
+  const record = indexedDB.records.get(id);
+  assert.equal(record.key.extractable, false);
+  await assert.rejects(webcrypto.subtle.exportKey('raw', record.key));
+  const saved = JSON.stringify([record, ...p.storage.values()]);
+  for (const credential of [ticket, token, secret.toString('base64url')]) assert.ok(!saved.includes(credential));
+  p.hide();
+  const q = page({ href: url, indexedDB });
+  await until(() => q.el('status').textContent === 'Saved session');
+  assert.equal(q.r.length, 0);
+  q.el('reconnect').onclick();
+  await q.prove();
+  assert.notEqual(q.client(), p.client());
+  assert.equal(q.r[0].url, relay + '/stream');
+  assert.equal(q.r[0].headers.Authorization, 'Bearer ' + token);
+  assert.equal(q.el('keys').disabled, true);
+  q.stream.enqueue(q.output(0, 0));
+  await until(() => q.sends().length === 2);
+  await q.el('stop').onclick();
+  await until(() => !indexedDB.records.size);
+  assert.equal(q.storage.size, 0);
+  assert.equal(q.el('remember').disabled, true);
+  assert.equal(q.el('remember').textContent, 'Remember browser');
+});
+
+test('a fresh QR replaces an idle bookmark without remembering a new session by default', async () => {
+  const { p, indexedDB } = await remembered();
+  p.hide();
+  const q = page({ href: url, indexedDB });
+  await until(() => q.el('status').textContent === 'Saved session');
+  q.navigate(link);
+  assert.equal(q.href, url);
+  await q.prove();
+  q.stream.enqueue(q.output(0, 0));
+  await until(() => q.sends().length === 2);
+  assert.equal(q.r[0].url, relay + '/claim');
+  assert.equal(indexedDB.records.size, 0);
+  assert.equal(q.el('remember').textContent, 'Remember browser');
+});
+
+test('remembered reload, local forget, rejected token and expiry clear the right credentials', async () => {
+  for (const mode of ['forget', 'expired', 'revoked', 'tampered']) {
+    const { p, indexedDB } = await remembered();
+    p.hide();
+    await wait(1);
+    if (mode === 'expired') indexedDB.records.get(id).expires = Date.now() - 1;
+    if (mode === 'tampered') indexedDB.records.get(id).ciphertext = new ArrayBuffer(4);
+    const q = page({ href: url, indexedDB, storage: mode === 'revoked' ? p.storage : new Map(), streamStatus: [410] });
+    if (mode === 'forget' || mode === 'tampered') {
+      await until(() => q.el('status').textContent === 'Saved session');
+      if (mode === 'forget') await q.el('remember').onclick();
+      else q.el('reconnect').onclick();
+    }
+    await until(() => q.el('pairing').open && !indexedDB.records.size);
+    assert.equal(q.r.length, mode === 'revoked' ? 1 : 0);
+    assert.equal(q.storage.size, 0);
+  }
+});
+
+test('forget in a connected tab prevents a waiting bookmark from using a stale copy', async () => {
+  const { p, indexedDB } = await remembered();
+  const other = page({ href: url, indexedDB });
+  await until(() => other.el('status').textContent === 'Saved session');
+  await p.el('remember').onclick();
+  assert.equal(p.el('status').textContent, 'Connected');
+  assert.equal(indexedDB.records.size, 0);
+  other.el('reconnect').onclick();
+  await until(() => other.el('pairing').open);
+  assert.equal(other.r.length, 0);
+});
+
+test('a waiting bookmark cannot expire a refreshed record or open it on another origin', async () => {
+  const { p, indexedDB } = await remembered();
+  const other = page({ href: url, indexedDB });
+  await until(() => other.el('status').textContent === 'Saved session');
+  const original = indexedDB.records.get(id).expires;
+  const [beat] = p.intervals.keys();
+  beat();
+  await until(() => indexedDB.records.get(id).expires > original);
+  const [expire] = other.timeouts.keys();
+  expire();
+  await wait(1);
+  assert.equal(indexedDB.records.size, 1);
+  const wrong = page({ href: url.replace(origin, hostedUI), indexedDB, target: hostedRelay });
+  await until(() => wrong.el('status').textContent === 'Saved session');
+  wrong.el('reconnect').onclick();
+  await until(() => wrong.el('pairing').open);
+  assert.equal(wrong.r.length, 0);
+});
+
+test('blocked storage keeps the current tab usable without retrying a persistent write', async () => {
+  const indexedDB = { open() { throw new Error(); } };
+  const p = page({ indexedDB });
+  await p.prove();
+  p.stream.enqueue(p.output(0, 0));
+  await until(() => p.sends().length === 2);
+  await p.el('remember').onclick();
+  assert.equal(p.el('status').textContent, 'Connected');
+  assert.match(p.el('hint').textContent, /could not save/i);
+  const reload = page({ href: url, storage: p.storage, indexedDB });
+  await reload.prove();
+  assert.equal(reload.r[0].url, relay + '/stream');
+});
 
 test('hosted client strips credentials before assets are ready and uses only the hosted relay', async () => {
   const p = page({ href: link.replace(origin, hostedUI), target: hostedRelay, loading: true });

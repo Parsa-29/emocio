@@ -30,7 +30,7 @@
     <string name="local_container">Container test passed</string>
     <string name="local_signed_out">Signed out</string>
     <string name="local_no_job">Keep the app open during startup.</string>
-    <string name="local_caution">Your project stays on this emulator. Stopping Linux ends the login session.</string>
+    <string name="local_caution">Your project stays on this emulator. Stopping Linux signs you out of Codex.</string>
     <string name="virtual">Emulator</string>
     <string name="device">Android device</string>
     <string name="device_title">Device report</string>
@@ -133,5 +133,17 @@
     <string name="shell_open">Open terminal</string>
     <string name="shell_ready">Alpine terminal is ready</string>
     <string name="shell_details">Separate Linux disk · 1.1 GiB. Packages and files persist. Run setup-claude to install Claude Code. Stop Linux to switch modes.</string>
+    <string name="claude_off">Remember Claude login · Off</string>
+    <string name="claude_empty">Remember Claude login · On</string>
+    <string name="claude_saved">Claude login saved · Manage</string>
+    <string name="claude_error">Claude login error · Manage</string>
+    <string name="claude_pending">Checking Claude login…</string>
+    <string name="claude_failed">Could not change the Claude login setting. Try again.</string>
+    <string name="claude_enable_title">Remember your Claude login?</string>
+    <string name="claude_warning">Sign in to Claude Code in the terminal. Emocio encrypts your login between restarts with a key from Android Keystore.\n\nWhile the terminal runs, the root shell and any paired browser can access your login and use your account. Only run trusted commands and pair trusted browsers.</string>
+    <string name="claude_enable">Remember</string>
+    <string name="claude_delete_title">Forget Claude login?</string>
+    <string name="claude_forget">This turns off automatic sign-in and deletes any saved Claude login on this emulator. You will need to sign in again.</string>
+    <string name="claude_delete">Turn off and delete</string>
     <string name="shell_storage">Allow 2.7 GiB after installing the APK, or 1.4 GiB if the base image is already current. Existing disks are preserved.</string>
 </resources>

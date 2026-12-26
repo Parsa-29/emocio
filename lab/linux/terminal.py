@@ -1,5 +1,5 @@
 """Interactive PTY for the dedicated terminal VM. Never print terminal data."""
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 import errno
 import os
 import select
@@ -9,6 +9,8 @@ import struct
 import termios
 import time
 import tty
+
+import claude_sync
 
 
 HEADER = struct.Struct("!BI")
@@ -21,6 +23,7 @@ def environment(proxy):
     return {
         "HOME": "/root", "USER": "root", "LOGNAME": "root", "SHELL": "/bin/ash",
         "LANG": "C.UTF-8", "TERM": "xterm-256color", "HISTFILE": "/dev/null",
+        "CLAUDE_CONFIG_DIR": "/run/claude",
         "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
         "HTTPS_PROXY": proxy, "https_proxy": proxy, "HTTP_PROXY": proxy, "http_proxy": proxy,
         "NO_PROXY": "127.0.0.1,localhost,::1", "no_proxy": "127.0.0.1,localhost,::1",
@@ -155,13 +158,14 @@ def login(channel):
 def run(serial, port):
     import tunnel
     parent, child = socket.socketpair()
-    with parent, child:
+    with parent, child, ExitStack() as cleanup:
         pid, master = os.forkpty()
         if pid == 0:
             parent.close()
             login(child)
         child.close()
         try:
+            claude_sync.start(cleanup)
             parent.sendall(tunnel.start().encode("ascii") + b"\n")
             if parent.recv(1):
                 raise RuntimeError("terminal login failed")

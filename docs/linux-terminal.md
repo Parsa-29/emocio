@@ -9,6 +9,15 @@ The debug app has two mutually exclusive modes. **Start Linux** keeps the existi
 3. Run `setup-claude` to add Anthropic's stable Alpine repository, install Bash, Git, curl and Claude Code, and print the installed version. Run `claude` inside a trusted project. Use your own account in the official sign-in flow. Never paste credentials into chat. The default Claude configuration directory is on a temporary filesystem and disappears when this VM stops.
 4. **Copy** displays selectable text, including wrapped links. **Paste** asks before submitting control characters. Use the lower keyboard row for arrows, Tab, Esc and Ctrl+C. Back leaves the session running. **Stop** ends shell jobs and unmounts the terminal disk. Use it after commands finish. An Android force-stop, storage exhaustion or emulator crash may lose unsynced writes.
 
+## Remember Claude login
+
+1. With Linux stopped, choose **Remember Claude login · Off** and confirm **Remember**. Start the Linux terminal and run `claude auth login`. Complete sign-in privately. Do not paste codes into chat.
+2. Use **Stop** and wait for shutdown. Look for **Claude login saved · Manage**. Restart Linux and verify with `claude auth status --json 2>/dev/null | jq .loggedIn`. A saved record is not proof that the provider still accepts the account.
+3. Use `claude auth logout` to sign out in the guest, then stop normally. To disable remembering, use **Manage** or **Remember Claude login · On**, then **Turn off and delete**. This deletes the local key and data. Account-level revocation is separate.
+4. After an interrupted sync or an unreadable record, delete it from **Claude login error · Manage**, re-enable and sign in again. A force-stop or crash can require reauthentication.
+
+The Linux configuration stays on tmpfs. Only the OAuth login from `$CLAUDE_CONFIG_DIR/.credentials.json` is eligible, via the private terminal-only virtio channel. No CLAUDE_CONFIG_DIR backups, shell output or login codes are copied. Android keeps the encrypted record in no-backup storage and its AES-GCM key in Android Keystore. A pending record cannot be restored before the guest's final sync. Android never sends the record over the Web Terminal. A root shell, trusted browser user, or program in the guest can still read an active login. Use only a trusted debug emulator. The Codex workspace is separate.
+
 ## Boundaries
 
 The shell is root inside a dedicated VM. It can modify or delete all of its own files. Run only trusted commands and packages. Do not use the debug device for production secrets. The app stores the terminal image privately under no-backup storage. Clearing Android app data or uninstalling removes both volumes. The service survives ordinary Activity changes. Long unattended or suspended execution is not guaranteed.

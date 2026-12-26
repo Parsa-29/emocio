@@ -33,9 +33,11 @@
   const screen = byId('screen');
   const keys = byId('keys');
   const reconnect = byId('reconnect');
+  const remember = byId('remember');
   const stop = byId('stop');
   const status = byId('status');
-  let active, access;
+  const encoder = new TextEncoder();
+  let active, access, saving = false, expiryTimer;
 
   function parseLink(text) {
     if (!text.startsWith(ui)) throw new ProtocolError();
@@ -50,27 +52,117 @@
 
   const storageKey = id => 'emocio.sealed.' + id;
 
-  function restore() {
+  // Compare the saved session inside the transaction. An old tab must never
+  // refresh or delete credentials saved by a later pairing of the same device.
+  function withRecord(id, operation) {
+    return new Promise((resolve, reject) => {
+      const open = indexedDB.open('emocio.sealed', 1);
+      open.onupgradeneeded = () => open.result.createObjectStore('sessions');
+      let blocked = false;
+      open.onerror = open.onblocked = () => { blocked = true; reject(new Error()); };
+      open.onsuccess = () => {
+        const db = open.result;
+        if (blocked) return db.close();
+        try {
+          const tx = db.transaction('sessions', 'readwrite');
+          const store = tx.objectStore('sessions');
+          const req = store.get(id);
+          let result;
+          req.onsuccess = () => { result = operation(store, req.result); };
+          tx.oncomplete = () => resolve(result);
+          tx.onabort = () => reject(new Error());
+        } catch (error) { reject(error); }
+        finally { db.close(); }
+      };
+    });
+  }
+
+  const windowMs = 15 * 60000;
+  const context = id => encoder.encode('Emocio/browser/v1/' + ui + '/d/' + id);
+  function erase({ id, saved }, expiredOnly = false) {
+    return withRecord(id, (store, record) => {
+      if (record && record.saved === saved && (!expiredOnly || record.expires <= Date.now())) store.delete(id);
+    });
+  }
+
+  function refreshSaved() {
+    if (!access?.saved) return;
+    const { id, saved } = access;
+    const expires = access.expires = Date.now() + windowMs;
+    withRecord(id, (store, record) => {
+      if (record?.saved === saved) store.put({ ...record, expires }, id);
+    }).catch(() => {});
+  }
+
+  function writeTab() {
+    try {
+      const value = access.saved ? { saved: access.saved } : access;
+      sessionStorage.setItem(storageKey(access.id), JSON.stringify(value));
+    } catch { /* Memory only. */ }
+  }
+
+  function restoreTab() {
     const id = location.pathname.slice(3);
     decode(id, 16);
     if (location.pathname !== '/d/' + id || location.search) throw new ProtocolError();
-    const { token, key } = JSON.parse(sessionStorage.getItem(storageKey(id)) || '{}');
+    let tab;
+    try { tab = JSON.parse(sessionStorage.getItem(storageKey(id))); } catch { /* Storage unavailable. */ }
+    if (!tab?.token) return { id, marker: tab?.saved };
+    const { token, key } = tab;
     decode(token, 32);
     decode(key, 32);
     return { id, token, key };
   }
 
-  function forget() {
+  function restoreSaved(id) {
+    return withRecord(id, (store, record) => {
+      if (!record) return;
+      const { saved, expires } = record;
+      if (typeof saved !== 'string' || !Number.isSafeInteger(expires) ||
+          expires <= Date.now() || expires > Date.now() + windowMs) {
+        store.delete(id);
+        return;
+      }
+      return { id, saved, expires };
+    });
+  }
+
+  // A bookmark holds only a reference. Re-read on click in case a different
+  // tab has forgotten this browser or paired a different session since load.
+  async function unlock({ id, saved }) {
+    const record = await withRecord(id, (_, value) => value);
+    if (record?.saved !== saved || record.expires <= Date.now() || record.key?.extractable !== false)
+      throw new ProtocolError();
+    const bytes = await crypto.subtle.decrypt({
+      name: 'AES-GCM', iv: decode(saved, 12), additionalData: context(id),
+    }, record.key, record.ciphertext);
+    if (bytes.byteLength !== 64) throw new ProtocolError();
+    return { token: encode(new Uint8Array(bytes, 0, 32)), key: encode(new Uint8Array(bytes, 32)) };
+  }
+
+  function forget(expiredOnly = false) {
+    clearTimeout(expiryTimer);
+    if (access?.saved) erase(access, expiredOnly).catch(() => {});
     try { sessionStorage.removeItem(storageKey(access.id)); } catch { /* Storage unavailable. */ }
     access = null;
   }
 
+  let bookmark = false;
   try {
-    access = initialLink ? parseLink(initialLink) : restore();
+    if (!initialLink) {
+      const tab = restoreTab();
+      access = tab.token ? tab : globalThis.indexedDB && await restoreSaved(tab.id).catch(() => null);
+      bookmark = access?.saved && tab.marker !== access.saved;
+    }
+    // A new QR can arrive while IndexedDB opens. It always takes priority.
+    if (initialLink) {
+      access = null;
+      bookmark = false;
+      access = parseLink(initialLink);
+    }
   } catch { /* Prompt for a fresh link. */ }
   initialLink = null;
 
-  const encoder = new TextEncoder();
   const term = new Terminal({
     fontFamily: 'Menlo, Consolas, monospace', fontSize: 14, lineHeight: 1.2,
     cursorBlink: true, scrollback: 3000, logLevel: 'off',
@@ -92,9 +184,62 @@
     status.dataset.live = String(live);
     byId('hint').textContent = message;
     screen.inert = keys.disabled = !live;
-    reconnect.disabled = !access?.token || !!active || label === 'Stopping';
+    reconnect.disabled = !(access?.token || access?.saved) || !!active || label === 'Stopping';
     stop.disabled = !live;
+    const saved = !!access?.saved;
+    remember.disabled = saving || (!live && (!saved || reconnect.disabled));
+    remember.dataset.saved = String(saved);
+    remember.textContent = saved ? 'Forget browser' : 'Remember browser';
+    clearTimeout(expiryTimer);
+    if (saved && !reconnect.disabled) {
+      expiryTimer = setTimeout(() => {
+        forget(true);
+        prompt('Reconnect window expired. Start a new session on Android.');
+      }, Math.max(0, access.expires - Date.now()));
+    }
   }
+
+  remember.onclick = async () => {
+    if (remember.disabled || !access) return;
+    const current = access;
+    const { id, token, key, saved } = current;
+    saving = remember.disabled = true;
+    try {
+      if (saved) {
+        await erase(current);
+        if (current !== access) return;
+        delete current.saved;
+        delete current.expires;
+        if (!active) {
+          forget();
+          return prompt();
+        }
+        writeTab();
+        byId('hint').textContent = 'Browser forgotten. Only this tab can reconnect.';
+      } else {
+        const wrappingKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const bytes = new Uint8Array(64);
+        bytes.set(decode(token, 32));
+        bytes.set(decode(key, 32), 32);
+        const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: context(id) }, wrappingKey, bytes);
+        const record = { key: wrappingKey, saved: encode(iv), ciphertext, expires: Date.now() + windowMs };
+        if (current !== access || !active) return;
+        await withRecord(id, store => store.put(record, id));
+        if (current !== access || !active) return await erase({ id, saved: record.saved });
+        current.saved = record.saved;
+        current.expires = record.expires;
+        writeTab();
+        byId('hint').textContent = 'Bookmark this address. Anyone using this browser profile can reconnect within 15 minutes of disconnecting.';
+      }
+    } catch {
+      if (current === access) byId('hint').textContent = saved ?
+        'Could not forget this browser. Stop access on Android.' : 'Could not save this session. Keep this tab open.';
+    } finally {
+      saving = false;
+      show(status.textContent, byId('hint').textContent);
+    }
+  };
 
   function prompt(message = '') {
     show('Offline', 'Pair this tab with Android.');
@@ -119,7 +264,7 @@
     } else if (error.status === 409) {
       show('In use', 'Close the other tab and reconnect.');
     } else {
-      show('Offline', 'Reconnect in this tab within 15 minutes. Check the last command before typing again.');
+      show('Offline', 'Reconnect within 15 minutes. Check the last command before typing again.');
     }
   }
 
@@ -151,7 +296,13 @@
     }
     decode(token, 32);
     access = { id: access.id, key: access.key, token };
-    try { sessionStorage.setItem(storageKey(access.id), JSON.stringify(access)); } catch { /* Memory only. */ }
+    writeTab();
+    // A successful one-time claim means any earlier session has ended.
+    // Never carry its opt-in forward to this new pairing.
+    const { id } = access;
+    withRecord(id, (store, record) => {
+      if (record && active === session) store.delete(id);
+    }).catch(() => {});
   }
 
   // Read only the declared, bounded record even if a transport chunk contains several frames.
@@ -235,9 +386,15 @@
   new ResizeObserver(() => fit.fit()).observe(screen);
 
   function ready(session) {
+    if (access.saved) {
+      refreshSaved();
+      writeTab();
+    }
     show('Connected', 'End-to-end encrypted. Check the prompt before pressing Enter.');
     const timer = setInterval(() => {
-      if (active === session) post(session, '/alive').catch(error => disconnect(session, error));
+      if (active === session) post(session, '/alive').then(() => {
+        if (active === session) refreshSaved();
+      }).catch(error => disconnect(session, error));
     }, 30000);
     session.signal.addEventListener('abort', () => clearInterval(timer), { once: true });
     resize();
@@ -248,6 +405,7 @@
   // Release only our own attachment. Preserve the tab's session for the next page.
   addEventListener('pagehide', () => {
     if (!active || !access?.token) return;
+    if (!keys.disabled) refreshSaved();
     post(active, '/detach').catch(() => {});
     disconnect(active, new Error());
   });
@@ -257,12 +415,23 @@
 
   async function connect() {
     if (active || !access) return;
+    if (access.saved && access.expires <= Date.now()) {
+      forget(true);
+      return prompt('Reconnect window expired. Start a new session on Android.');
+    }
     const session = active = new AbortController();
     session.client = crypto.getRandomValues(new Uint8Array(16));
     session.queue = Promise.resolve();
     show('Connecting', 'Verifying Android…');
     term.reset();
     try {
+      if (access.saved) {
+        let credentials;
+        try { credentials = await unlock(access); }
+        catch { throw new ProtocolError(); }
+        if (active !== session) return;
+        Object.assign(access, credentials);
+      }
       if (access.ticket) await claim(session);
       const deadline = setTimeout(() => disconnect(session, new Error()), 30000);
       session.signal.addEventListener('abort', () => clearTimeout(deadline), { once: true });
@@ -310,16 +479,17 @@
     if (!session || stop.disabled) return;
     active = null;
     show('Stopping', 'Closing remote access…');
+    let stopped = false;
     try {
       await post(session, '/stop');
-      show('Stopped', 'Confirm access has ended on Android. Reload to pair this device again.');
-    } catch {
-      show('Offline', 'Could not confirm shutdown. Stop access on Android.');
-    } finally {
+      stopped = true;
+    } catch { /* Still clear this browser's credentials. */ }
+    finally {
       session.abort();
       forget();
       term.reset();
-      reconnect.disabled = true;
+      if (stopped) show('Stopped', 'Confirm access has ended on Android. Reload to pair this device again.');
+      else show('Offline', 'Could not confirm shutdown. Stop access on Android.');
     }
   };
   pairing.oncancel = event => event.preventDefault();
@@ -344,7 +514,7 @@
     }
   };
   onLink = text => {
-    if (active || !pairing.open) return;
+    if (active || (!pairing.open && status.textContent !== 'Saved session')) return;
     try {
       access = parseLink(text);
       pin.value = '';
@@ -354,6 +524,7 @@
       byId('pair-error').textContent = 'Invalid pairing link.';
     }
   };
-  if (access) connect();
+  if (bookmark) show('Saved session', 'Select Reconnect to verify Android and resume this session.');
+  else if (access) connect();
   else prompt();
 })();

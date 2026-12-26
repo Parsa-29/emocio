@@ -30,7 +30,7 @@
     <string name="local_container">კონტეინერი გაეშვა</string>
     <string name="local_signed_out">ანგარიშის გარეშე</string>
     <string name="local_no_job">გაშვებამდე აპი ღია დატოვე.</string>
-    <string name="local_caution">პროექტი ემულატორზე დარჩება. Linux-ის გაჩერებისას ანგარიშიდან გამოხვალ.</string>
+    <string name="local_caution">პროექტი ემულატორზე დარჩება. Linux-ის გაჩერებისას Codex-იდან გამოხვალ.</string>
     <string name="virtual">ემულატორი</string>
     <string name="device">Android მოწყობილობა</string>
     <string name="device_title">მოწყობილობა</string>
@@ -126,5 +126,17 @@
     <string name="shell_open">გახსენი ტერმინალი</string>
     <string name="shell_ready">Alpine-ის ტერმინალი მზადაა</string>
     <string name="shell_details">ფაილები და პაკეტები ინახება ცალკე 1.1 GiB დისკზე. Claude Code-ის დასაყენებლად გაუშვი setup-claude. რეჟიმის შესაცვლელად შეაჩერე Linux.</string>
+    <string name="claude_off">Claude-ის დამახსოვრება · გამორთულია</string>
+    <string name="claude_empty">Claude-ის დამახსოვრება · ჩართულია</string>
+    <string name="claude_saved">Claude-ის ანგარიში შენახულია · მართვა</string>
+    <string name="claude_error">Claude-ის შენახვის შეცდომა · მართვა</string>
+    <string name="claude_pending">მოწმდება Claude-ის ანგარიში…</string>
+    <string name="claude_failed">Claude-ის პარამეტრი ვერ შეიცვალა. სცადე ხელახლა.</string>
+    <string name="claude_enable_title">დავიმახსოვრო Claude-ის ანგარიში?</string>
+    <string name="claude_warning">ტერმინალში შედი Claude Code-ის ანგარიშში. Emocio შესვლის მონაცემებს სესიებს შორის დაშიფრულად ინახავს Android Keystore-ის გასაღებით.\n\nსანამ ტერმინალი მუშაობს, root-ის უფლებებით გაშვებულ პროგრამებსა და ნებისმიერ დაწყვილებულ ბრაუზერს შეუძლიათ შესვლის მონაცემებზე წვდომა და შენი ანგარიშის გამოყენება. გაუშვი მხოლოდ სანდო ბრძანებები და დააწყვილე მხოლოდ სანდო ბრაუზერები.</string>
+    <string name="claude_enable">დაიმახსოვრე</string>
+    <string name="claude_delete_title">წავშალო Claude-ის შესვლის მონაცემები?</string>
+    <string name="claude_forget">ავტომატური შესვლა გაითიშება და ამ ემულატორიდან წაიშლება Claude-ში შესვლის შენახული მონაცემები. ხელახლა შესვლა დაგჭირდება.</string>
+    <string name="claude_delete">გამორთე და წაშალე</string>
     <string name="shell_storage">APK-ის დაყენების შემდეგ საჭიროა 2.7 GiB თავისუფალი ადგილი. თუ სისტემის მიმდინარე ვერსია უკვე დგას, საკმარისია 1.4 GiB. შენახული დისკები არ წაიშლება.</string>
 </resources>

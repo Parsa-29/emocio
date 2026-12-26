@@ -54,6 +54,8 @@ private enum class Action { READ, PREPARE, PATCH }
 
 // Serialize check-and-write operations even while the activity is being recreated.
 private val worker = Executors.newSingleThreadExecutor()
+// All start and consent handlers run on the main thread, including after activity recreation.
+private var changingClaude = false
 
 class MainActivity : Activity() {
     private lateinit var scroll: ScrollView
@@ -65,6 +67,7 @@ class MainActivity : Activity() {
     private var lastPhase: LocalPhase? = null
     private var localCard: RuntimeCard? = null
     private var remoteDialog: AlertDialog? = null
+    private var claudeDialog: AlertDialog? = null
     private var screen = Screen.INTRO
     private var stage = Stage.EMPTY
     private var busy = false
@@ -124,12 +127,14 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+        claudeDialog?.dismiss()
         remoteDialog?.dismiss()
         LocalRuntime.detach(::showRuntime)
         super.onStop()
     }
 
     private fun showRuntime(state: LocalState) {
+        if (state.serviceActive) claudeDialog?.dismiss()
         if (state.phase != LocalPhase.READY || !state.terminal || state.webEnabled) remoteDialog?.dismiss()
         val secure = WindowManager.LayoutParams.FLAG_SECURE
         val hideCode = state.agent.code != null || state.browser == BrowserStatus.PAIR
@@ -179,6 +184,7 @@ class MainActivity : Activity() {
     private fun startLinux() = startMode(false)
 
     private fun startMode(terminal: Boolean) {
+        if (changingClaude || LocalRuntime.state.serviceActive) return
         LocalRuntime.start(applicationContext, terminal)
         // Notification visibility is optional. Denying the prompt must not block the session.
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -279,7 +285,7 @@ class MainActivity : Activity() {
     }
 
     private fun LinearLayout.action(id: Int, top: Int = 0, primary: Boolean = true,
-                                    compact: Boolean = false, click: () -> Unit) {
+                                    compact: Boolean = false, click: () -> Unit): Button {
         val b = Button(context).apply {
             isAllCaps = false
             textSize = if (compact) 13f else 16f
@@ -294,6 +300,7 @@ class MainActivity : Activity() {
             setOnClickListener { if (!busy) click() }
         }
         addView(b, LayoutParams(if (compact) WRAP_CONTENT else MATCH_PARENT, WRAP_CONTENT).apply { topMargin = top.dp })
+        return b
     }
 
     private fun LinearLayout.brand() {
@@ -351,7 +358,7 @@ class MainActivity : Activity() {
         val h = resources.configuration.screenHeightDp
         if (localAvailable) {
             spacer(0.7f)
-            if (h >= 560) art((h * 0.23f).roundToInt().coerceAtMost(220))
+            if (h >= 560) art((h * 0.23f).roundToInt().coerceAtMost(220) - 48)
             localCard = RuntimeCard(block(14, card = true))
             action(R.string.start, 8, primary = false) { load(Screen.REPORT) }
             spacer(1f)
@@ -441,6 +448,63 @@ class MainActivity : Activity() {
         val row = block(top = 10, horizontal = true)
         row.label(getString(name), 14, GRAY, weight = 1f)
         row.label(getString(result), 14, color, weight = 1.6f, bold = true).gravity = Gravity.END
+    }
+
+    internal fun confirmClaude(status: ClaudeStatus, change: (Boolean) -> Unit): AlertDialog {
+        val enable = status == ClaudeStatus.OFF
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(if (enable) R.string.claude_enable_title else R.string.claude_delete_title)
+            .setMessage(if (enable) R.string.claude_warning else R.string.claude_forget)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(if (enable) R.string.claude_enable else R.string.claude_delete) { current, _ ->
+                if (current === claudeDialog && claudeDialog?.isShowing == true && !changingClaude &&
+                    !LocalRuntime.state.serviceActive) change(enable)
+            }.create()
+        claudeDialog = dialog
+        dialog.setOnDismissListener { if (claudeDialog === dialog) claudeDialog = null }
+        dialog.show()
+        return dialog
+    }
+
+    private inner class ClaudeSetting(body: LinearLayout) {
+        private var status: ClaudeStatus? = null
+        private val button = body.action(R.string.claude_pending, primary = false, compact = true) {
+            if (!changingClaude && !LocalRuntime.state.serviceActive && claudeDialog == null) {
+                status?.let { confirmClaude(it, ::refresh) }
+            }
+        }
+
+        init {
+            button.layoutParams.width = MATCH_PARENT
+            button.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            refresh()
+        }
+
+        private fun refresh(enable: Boolean? = null) {
+            if (enable != null) changingClaude = true
+            button.isEnabled = false
+            button.setText(R.string.claude_pending)
+            val app = applicationContext
+            worker.execute {
+                val success = enable == null || ClaudeVault.configure(app, enable)
+                val result = ClaudeVault.status(app)
+                runOnUiThread {
+                    if (enable != null) changingClaude = false
+                    if (isDestroyed || isFinishing || button.parent == null) return@runOnUiThread
+                    status = result
+                    button.setText(when (result) {
+                        ClaudeStatus.OFF -> R.string.claude_off
+                        ClaudeStatus.EMPTY -> R.string.claude_empty
+                        ClaudeStatus.SAVED -> R.string.claude_saved
+                        ClaudeStatus.ERROR -> R.string.claude_error
+                    })
+                    button.setTextColor(if (result == ClaudeStatus.ERROR) ALERT else MINT)
+                    button.isEnabled = true
+                    if (!success) android.widget.Toast.makeText(this@MainActivity,
+                        R.string.claude_failed, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }
     }
 
     internal inner class RemoteSetup(private val connect: (String, String) -> Unit) {
@@ -653,6 +717,7 @@ class MainActivity : Activity() {
             if (idle || (failed && !state.terminal)) {
                 body.label(getString(R.string.shell_details), 14, GRAY, top = 12)
                 body.action(R.string.shell_start, 12) { startMode(true) }
+                ClaudeSetting(body)
             }
             when {
                 idle -> {
@@ -670,7 +735,10 @@ class MainActivity : Activity() {
                     } else state.detail.take(160).replace(Regex("[\\p{C}\\s]+"), " ").trim()
                     if (reason.isNotEmpty()) body.label(reason, 14, GRAY, top = 12)
                     body.action(R.string.local_retry, 18) { startMode(state.terminal) }
-                    if (state.terminal) body.action(R.string.local_start, 10, primary = false, click = ::startLinux)
+                    if (state.terminal) {
+                        ClaudeSetting(body)
+                        body.action(R.string.local_start, 10, primary = false, click = ::startLinux)
+                    }
                 }
                 state.terminal && !stopping -> {
                     if (phase == LocalPhase.READY) {
