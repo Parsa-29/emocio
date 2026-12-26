@@ -434,6 +434,7 @@ class MainActivity : Activity() {
         private val progress = ProgressBar(this@MainActivity, null, android.R.attr.progressBarStyleHorizontal)
         private val body: LinearLayout
         private var phase: LocalPhase? = null
+        private var webEnabled = false
         private var currentAgent: AgentState? = null
         private var projectBusy = false
         private var agentBody: LinearLayout? = null
@@ -462,11 +463,12 @@ class MainActivity : Activity() {
             }
             // Keep the same Stop button and scroll position throughout the installation.
             if (phase == state.phase && wasInstalled == installed && phase != LocalPhase.FAILED && currentAgent == state.agent &&
-                projectBusy == state.project.busy) return
+                projectBusy == state.project.busy && webEnabled == state.webEnabled) return
+            webEnabled = state.webEnabled
             projectBusy = state.project.busy
             currentAgent = state.agent
             wasInstalled = installed
-            if (phase == LocalPhase.READY && state.phase == LocalPhase.READY) {
+            if (!state.terminal && phase == LocalPhase.READY && state.phase == LocalPhase.READY) {
                 agentBody?.apply {
                     removeAllViews()
                     showAgent(state.agent)
@@ -522,9 +524,16 @@ class MainActivity : Activity() {
                 }
                 state.terminal && !stopping -> {
                     if (phase == LocalPhase.READY) {
-                        body.action(R.string.shell_open, 14) {
-                            startActivity(Intent(this@MainActivity, TerminalActivity::class.java))
+                        if (!webEnabled) {
+                            body.action(R.string.shell_open, 14) {
+                                startActivity(Intent(this@MainActivity, TerminalActivity::class.java))
+                            }
                         }
+                        body.action(if (webEnabled) R.string.web_disable else R.string.web_enable,
+                            10, primary = webEnabled) {
+                            LocalRuntime.setWebEnabled(applicationContext, !state.webEnabled)
+                        }
+                        if (webEnabled) body.label(getString(R.string.web_active), 14, WHITE, top = 8)
                     }
                     body.label(getString(R.string.shell_details), 14, GRAY, top = 12)
                     body.action(R.string.local_stop, 10, primary = false) { LocalRuntime.stop() }

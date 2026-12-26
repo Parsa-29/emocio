@@ -97,6 +97,9 @@
     <string name="service_ready">Linux running · Ready for tasks</string>
     <string name="service_working">Linux running · Task in progress</string>
     <string name="shell_start">Start Linux terminal</string>
+    <string name="web_enable">Enable Web Terminal</string>
+    <string name="web_disable">Disable Web Terminal</string>
+    <string name="web_active">An authorized ADB computer can control this shell until you disable access or stop Linux.</string>
     <string name="shell_open">Open terminal</string>
     <string name="shell_ready">Alpine terminal is ready</string>
     <string name="shell_details">Separate Linux disk · 1.1 GiB. Packages and files persist. Run setup-claude to install Claude Code. Stop Linux to switch modes.</string>

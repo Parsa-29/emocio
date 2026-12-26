@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+  <meta name="referrer" content="no-referrer">
+  <title>Web Terminal · Emocio</title>
+  <link rel="stylesheet" href="/xterm.css">
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/xterm.js"></script>
+  <script defer src="/addon-fit.js"></script>
+  <script defer src="/client.js"></script>
+</head>
+<body>
+  <header>
+    <h1><svg aria-hidden="true" viewBox="0 0 28 28" width="28" height="28">
+      <rect width="28" height="28" rx="7" fill="#65f3ca"/>
+      <path d="m7 9 5 5-5 5m7 0h7" fill="none" stroke="#0b1018" stroke-width="2.3"/>
+    </svg>Emocio <span>Web Terminal</span></h1>
+    <div id="status" role="status">Offline</div>
+    <div class="actions">
+      <button id="reconnect" disabled>Reconnect</button>
+      <button id="stop" title="Revoke browser access" disabled>Stop relay</button>
+    </div>
+  </header>
+  <aside>
+    <strong>Linux</strong>
+    <span id="hint" aria-live="polite">Open the local launcher to connect.</span>
+    <span id="size"></span>
+  </aside>
+  <main id="screen" aria-label="Linux terminal" inert></main>
+  <fieldset id="keys" aria-label="Terminal keys" disabled>
+    <button data-key="esc">Esc</button>
+    <button data-key="tab">Tab</button>
+    <button data-key="interrupt">Ctrl+C</button>
+    <button data-key="left" aria-label="Left">←</button>
+    <button data-key="up" aria-label="Up">↑</button>
+    <button data-key="down" aria-label="Down">↓</button>
+    <button data-key="right" aria-label="Right">→</button>
+    <button data-key="enter">Enter</button>
+  </fieldset>
+</body>
+</html>

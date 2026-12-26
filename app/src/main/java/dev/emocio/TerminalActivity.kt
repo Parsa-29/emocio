@@ -193,7 +193,7 @@ class TerminalActivity : Activity() {
     private fun toast(id: Int) = Toast.makeText(this, id, Toast.LENGTH_SHORT).show()
 
     private fun check(state: LocalState) {
-        if (state.phase != LocalPhase.READY || !state.terminal) finish()
+        if (state.phase != LocalPhase.READY || !state.terminal || state.webEnabled) finish()
     }
 
     override fun onStart() {

@@ -68,6 +68,7 @@ object LocalRuntime {
             }
             main.post {
                 current = null
+                web = null
                 TerminalIO.bind(null)
                 publish(result.copy(terminal = terminal))
             }
@@ -133,8 +134,35 @@ object LocalRuntime {
         }
     }
 
+    private var web: WebTerminal? = null
+
+    fun setWebEnabled(context: Context, enabled: Boolean) {
+        if (!state.terminal || state.phase != LocalPhase.READY || state.webEnabled == enabled) return
+        if (enabled) {
+            if (!available(context)) return
+            val endpoint = WebTerminal(File(context.filesDir, "web.sock"))
+            if (!TerminalIO.enableWeb(endpoint)) return
+            web = endpoint
+            endpoint.start {
+                main.post {
+                    if (web === endpoint) {
+                        TerminalIO.disableWeb()
+                        web = null
+                        publish(state.copy(webEnabled = false))
+                    }
+                }
+            }
+        } else {
+            TerminalIO.disableWeb()
+            web = null
+        }
+        publish(state.copy(webEnabled = enabled))
+    }
+
     fun stop() {
         val session = current ?: return
+        web = null
+        TerminalIO.disableWeb()
         publish(LocalState(LocalPhase.STOPPING, terminal = state.terminal))
         session.stop()
     }

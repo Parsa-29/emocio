@@ -24,29 +24,74 @@ internal object TerminalFrame {
 
     fun read(input: DataInputStream): ByteArray {
         if (input.readUnsignedByte() != 3) throw IOException("Invalid PTY frame")
+        return payload(input)
+    }
+
+    fun readClient(input: DataInputStream): Pair<Int, ByteArray> {
+        val kind = input.readUnsignedByte()
+        if (kind !in 1..2) throw IOException("Invalid client frame")
+        val data = payload(input)
+        if (kind == 2) {
+            val size = ByteBuffer.wrap(data)
+            if (data.size != 4 || size.short.toInt() !in 1..1000 || size.short.toInt() !in 1..1000)
+                throw IOException("Invalid terminal dimensions")
+        }
+        return kind to data
+    }
+
+    private fun payload(input: DataInputStream): ByteArray {
         val length = input.readInt()
         if (length !in 1..LIMIT) throw IOException("Invalid PTY size")
         return ByteArray(length).also { input.readFully(it) }
     }
 }
 
-/** Transient scrollback. Only the terminal activity and this session can access the stream. */
+internal fun interface TerminalSink {
+    fun send(kind: Int, bytes: ByteArray)
+}
+
+internal interface WebEndpoint : Closeable {
+    fun output(bytes: ByteArray)
+}
+
+/** Scrollback stays on the main thread. Synchronize the web reader with writer changes. */
 internal object TerminalIO {
     private const val CAPACITY = 256 * 1024
-    private var active: TerminalConnection? = null
+    private var web: WebEndpoint? = null
+    private var active: TerminalSink? = null
     private var listener: ((ByteArray) -> Unit)? = null
     private val history = ArrayDeque<ByteArray>()
     private var size = 0
 
-    fun bind(connection: TerminalConnection?) {
+    @Synchronized fun enableWeb(endpoint: WebEndpoint): Boolean {
+        if (active == null || web != null) return false
+        web = endpoint
+        return true
+    }
+
+    @Synchronized fun disableWeb() {
+        val previous = web
+        web = null
+        previous?.close()
+    }
+
+    @Synchronized fun fromWeb(endpoint: WebEndpoint, kind: Int, bytes: ByteArray): Boolean {
+        if (endpoint !== web) return false
+        active?.send(kind, bytes)
+        return true
+    }
+
+    @Synchronized fun bind(connection: TerminalSink?) {
+        disableWeb()
         active = connection
         listener = null
         history.clear()
         size = 0
     }
 
-    fun receive(connection: TerminalConnection, bytes: ByteArray) {
+    fun receive(connection: TerminalSink, bytes: ByteArray) {
         if (connection !== active) return
+        web?.output(bytes)
         history.addLast(bytes)
         size += bytes.size
         while (size > CAPACITY) size -= history.removeFirst().size
@@ -66,18 +111,18 @@ internal object TerminalIO {
     }
 
     fun write(data: ByteArray) {
-        if (data.isEmpty()) return
+        if (web != null || data.isEmpty()) return
         active?.send(1, data)
     }
 
     fun resize(cols: Int, rows: Int) {
-        if (cols !in 1..1000 || rows !in 1..1000) return
+        if (web != null || cols !in 1..1000 || rows !in 1..1000) return
         active?.send(2, ByteBuffer.allocate(4).putShort(cols.toShort()).putShort(rows.toShort()).array())
     }
 }
 
 /** Binary frames travel over a private Unix socket, never the boot/control line or Logcat. */
-internal class TerminalConnection(private val path: File, private val disconnected: () -> Unit) : Closeable {
+internal class TerminalConnection(private val path: File, private val disconnected: () -> Unit) : Closeable, TerminalSink {
     private val main = Handler(Looper.getMainLooper())
     private val pool = Executors.newFixedThreadPool(2)
     private val closed = AtomicBoolean()
@@ -140,7 +185,7 @@ internal class TerminalConnection(private val path: File, private val disconnect
         }
     }
 
-    fun send(kind: Int, bytes: ByteArray) {
+    override fun send(kind: Int, bytes: ByteArray) {
         if (closed.get()) return
         val count = (bytes.size + TerminalFrame.LIMIT - 1) / TerminalFrame.LIMIT
         // A dropped character can change a command. Never enqueue a partial paste.
