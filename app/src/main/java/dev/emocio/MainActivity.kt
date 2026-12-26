@@ -2,6 +2,7 @@ package dev.emocio
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
@@ -16,12 +17,15 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.os.Bundle
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
+import android.view.inputmethod.EditorInfo
 import android.widget.Button
+import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.LinearLayout.LayoutParams
@@ -60,6 +64,7 @@ class MainActivity : Activity() {
     private var installed = false
     private var lastPhase: LocalPhase? = null
     private var localCard: RuntimeCard? = null
+    private var remoteDialog: AlertDialog? = null
     private var screen = Screen.INTRO
     private var stage = Stage.EMPTY
     private var busy = false
@@ -112,11 +117,13 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+        remoteDialog?.dismiss()
         LocalRuntime.detach(::showRuntime)
         super.onStop()
     }
 
     private fun showRuntime(state: LocalState) {
+        if (state.phase != LocalPhase.READY || !state.terminal || state.webEnabled) remoteDialog?.dismiss()
         val secure = WindowManager.LayoutParams.FLAG_SECURE
         val hideCode = state.agent.code != null || state.browser == BrowserStatus.PAIR
         if (hideCode != (window.attributes.flags and secure != 0)) {
@@ -429,6 +436,68 @@ class MainActivity : Activity() {
         row.label(getString(result), 14, color, weight = 1.6f, bold = true).gravity = Gravity.END
     }
 
+    internal inner class RemoteSetup(private val connect: (String, String) -> Unit) {
+        private fun field(hintId: Int, type: Int) = EditText(this@MainActivity).apply {
+            setHint(hintId)
+            setSingleLine()
+            inputType = type
+            isSaveEnabled = false
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        }
+
+        val address = field(R.string.web_remote_address, InputType.TYPE_CLASS_TEXT or
+            InputType.TYPE_TEXT_VARIATION_URI or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+        val code = field(R.string.web_remote_code, InputType.TYPE_CLASS_NUMBER or
+            InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+        val dialog: AlertDialog
+
+        init {
+            val fields = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(22.dp, 12.dp, 22.dp, 8.dp)
+                label(getString(R.string.web_remote_warning), 15, ALERT)
+                addView(address, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = 12.dp })
+                addView(code, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            }
+            dialog = AlertDialog.Builder(this@MainActivity)
+                .setTitle(R.string.web_remote)
+                .setView(ScrollView(this@MainActivity).apply { addView(fields) })
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.web_remote_connect, null)
+                .create()
+            dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            dialog.setOnDismissListener {
+                address.text.clear()
+                code.text.clear()
+                if (remoteDialog === dialog) remoteDialog = null
+            }
+        }
+
+        fun show() {
+            remoteDialog = dialog
+            dialog.show()
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val origin = address.text.toString().trim()
+                val enrollment = code.text.toString()
+                when {
+                    !RemoteTerminal.validOrigin(origin) -> {
+                        address.requestFocus()
+                        address.error = getString(R.string.web_remote_bad_address)
+                    }
+                    !enrollment.matches(Regex("[0-9]{12}")) -> {
+                        code.requestFocus()
+                        code.error = getString(R.string.web_remote_bad_code)
+                    }
+                    else -> {
+                        dialog.dismiss()
+                        connect(origin, enrollment)
+                    }
+                }
+            }
+        }
+    }
+
     private inner class RuntimeCard(card: LinearLayout) {
         private val title: TextView
         private val progress = ProgressBar(this@MainActivity, null, android.R.attr.progressBarStyleHorizontal)
@@ -436,6 +505,7 @@ class MainActivity : Activity() {
         private var phase: LocalPhase? = null
         private var webEnabled = false
         private var browser = BrowserStatus.OFF
+        private var remoteOrigin: String? = null
         private var currentAgent: AgentState? = null
         private var projectBusy = false
         private var agentBody: LinearLayout? = null
@@ -451,24 +521,28 @@ class MainActivity : Activity() {
         }
 
         private fun showBrowser() {
+            val remote = remoteOrigin != null
             val hint = when (browser) {
                 BrowserStatus.OFF -> if (webEnabled) R.string.web_active else return
-                BrowserStatus.STARTING -> R.string.web_starting
-                BrowserStatus.PAIR -> R.string.web_pair
-                BrowserStatus.CONNECTED -> R.string.web_connected
-                BrowserStatus.RECONNECT -> R.string.web_reconnect
+                BrowserStatus.STARTING -> if (remote) R.string.web_remote_starting else R.string.web_starting
+                BrowserStatus.PAIR -> if (remote) R.string.web_remote_pair else R.string.web_pair
+                BrowserStatus.CONNECTED -> if (remote) R.string.web_remote_connected else R.string.web_connected
+                BrowserStatus.RECONNECT -> if (remote) R.string.web_remote_reconnect else R.string.web_reconnect
                 BrowserStatus.FAILED -> R.string.web_failed
                 BrowserStatus.EXPIRED -> R.string.web_expired
             }
             body.label(getString(hint), 14, WHITE, top = 10)
+            remoteOrigin?.let { body.label(it, 16, MINT, top = 6) }
             if (browser == BrowserStatus.PAIR) {
-                body.label("http://" + TerminalHttp.HOST, 16, MINT, top = 6)
+                if (!remote) body.label("http://" + TerminalHttp.HOST, 16, MINT, top = 6)
                 LocalRuntime.pairingCode?.let { pin ->
                     body.label(pin, 24, WHITE, top = 4, bold = true).apply {
                         typeface = Typeface.MONOSPACE
                         isSaveEnabled = false
+                        importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
                     }
                 }
+                if (remote) return
                 body.action(R.string.web_open, 8, primary = false) {
                     try {
                         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://" + TerminalHttp.HOST)))
@@ -494,7 +568,9 @@ class MainActivity : Activity() {
             }
             // Keep the same Stop button and scroll position throughout the installation.
             if (phase == state.phase && wasInstalled == installed && phase != LocalPhase.FAILED && currentAgent == state.agent &&
-                projectBusy == state.project.busy && webEnabled == state.webEnabled && browser == state.browser) return
+                projectBusy == state.project.busy && webEnabled == state.webEnabled && browser == state.browser &&
+                remoteOrigin == state.remoteOrigin) return
+            remoteOrigin = state.remoteOrigin
             browser = state.browser
             webEnabled = state.webEnabled
             projectBusy = state.project.busy
@@ -563,6 +639,11 @@ class MainActivity : Activity() {
                             body.action(R.string.web_enable, 10, primary = false) {
                                 LocalRuntime.startBrowser(applicationContext)
                             }
+                            body.action(R.string.web_remote, 8, primary = false) {
+                                RemoteSetup { origin, enrollment ->
+                                    LocalRuntime.startRemote(applicationContext, origin, enrollment)
+                                }.show()
+                            }
                             body.action(R.string.web_legacy, 8, primary = false) {
                                 LocalRuntime.setWebEnabled(applicationContext, true)
                             }
@@ -583,7 +664,7 @@ class MainActivity : Activity() {
                     body.action(R.string.local_stop, 10, primary = phase != LocalPhase.READY) { LocalRuntime.stop() }
                 }
             }
-            if (!failed) body.label(getString(R.string.local_caution), 13, GRAY, top = 14)
+            if (!failed && remoteOrigin == null) body.label(getString(R.string.local_caution), 13, GRAY, top = 14)
         }
 
         private fun checks(current: LocalPhase) {

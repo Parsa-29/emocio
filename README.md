@@ -8,6 +8,8 @@ Use **Start Linux terminal** on the debug emulator to boot a separate persistent
 
 For the Android-hosted server tap **Enable Web Terminal**, open `http://127.0.0.1:18787/` in the Android browser and enter the one-time code. A separate Mac-only option **Connect Mac via ADB** supports the old [launcher](tools/web-terminal.command). See the [connection, screen-off and revocation guide](docs/web-terminal.md).
 
+For a browser on another network, **Remote HTTPS** connects outbound to a [trusted gateway you operate](docs/remote-https.md). This mode gives the gateway operator full access to the Linux terminal. It is off by default.
+
 ## Run from the app
 
 1. Allow 1.7 GiB of free storage after installation. Open Emocio, tap **Install and start** or **დააყენე და გაუშვი**, and allow notifications to see the running session and its Stop action. Once started you can use Home or turn the screen off. Updating an older test APK can temporarily need extra space while replacing the OS image.

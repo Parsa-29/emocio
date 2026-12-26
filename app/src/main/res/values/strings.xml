@@ -102,8 +102,19 @@
     <string name="web_pair">Open this address in the browser on this Android device. Enter the single-use code within 2 minutes. Keep it private.</string>
     <string name="web_connected">Browser in control. Disabling access leaves Linux running.</string>
     <string name="web_reconnect">Return to the same tab within 2 minutes. For a new code, disable and enable Web Terminal again.</string>
-    <string name="web_failed">Could not start the server. Check that port 18787 is available.</string>
-    <string name="web_expired">Session expired or too many attempts. Enable Web Terminal again.</string>
+    <string name="web_remote">Remote HTTPS</string>
+    <string name="web_remote_address" translatable="false">https://relay.example.com</string>
+    <string name="web_remote_code">12-digit setup code</string>
+    <string name="web_remote_connect">Connect</string>
+    <string name="web_remote_warning">Use only a relay you trust. Its operator can read terminal input and output and run commands. Enter the relay HTTPS address and its one-time setup code.</string>
+    <string name="web_remote_bad_address">Use a lowercase HTTPS address without a path or trailing slash.</string>
+    <string name="web_remote_bad_code">Enter all 12 digits of the setup code.</string>
+    <string name="web_remote_starting">Connecting to the HTTPS relay…</string>
+    <string name="web_remote_pair">Open this address on your other device. Enter this one-time 10-digit PIN within 2 minutes. Keep it private.</string>
+    <string name="web_remote_connected">Remote browser in control for up to 8 hours. Disabling access leaves Linux running.</string>
+    <string name="web_remote_reconnect">Return to the same browser tab within 15 minutes to reconnect. Sessions last up to 8 hours.</string>
+    <string name="web_failed">Browser access failed. Check your connection and try again.</string>
+    <string name="web_expired">Session expired or too many attempts. Start a new browser session.</string>
     <string name="web_open">Open in browser</string>
     <string name="web_no_browser">No browser found.</string>
     <string name="web_enable">Enable Web Terminal</string>

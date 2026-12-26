@@ -27,8 +27,7 @@ internal object TerminalFrame {
         return payload(input)
     }
 
-    fun readClient(input: DataInputStream): Pair<Int, ByteArray> {
-        val kind = input.readUnsignedByte()
+    fun readClient(input: DataInputStream, kind: Int = input.readUnsignedByte()): Pair<Int, ByteArray> {
         if (kind !in 1..2) throw IOException("Invalid client frame")
         val data = payload(input)
         if (kind == 2) {

@@ -50,6 +50,7 @@ strong, #size { font: 12px var(--mono); }
 strong { color: #d1deed; padding-right: 12px; border-right: 1px solid var(--line); }
 #size { margin-left: auto; white-space: nowrap; }
 main { margin: 12px 4px 2px var(--edge); overflow: hidden; }
+[data-remote=true] main[inert] { visibility: hidden; }
 fieldset {
   margin: 0;
   min-width: 0;
@@ -98,6 +99,8 @@ button:disabled { opacity: .48; cursor: default; }
 }
 h2 { margin: 24px 0 8px; font-size: 24px; letter-spacing: -.6px; }
 #pair-info { margin: 0 0 22px; line-height: 1.5; color: #afbdd2; }
+[data-remote=true] #pair-info { margin-bottom: 12px; color: #efc887; }
+#remote-help { margin: 0 0 16px; color: #c6d4e7; line-height: 1.5; }
 #pin {
   box-sizing: border-box;
   margin-top: 8px;

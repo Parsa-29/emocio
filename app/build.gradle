@@ -20,6 +20,11 @@ android {
         testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
     }
     buildTypes.debug.manifestPlaceholders.testNetworkPolicy = '@null'
+    // Explicit emulator-only build. Trust the short-lived lab certificate for 10.0.2.2 only.
+    if (project.hasProperty('remoteLab')) {
+        sourceSets.debug.res.srcDir(rootProject.file('build/remote-lab/res'))
+        buildTypes.debug.manifestPlaceholders.testNetworkPolicy = '@xml/remote_lab'
+    }
     // connectedAndroidTest uninstalls its target. Preserve the primary AVD workspace.
     if (project.hasProperty('isolatedChecks') ||
         gradle.startParameter.taskNames.any { it.toLowerCase(Locale.ROOT).contains('connected') }) {

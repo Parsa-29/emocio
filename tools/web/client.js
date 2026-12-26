@@ -1,8 +1,14 @@
 'use strict';
 
 (() => {
-  const storageKey = 'emocio.web';
-  const direct = document.documentElement.dataset.direct === 'true';
+  const byId = id => document.getElementById(id);
+  const remote = document.documentElement.dataset.remote === 'true';
+  if (remote && location.protocol !== 'https:') {
+    byId('hint').textContent = 'Remote access requires HTTPS. Open the secure address shown on Android.';
+    return;
+  }
+  const storageKey = remote ? 'emocio.remote' : 'emocio.web';
+  const direct = remote || document.documentElement.dataset.direct === 'true';
   let token = direct ? null : location.hash.slice(1);
   if (location.hash) history.replaceState(null, '', location.pathname);
   try {
@@ -15,12 +21,23 @@
   }
 
   const clientId = crypto.randomUUID();
-  const byId = id => document.getElementById(id);
   const screen = byId('screen');
   const keys = byId('keys');
   const reconnect = byId('reconnect');
   const stop = byId('stop');
   stop.textContent = direct ? 'Stop web access' : 'Stop relay';
+  if (remote) {
+    document.title = 'Remote Terminal · Emocio';
+    byId('mode').textContent = 'Remote Terminal';
+    stop.textContent = 'Stop remote access';
+    byId('pair-title').textContent = 'Pair for remote access';
+    byId('pair-info').textContent = 'The HTTPS relay can read and control your Linux terminal. ' +
+      'Only enter the 10-digit code from Android if you trust the relay and this browser.';
+    const help = byId('remote-help');
+    help.textContent = 'Access lasts up to 8 hours. If disconnected, reconnect within 15 minutes in this tab. ' +
+      'Select “Stop remote access” to revoke it.';
+    help.hidden = false;
+  }
   const status = byId('status');
   const encoder = new TextEncoder();
   const term = new Terminal({
@@ -95,9 +112,10 @@
       } catch (error) {
         pairError.textContent = {
           403: 'Incorrect code. Check the digits on Android and try again.',
-          409: 'Another browser is already paired. Restart web access on Android to switch browsers.',
-          410: 'Restart web access on Android for a new code.',
-        }[error.status] || 'Could not pair. Check web access on Android and try again.';
+          409: 'Another browser is already paired. Restart access on Android to switch browsers.',
+          410: 'Code expired or locked. Restart access on Android for a new code.',
+        }[error.status] || (remote ? 'Check the relay connection and enable remote access on Android, then try again.' :
+          'Could not pair. Check web access on Android and try again.');
       } finally {
         pin.disabled = submit.disabled = false;
         submit.textContent = 'Connect to terminal';
@@ -106,10 +124,15 @@
     };
   }
 
+  function accessEnded(error) {
+    return error?.status === 401 || error?.status === 403 || (remote && error?.status === 410);
+  }
+
   function expired() {
     forget();
     term.reset();
-    if (direct) requestPairing('Access expired. Enter the current code from Android.');
+    if (remote) requestPairing('Remote access expired or was revoked. Start remote access on Android for a new code.');
+    else if (direct) requestPairing('Access expired. Enter the current code from Android.');
     else show('Expired', 'Open the local launcher to start a new session.');
   }
 
@@ -117,10 +140,13 @@
     if (session !== active) return;
     active = null;
     session.abort();
-    if (error?.status === 401 || error?.status === 403) {
-      expired();
-    } else if (error?.status === 409) {
+    // The gateway ends the stream cleanly only on revocation. Transport failures reject read().
+    if (accessEnded(error) || (remote && error === undefined)) return expired();
+    if (remote) term.reset();
+    if (error?.status === 409) {
       show('In use', 'Close the other terminal tab, then reconnect.');
+    } else if (remote) {
+      show('Offline', 'Check the relay and remote access on Android. Reconnect in this tab within 15 minutes.');
     } else if (error?.status === 503) {
       show('Unavailable', 'Start the Linux terminal on Android, then reconnect.');
     } else {
@@ -201,7 +227,16 @@
         remaining -= value.length;
       }
       if (active !== session) return;
-      show('Connected', 'Earlier input is hidden. Check the prompt before pressing Enter.');
+      show('Connected', remote ? 'Remote session via HTTPS relay. Check the prompt before pressing Enter.' :
+        'Earlier input is hidden. Check the prompt before pressing Enter.');
+      if (remote) {
+        const heartbeat = setInterval(() => {
+          if (active !== session) return;
+          const signal = AbortSignal.any([session.signal, AbortSignal.timeout(10000)]);
+          post('/alive', null, signal).catch(error => disconnect(session, error));
+        }, 30000);
+        session.signal.addEventListener('abort', () => clearInterval(heartbeat), { once: true });
+      }
       resize();
       term.focus();
       const write = bytes => new Promise(resolve => term.write(bytes, resolve));
@@ -226,10 +261,15 @@
       await post('/stop', null, AbortSignal.timeout(5000));
       forget();
       term.reset();
+      if (remote) return show('Stopped', 'Remote access ended. Restart remote access on Android and reload to pair again.');
       show('Stopped', direct ? 'Web access ended. Enable Web Terminal on Android and reload to pair again.' :
         'Browser access ended. Open the local launcher to connect again.');
     } catch (error) {
-      if (direct && error.status === 401) return expired();
+      if (direct && accessEnded(error)) return expired();
+      if (remote) {
+        term.reset();
+        return show('Offline', 'Could not confirm shutdown. Stop remote access on Android.');
+      }
       show('Offline', direct ? 'Could not confirm shutdown. Check web access on Android.' :
         'Could not confirm shutdown. Check the local launcher.');
     } finally {

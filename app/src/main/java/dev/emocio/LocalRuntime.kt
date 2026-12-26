@@ -136,28 +136,50 @@ object LocalRuntime {
 
     private var web: WebEndpoint? = null
 
-    internal val pairingCode get() = (web as? DirectTerminal)?.code
+    internal val pairingCode get() = when (val currentWeb = web) {
+        is DirectTerminal -> currentWeb.code
+        is RemoteTerminal -> currentWeb.code
+        else -> null
+    }
 
-    fun startBrowser(context: Context) {
+    fun startBrowser(context: Context) = browserSession(context, null, null)
+
+    fun startRemote(context: Context, origin: String, enrollment: String) {
+        if (!RemoteTerminal.validOrigin(origin) || !Regex("[0-9]{12}").matches(enrollment)) return
+        browserSession(context, origin, enrollment)
+    }
+
+    private fun browserSession(context: Context, origin: String?, enrollment: String?) {
         if (!available(context) || !state.terminal || state.phase != LocalPhase.READY || state.webEnabled) return
-        lateinit var endpoint: DirectTerminal
-        endpoint = DirectTerminal(context.assets, { status ->
+        lateinit var endpoint: WebEndpoint
+        val changed: (BrowserStatus) -> Unit = { status ->
             main.post {
                 if (web === endpoint) publish(state.copy(browser = status))
             }
-        }, { status ->
+        }
+        val ended: (BrowserStatus) -> Unit = { status ->
             main.post {
                 if (web === endpoint) {
                     web = null
                     TerminalIO.disableWeb()
-                    publish(state.copy(webEnabled = false, browser = status))
+                    publish(state.copy(webEnabled = false, browser = status, remoteOrigin = null))
                 }
             }
-        })
+        }
+        val start: () -> Unit
+        if (origin == null) {
+            val local = DirectTerminal(context.assets, changed, ended)
+            endpoint = local
+            start = local::start
+        } else {
+            val remote = RemoteTerminal(origin, requireNotNull(enrollment), changed, ended)
+            endpoint = remote
+            start = remote::start
+        }
         if (!TerminalIO.enableWeb(endpoint)) return
         web = endpoint
-        publish(state.copy(webEnabled = true, browser = BrowserStatus.STARTING))
-        endpoint.start()
+        publish(state.copy(webEnabled = true, browser = BrowserStatus.STARTING, remoteOrigin = origin))
+        start()
     }
 
     fun setWebEnabled(context: Context, enabled: Boolean) {
@@ -180,7 +202,7 @@ object LocalRuntime {
             TerminalIO.disableWeb()
             web = null
         }
-        publish(state.copy(webEnabled = enabled, browser = BrowserStatus.OFF))
+        publish(state.copy(webEnabled = enabled, browser = BrowserStatus.OFF, remoteOrigin = null))
     }
 
     fun stop() {

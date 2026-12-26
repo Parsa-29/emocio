@@ -12,11 +12,12 @@
   <script defer src="/client.js"></script>
 </head>
 <body>
-  <dialog id="pairing" aria-labelledby="pair-title" aria-describedby="pair-info">
+  <dialog id="pairing" aria-labelledby="pair-title" aria-describedby="pair-info remote-help">
     <form id="pair" autocomplete="off">
       <div class="brand"><span aria-hidden="true">&gt;_</span> Emocio · Web Terminal</div>
       <h2 id="pair-title">Pair this browser</h2>
       <p id="pair-info">Enter the 10-digit code shown in Emocio on Android. Pairing lets this tab control your Linux terminal.</p>
+      <p id="remote-help" hidden></p>
       <label for="pin">Pairing code</label>
       <input id="pin" type="password" inputmode="numeric" autocomplete="off" autofocus
              required pattern="[0-9]{10}" maxlength="10" aria-describedby="pair-error">
@@ -28,7 +29,7 @@
     <h1><svg aria-hidden="true" viewBox="0 0 28 28" width="28" height="28">
       <rect width="28" height="28" rx="7" fill="#65f3ca"/>
       <path d="m7 9 5 5-5 5m7 0h7" fill="none" stroke="#0b1018" stroke-width="2.3"/>
-    </svg>Emocio <span>Web Terminal</span></h1>
+    </svg>Emocio <span id="mode">Web Terminal</span></h1>
     <div id="status" role="status">Offline</div>
     <div class="actions">
       <button id="reconnect" disabled>Reconnect</button>

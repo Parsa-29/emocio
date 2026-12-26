@@ -7,7 +7,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 
 const loopback = '127.0.0.1';
 const limit = 16384;
-const assets = new Map([
+export const assets = new Map([
   ['/', ['web/index.html','text/html; charset=utf-8']],
   ['/style.css',['web/style.css','text/css']],
   ['/client.js',['web/client.js','text/javascript']],
@@ -40,7 +40,7 @@ export function decodeOutput(emit) {
   };
 }
 
-function resize(bytes) {
+export function resize(bytes) {
   if (!/^\d{1,4},\d{1,4}$/.test(bytes.toString())) return null;
   const [cols,rows] = bytes.toString().split(',').map(Number);
   if (Math.min(cols,rows)<1 || Math.max(cols,rows)>1000) return null;

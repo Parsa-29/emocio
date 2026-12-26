@@ -12,7 +12,7 @@ The debug APK includes the browser client and xterm assets. Android serves a sin
 
 ### AVD host test only
 
-The emulator hides guest loopback from the Mac. For external-browser testing only, the guest also accepts the emulator gateway 10.0.2.2 on virtual Ethernet 10.0.2.15. There is no wildcard or Wi-Fi listener. Only HTTP host 127.0.0.1:18787 is accepted. With the AVD running, use the [Android emulator console](https://developer.android.com/studio/run/emulator-console) command `redir add tcp:18787:18787` once for that emulator launch. Verify the host listener is restricted to 127.0.0.1, then use the same URL in the Mac browser. Remove with `redir del tcp:18787`. This is a host-only virtual network test. Never forward this plaintext service to a LAN or internet. Cross-device remote access requires a separate trusted encrypted transport.
+The emulator hides guest loopback from the Mac. For external-browser testing only, the guest also accepts the emulator gateway 10.0.2.2 on virtual Ethernet 10.0.2.15. There is no wildcard or Wi-Fi listener. Only HTTP host 127.0.0.1:18787 is accepted. With the AVD running, use the [Android emulator console](https://developer.android.com/studio/run/emulator-console) command `redir add tcp:18787:18787` once for that emulator launch. Verify the host listener is restricted to 127.0.0.1, then use the same URL in the Mac browser. Remove with `redir del tcp:18787`. This is a host-only virtual network test. Never forward this plaintext service to a LAN or internet. For cross-device testing use the separate [Remote HTTPS mode](remote-https.md).
 
 ### On-device verification
 
