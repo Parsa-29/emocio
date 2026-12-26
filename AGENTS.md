@@ -14,6 +14,8 @@ For [remote HTTPS](docs/remote-https.md) include `node --test tools/remote-gatew
 
 For the [sealed relay](docs/sealed-relay.md), run `node --test tools/*.test.mjs tools/web/client.test.mjs tools/sealed/*.test.mjs app/src/test/js/terminal.test.js` and verify both lab services with `tools/sealed-browser.command --check`. Keep the trusted UI independent of the relay. Never log a QR or its fragment. Test pairing, reload, expiry and revocation on the dedicated emulator only.
 
+For Trusted Devices use only the loopback lab and a disposable Chrome profile. Verify QR consent, Linux restart, a fresh profile, active and offline revocation, and refusal on a new offer. Never record the pairing link, enrollment key or session ticket. Keep trust controls gated to `-PremoteLab`.
+
 For the separately approved [hosted pilot](docs/hosted-relay.md), use `-PhostedRelay` and Emocio_API_36 only. Keep lab trust out of hosted builds. Run the sealed tests, compare served assets, and exercise pairing, screen off, reload and Stop on an approved deployment. Require approval for future deploys, DNS edits and enrollment changes.
 
 For Claude persistence test only synthetic fixtures on the private virtio port and in isolated Android tests. Never print or export the live credential. Require a clean final checkpoint before restore. For browser persistence test full Chrome exit with a disposable non-incognito lab profile, rejected access in a second profile and Stop. Keep these tests local and separate from hosted deployment.

@@ -112,12 +112,12 @@ class SealedTerminalTest {
         relay.flush()
     }
 
-    private inner class Browser(index: Byte = 3) {
+    private inner class Browser(index: Byte = 3, slot: Int = 0) {
         private val client = ByteArray(16) { index }
         val crypto: SealedCrypto
 
         init {
-            send(4, client)
+            send(4, if (slot == 0) client else client + slot.toByte())
             val challenge = receive()
             assertEquals(32, challenge.size)
             crypto = SealedCrypto(id, key, client, challenge)
@@ -141,6 +141,85 @@ class SealedTerminalTest {
             send(4, byteArrayOf(0))
             state(BrowserStatus.RECONNECT)
         }
+    }
+
+
+    private val seed = ByteArray(32) { 7 }
+
+    @Test fun enrollmentRequiresLocalApprovalAndNeverEntersTerminalOrReplay() {
+        open()
+        val browser = Browser()
+        browser.prove()
+        browser.ready()
+        send(8, browser.crypto.input.seal(5, seed))
+        send(8, browser.crypto.input.seal(1, byteArrayOf(33)))
+        assertArrayEquals(byteArrayOf(33), keys.poll(2, TimeUnit.SECONDS)?.second)
+        val fingerprint = TrustedDevices.fingerprint(seed)
+        val request = checkNotNull(endpoint.trustRequest)
+        assertEquals(fingerprint, request.fingerprint)
+        assertFalse(endpoint.approveTrust(SealedTerminal.TrustRequest(fingerprint), { error("stale") }, {}))
+        assertTrue(endpoint.approveTrust(request, { assertArrayEquals(seed, it); fingerprint }, {}))
+        assertArrayEquals(byteArrayOf(5) + MessageDigest.getInstance("SHA-256").digest(seed),
+            browser.crypto.output.open(browser.receive()))
+        assertNull(endpoint.trustRequest)
+        browser.detach()
+        Browser(4).apply { prove(); ready() }
+    }
+
+    @Test fun enrollmentExpiresOnTimeoutOrDetach() {
+        open()
+        val browser = Browser()
+        browser.prove()
+        browser.ready()
+        for (timeOut in listOf(true, false)) {
+            send(8, browser.crypto.input.seal(5, seed))
+            send(8, browser.crypto.input.seal(1, byteArrayOf(33)))
+            assertNotNull(keys.poll(2, TimeUnit.SECONDS))
+            val request = checkNotNull(endpoint.trustRequest)
+            if (timeOut) time += 120001 else browser.detach()
+            assertNull(endpoint.trustRequest)
+            assertFalse(endpoint.approveTrust(request, { error("stale") }, {}))
+        }
+    }
+
+    @Test fun approvalThatLosesItsPeerDuringKeyImportIsRolledBack() {
+        open()
+        val browser = Browser()
+        browser.prove()
+        browser.ready()
+        send(8, browser.crypto.input.seal(5, seed))
+        send(8, browser.crypto.input.seal(1, byteArrayOf(33)))
+        assertNotNull(keys.poll(2, TimeUnit.SECONDS))
+        val request = checkNotNull(endpoint.trustRequest)
+        var removed: String? = null
+        assertFalse(endpoint.approveTrust(request, {
+            browser.detach()
+            request.fingerprint
+        }, { removed = it }))
+        assertEquals(request.fingerprint, removed)
+        assertNull(endpoint.trustRequest)
+    }
+
+    @Test fun trustedSessionPinsTheFirstProvenSlotAndDoesNotShareReplay() {
+        val master = javax.crypto.spec.SecretKeySpec(seed, "HmacSHA256")
+        endpoint = SealedTerminal(id, states::add, states::add, { time }, ::Request, trustKeys = { listOf(master) })
+        endpoint.start()
+        state(BrowserStatus.PAIR)
+        val offer = request("open")
+        assertEquals(96, offer.size)
+        val nonce = SealedCrypto.encode(offer.copyOfRange(32, 64))
+        fun sign(label: String) = javax.crypto.Mac.getInstance("HmacSHA256").run {
+            init(master)
+            doFinal("Emocio/trust/v1/$id/$nonce/$label".toByteArray())
+        }
+        assertArrayEquals(MessageDigest.getInstance("SHA-256").digest(sign("ticket")), offer.copyOfRange(64, 96))
+        key = sign("key")
+        val browser = Browser(slot = 1)
+        browser.prove()
+        browser.ready()
+        browser.detach()
+        send(4, ByteArray(16))
+        state(BrowserStatus.FAILED)
     }
 
     private fun startHosted(): Request {

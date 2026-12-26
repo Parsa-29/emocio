@@ -24,10 +24,12 @@ internal class SealedTerminal(
     private val ended: (BrowserStatus) -> Unit,
     private val now: () -> Long,
     private val connection: (URL) -> HttpsURLConnection,
-    private val hosted: HostedRelay? = null
+    private val hosted: HostedRelay? = null,
+    private val trustKeys: () -> List<javax.crypto.SecretKey> = { emptyList() }
 ) : WebEndpoint {
     constructor(id: String, changed: (BrowserStatus) -> Unit, ended: (BrowserStatus) -> Unit, hosted: HostedRelay?) :
-        this(id, changed, ended, SystemClock::elapsedRealtime, { it.openConnection() as HttpsURLConnection }, hosted)
+        this(id, changed, ended, SystemClock::elapsedRealtime, { it.openConnection() as HttpsURLConnection }, hosted,
+            { TrustedDevices.list().map(TrustedDevices::key) })
 
     init { require(SealedCrypto.canonical(id, 16)) }
 
@@ -36,7 +38,8 @@ internal class SealedTerminal(
 
     private enum class Phase { CHALLENGE, REPLAY, READY }
 
-    private class Peer(val client: ByteArray, val crypto: SealedCrypto) {
+    private class Peer(val client: ByteArray, val crypto: SealedCrypto, val slot: Int) {
+        var ack: ByteArray? = null
         var phase = Phase.CHALLENGE
     }
 
@@ -60,6 +63,56 @@ internal class SealedTerminal(
     private var written = 0L
     private var cursor = 0L
 
+    // The enrollment is tied to this exact, authenticated QR connection.
+    // Clear it on detach, including a reload in the same browser.
+    class TrustRequest(val fingerprint: String)
+
+    private class Enrollment(val seed: ByteArray, val expires: Long) {
+        val request = TrustRequest(TrustedDevices.fingerprint(seed))
+    }
+    private var enrollment: Enrollment? = null
+    private var approved = false
+    private var offer: TrustOffer? = null
+    private var pinned: Int? = null
+
+    private fun clearRequest() {
+        enrollment?.seed?.fill(0)
+        enrollment = null
+    }
+
+    val trustRequest: TrustRequest?
+        get() = lock.withLock {
+            enrollment?.takeIf { !stopped.get() && now() < it.expires }?.request
+        }
+
+    // Run Keystore operations on the management worker, never under the PTY lock.
+    fun approveTrust(consent: TrustRequest, add: (ByteArray) -> String, remove: (String) -> Unit): Boolean {
+        val (current, request) = lock.withLock {
+            if (trustRequest !== consent) return false
+            val request = checkNotNull(enrollment)
+            enrollment = null
+            checkNotNull(peer) to request
+        }
+        try {
+            val digest = MessageDigest.getInstance("SHA-256").digest(request.seed)
+            val added = add(request.seed)
+            lock.withLock {
+                if (added == consent.fingerprint && peer === current && !stopped.get() &&
+                    now() < minOf(request.expires, deadline)) {
+                    approved = true
+                    clearRequest()
+                    current.ack = digest
+                    available.signal()
+                    return true
+                }
+            }
+            remove(added)
+            return false
+        } finally {
+            request.seed.fill(0)
+        }
+    }
+
     val pairingUrl: String?
         get() = lock.withLock {
             if (stopped.get() || paired || token.get() == null || now() >= deadline) return null
@@ -72,7 +125,15 @@ internal class SealedTerminal(
             try {
                 val digest = MessageDigest.getInstance("SHA-256").digest(ticket)
                 val challenge = hosted?.let { challenge() }
-                post("open", null, digest, challenge) { request ->
+                val fresh = if (hosted == null) TrustOffer(id, trustKeys()) else null
+                lock.withLock {
+                    if (stopped.get()) {
+                        fresh?.clear()
+                        return@thread
+                    }
+                    offer = fresh
+                }
+                post("open", null, fresh?.appendTo(digest) ?: digest, challenge) { request ->
                     check(request.responseCode == 200)
                     val secret = requireNotNull(request.getHeaderField("X-Device-Token"))
                     check(SealedCrypto.canonical(secret, 32))
@@ -81,7 +142,11 @@ internal class SealedTerminal(
                     val opened = now()
                     absolute = opened + 8 * 3600000L
                     deadline = opened + 120000L
-                    timer.scheduleWithFixedDelay({ live() }, 1, 1, TimeUnit.SECONDS)
+                    timer.scheduleWithFixedDelay({
+                        if (live()) lock.withLock {
+                            if (enrollment != null && trustRequest == null) clearRequest()
+                        }
+                    }, 1, 1, TimeUnit.SECONDS)
                     changed(BrowserStatus.PAIR)
                     writer.start()
                     DataInputStream(request.inputStream.buffered()).use(::read)
@@ -103,7 +168,7 @@ internal class SealedTerminal(
             val kind = input.readUnsignedByte()
             val length = input.readInt()
             when (kind) {
-                4 -> check(length == 16 || length == 1)
+                4 -> check(length == 16 || length == 1 || (length == 17 && hosted == null))
                 5, 6 -> check(length == 1)
                 8 -> check(length in SealedCrypto.OVERHEAD..SealedCrypto.OVERHEAD + TerminalFrame.LIMIT)
                 else -> error("Unknown relay frame")
@@ -111,7 +176,11 @@ internal class SealedTerminal(
             val bytes = ByteArray(length).also(input::readFully)
             if (!live()) return
             when (kind) {
-                4 -> if (length == 16) attach(bytes) else {
+                4 -> if (length == 17) {
+                    val slot = bytes[16].toInt()
+                    check(slot in 1..TrustedDevices.LIMIT)
+                    attach(bytes.copyOf(16), slot)
+                } else if (length == 16) attach(bytes, 0) else {
                     check(bytes[0].toInt() == 0)
                     detach()
                 }
@@ -125,12 +194,12 @@ internal class SealedTerminal(
         }
     }
 
-    private fun attach(client: ByteArray) {
+    private fun attach(client: ByteArray, slot: Int) {
         val challenge = ByteArray(32).also(random::nextBytes)
-        val next = Peer(client, SealedCrypto(id, key, client, challenge))
-        lock.withLock {
-            check(peer == null && !stopped.get())
-            peer = next
+        val next = lock.withLock {
+            check(peer == null && !stopped.get() && (pinned == null || pinned == slot))
+            val secret = if (slot == 0) key else checkNotNull(offer).session(slot)
+            Peer(client, SealedCrypto(id, secret, client, challenge), slot).also { peer = it }
         }
         upload(next, challenge)
     }
@@ -138,6 +207,7 @@ internal class SealedTerminal(
     private fun detach() = lock.withLock {
         val old = checkNotNull(peer)
         peer = null
+        clearRequest()
         // Failed or incomplete handshakes never renew the pairing or reconnect window.
         if (old.phase == Phase.READY) {
             deadline = minOf(absolute, now() + 15 * 60000L)
@@ -154,6 +224,17 @@ internal class SealedTerminal(
             return authenticate(current)
         }
         val kind = plain[0].toInt()
+        if (kind == 5) {
+            try {
+                lock.withLock {
+                    check(plain.size == 33 && hosted == null && !stopped.get() && current.slot == 0 &&
+                        current.phase == Phase.READY && !approved && trustRequest == null)
+                    clearRequest()
+                    enrollment = Enrollment(plain.copyOfRange(1, 33), now() + 120000L)
+                }
+            } finally { plain.fill(0) }
+            return
+        }
         check(kind in 1..2 && plain.size > 1)
         if (kind == 2) {
             check(plain.size == 5)
@@ -168,6 +249,7 @@ internal class SealedTerminal(
             if (!live()) return
             current.phase = Phase.REPLAY
             paired = true
+            pinned = current.slot
             ticket.fill(0)
             deadline = absolute
             cursor = written
@@ -214,15 +296,21 @@ internal class SealedTerminal(
     private val writer = thread(start = false, name = "SealedTerminal-output") {
         try {
             while (live()) {
-                val (current, bytes) = lock.withLock {
-                    while (!stopped.get() && (peer?.phase != Phase.READY || cursor == written)) available.await()
+                val (current, kind, bytes) = lock.withLock {
+                    while (!stopped.get() && (peer?.phase != Phase.READY ||
+                            (cursor == written && peer?.ack == null))) available.await()
                     if (stopped.get()) return@thread
+                    val target = checkNotNull(peer)
+                    target.ack?.let {
+                        target.ack = null
+                        return@withLock Triple(target, 5, it)
+                    }
                     val count = minOf(written - cursor, TerminalFrame.LIMIT.toLong()).toInt()
                     val chunk = copyBytes(cursor, count)
                     cursor += count
-                    checkNotNull(peer) to chunk
+                    Triple(target, 3, chunk)
                 }
-                upload(current, current.crypto.output.seal(3, bytes))
+                upload(current, current.crypto.output.seal(kind, bytes))
             }
         } catch (_: Exception) {
             finish(BrowserStatus.FAILED)
@@ -291,6 +379,8 @@ internal class SealedTerminal(
         lock.withLock {
             ticket.fill(0)
             key.fill(0)
+            clearRequest()
+            offer?.clear()
             history.fill(0)
             peer = null
         }

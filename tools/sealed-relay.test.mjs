@@ -23,7 +23,7 @@ async function lab(t) {
   let device, browser;
   async function post(path,body='',headers={},route=id) {
     const android=['open','output','close'].includes(path);
-    const auth=android?device:(path==='claim'?ticket.toString('base64url'):browser);
+    const auth=android?device:path==='nonce'?null:(path==='claim'?ticket.toString('base64url'):browser);
     const req=request({hostname:'127.0.0.1',port:server.address().port,ca:tls.cert,
       method:'POST',path:'/d/'+route+'/'+path,headers:{
         host:android?'10.0.2.2:19443':url,...android?{}:{origin,'x-client-id':client},
@@ -38,6 +38,7 @@ async function lab(t) {
     if(res.statusCode===200 && path==='stream')return res;
     const chunks=[];
     for await (const chunk of res)chunks.push(chunk);
+    if (res.statusCode===200 && path==='nonce') return Buffer.concat(chunks).toString();
     if (res.statusCode===200 && path==='claim') browser=Buffer.concat(chunks).toString();
     return res.statusCode;
   }
@@ -133,6 +134,84 @@ test('Android close and hard deadline invalidate active browser',async t=>{
   }
 });
 
+function offer(count=1) {
+  const nonce=randomBytes(32);
+  const tickets=Array.from({length:count},()=>randomBytes(32));
+  const proofs=tickets.map(value=>createHash('sha256').update(value).digest());
+  return {
+    body:Buffer.concat([proof,nonce,...proofs]),
+    nonce:nonce.toString('base64url'),
+    claim:index=>({authorization:'Bearer '+tickets[index-1].toString('base64url')}),
+  };
+}
+
+test('lab validates offer, origin and client before releasing a live nonce',async t=>{
+  const {post,advance}=await lab(t);
+  for (const length of [0,31,33,64,95,97,223]) assert.equal(await post('open',randomBytes(length)),400);
+  assert.equal(await post('open',offer(6).body),413);
+  assert.equal(await post('open',Buffer.concat([proof,randomBytes(32),proof])),400);
+  assert.equal(await post('nonce'),410);
+  const first=offer();
+  assert.equal((await post('open',first.body)).statusCode,200);
+  assert.equal(await post('nonce','',{origin:'https://elsewhere.test'}),403);
+  assert.equal(await post('nonce','',{'x-client-id':'invalid'}),403);
+  assert.equal(await post('nonce','',{},token(16)),410);
+  assert.equal(await post('nonce','x'),413);
+  assert.equal(await post('nonce'),first.nonce);
+  advance(120000);
+  assert.equal(await post('nonce'),410);
+  assert.equal(await post('claim','',first.claim(1)),410);
+  const next=offer();
+  await post('open',next.body);
+  assert.equal(await post('nonce'),next.nonce);
+  assert.equal(await post('claim','',first.claim(1)),403);
+  assert.equal(await post('claim','',next.claim(1)),200);
+});
+
+test('trusted claim consumes the full offer, pins the slot across reconnects and ends on Android close',async t=>{
+  const {post,client}=await lab(t);
+  const trusted=offer(5);
+  const android=await post('open',trusted.body);
+  assert.equal(android.statusCode,200);
+  assert.equal(await post('claim','',trusted.claim(5)),200);
+  assert.equal(await post('nonce'),410);
+  assert.equal(await post('claim','',trusted.claim(1)),409);
+  assert.equal(await post('claim'),409);
+  const stream=await post('stream');
+  const cid=Buffer.from(client,'base64url');
+  await packet(android,4,Buffer.concat([cid,Buffer.of(5)]));
+  const opaque=randomBytes(32);
+  assert.equal(await post('output',Buffer.concat([cid,opaque])),204);
+  await packet(stream,8,opaque);
+  assert.equal(await post('detach'),204);
+  await packet(android,4,Buffer.of(0));
+  const changed=token(16);
+  const next=await post('stream','',{'x-client-id':changed});
+  await packet(android,4,Buffer.concat([Buffer.from(changed,'base64url'),Buffer.of(5)]));
+  const ended=once(next,'end');
+  next.resume();
+  assert.equal(await post('close'),204);
+  await ended;
+  assert.equal(await post('stream'),410);
+  await post('open',offer().body);
+  assert.equal(await post('stream'),403);
+  assert.equal(await post('claim','',trusted.claim(5)),403);
+});
+
+test('QR claim still uses a 16-byte client frame and invalidates trusted claims',async t=>{
+  const {post,client}=await lab(t);
+  await post('open',proof);
+  assert.equal(await post('nonce'),410);
+  await post('close');
+  const trusted=offer();
+  const android=await post('open',trusted.body);
+  assert.equal(await post('claim'),200);
+  assert.equal(await post('claim','',trusted.claim(1)),409);
+  assert.equal(await post('nonce'),410);
+  await post('stream');
+  await packet(android,4,Buffer.from(client,'base64url'));
+});
+
 const relayHost='emocio-relay.example.invalid';
 const webOrigin='https://emocio.example.invalid';
 const keys=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
@@ -180,6 +259,8 @@ test('hosted mode requires one canonical device ID and one P-256 SPKI',()=>{
 
 test('hosted relay permits only the pinned route, HTTPS proxy and trusted UI',async t=>{
   const {send}=await hostedRelay(t);
+  assert.equal((await send('nonce','',{origin:webOrigin})).statusCode,404);
+  assert.equal((await send('open',offer().body)).statusCode,413);
   assert.equal((await send('healthz','',{host:'localhost','x-forwarded-proto':'http'},'GET')).statusCode,200);
   for(const headers of [{host:'localhost'}, {'x-forwarded-proto':'http'}, {'x-forwarded-proto':'https,http'},
       {origin:webOrigin}]) assert.equal((await send('challenge','',headers)).statusCode,403);

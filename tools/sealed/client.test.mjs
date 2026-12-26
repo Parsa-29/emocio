@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createCipheriv, createDecipheriv, hkdfSync, webcrypto } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, webcrypto } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -49,10 +49,10 @@ test('Web Crypto matches both fixed Android packets and rejects repeated counter
   await assert.rejects(box.seal(1, Buffer.alloc(16385)));
 });
 
-function packet(client, direction, seq, data) {
+function packet(client, direction, seq, data, master = secret) {
   const aad = Buffer.from('Emocio/v1/' + id + '/' + direction);
   const salt = Buffer.concat([Buffer.from(client, 'base64url'), challenge]);
-  const key = hkdfSync('sha256', secret, salt, aad, 32);
+  const key = hkdfSync('sha256', master, salt, aad, 32);
   const iv = Buffer.alloc(12);
   iv.writeUInt32BE(seq, 8);
   if (direction === 'input') {
@@ -81,7 +81,7 @@ async function until(predicate) {
 }
 
 function page({ href = link, storage = new Map(), streamStatus = [], sendStatus = [], claim = token,
-                target = relay, loading = false, indexedDB } = {}) {
+                target = relay, loading = false, indexedDB, master, nonce, claimStatus = 200 } = {}) {
   const r = [], elements = {}, intervals = new Map(), timeouts = new Map();
   const el = name => elements[name] ??= { dataset: {}, addEventListener() {}, focus() {},
     close() { this.open = false; }, showModal() { this.open = true; } };
@@ -89,7 +89,7 @@ function page({ href = link, storage = new Map(), streamStatus = [], sendStatus 
     client: () => r.at(-1).headers['X-Client-Id'],
     output(seq, kind, text = '') {
       const plain = Buffer.concat([Buffer.from([kind]), Buffer.from(text)]);
-      return frame(packet(p.client(), 'output', seq, plain));
+      return frame(packet(p.client(), 'output', seq, plain, master));
     },
     async prove() {
       await until(() => p.stream);
@@ -126,7 +126,8 @@ function page({ href = link, storage = new Map(), streamStatus = [], sendStatus 
     FitAddon: { FitAddon: class { activate() {} fit() { p.term.resize(90, 26); } } },
     async fetch(url, options) {
       r.push({ url, ...options, address: p.href });
-      if (url === target + '/claim') return new Response(claim);
+      if (url === target + '/nonce') return new Response(nonce);
+      if (url === target + '/claim') return new Response(claim, { status: claimStatus });
       if (url === target + '/stream') {
         const status = streamStatus.shift() ?? 200;
         if (status !== 200) return new Response(null, { status });
@@ -486,4 +487,202 @@ test('lost input drops queued bytes, allows manual reconnect, and never repeats 
   assert.equal(p.sends().length, 3);
   p.stream.close();
   await until(() => p.storage.size === 0);
+});
+
+async function requestTrust() {
+  const indexedDB = database();
+  const p = page({ indexedDB });
+  await p.prove();
+  assert.equal(p.el('trust').disabled, true);
+  p.stream.enqueue(p.output(0, 0));
+  await until(() => p.sends().length === 2);
+  await p.el('trust').onclick();
+  await until(() => p.sends().length === 3);
+  const control = packet(p.client(), 'input', 2, p.sends()[2].body);
+  assert.equal(control.length, 33);
+  assert.equal(control[0], 5);
+  const seed = control.subarray(1);
+  const digest = createHash('sha256').update(seed).digest();
+  assert.ok(p.el('hint').textContent.includes(digest.toString('hex').slice(0, 12).toUpperCase()));
+  assert.equal(p.el('trust').dataset.state, 'pending');
+  const pending = indexedDB.records.get('trust:' + id);
+  assert.equal(pending.approved, false);
+  assert.equal(pending.key.extractable, false);
+  assert.deepEqual(pending.key.usages, ['sign']);
+  await assert.rejects(webcrypto.subtle.exportKey('raw', pending.key));
+  assert.ok(!JSON.stringify([pending, ...p.storage.values(), ...p.r]).includes(seed.toString('base64url')));
+  return { p, indexedDB, digest, seed };
+}
+
+async function trusted() {
+  const { p, indexedDB, digest, seed } = await requestTrust();
+  p.stream.enqueue(p.output(1, 5, digest));
+  await until(() => p.el('trust').dataset.state === 'trusted');
+  assert.equal(indexedDB.records.get('trust:' + id).approved, true);
+  assert.ok(indexedDB.records.get(id).ciphertext);
+  assert.equal(p.term.buffer.active.getLine(0).translateToString(true), '');
+  p.hide();
+  await wait(1); // Let pagehide finish refreshing the old session.
+
+  const nonce = Buffer.alloc(32, 17).toString('base64url');
+  const derive = purpose => createHmac('sha256', seed).update('Emocio/trust/v1/' + id + '/' + nonce + '/' + purpose).digest();
+  return { indexedDB, nonce, master: derive('key'), proof: derive('ticket').toString('base64url'), href: url };
+}
+
+test('only explicit Android approval of the matching request establishes trust', async () => {
+  for (const mode of ['timeout', 'mismatch', 'detach']) {
+    const { p, indexedDB } = await requestTrust();
+    const other = page({ href: url, indexedDB });
+    await until(() => other.el('pairing').open);
+    if (mode === 'mismatch') p.stream.enqueue(p.output(1, 5, Buffer.alloc(32)));
+    if (mode === 'timeout') [...p.timeouts].find(([, ms]) => ms === 120000)[0]();
+    if (mode === 'detach') p.hide();
+    await until(() => !indexedDB.records.has('trust:' + id));
+    assert.notEqual(p.el('trust').dataset.state, 'trusted');
+    assert.match([p.el('hint').textContent, p.el('pair-error').textContent].join(' '), /remove [0-9A-F]{12}.*Android/i);
+  }
+});
+
+test('a trusted bookmark resumes the wrapped session or requests a new session after Linux restarts', async () => {
+  for (const state of [200, 403, 410, 'expired']) {
+    const opts = await trusted();
+    if (state === 'expired') opts.indexedDB.records.get(id).expires = Date.now() - 1;
+    const q = page({ ...opts, master: state === 200 ? secret : opts.master, streamStatus: state === 'expired' ? [] : [state] });
+    await until(() => q.el('status').textContent === 'Trusted device');
+    assert.equal(q.r.length, 0);
+    q.el('reconnect').onclick();
+    await q.prove();
+    const paths = q.r.map(req => req.url.slice(relay.length));
+    if (state === 200) assert.deepEqual(paths, ['/stream', '/send']);
+    else {
+      assert.deepEqual(paths, [...(state === 'expired' ? [] : ['/stream']), '/nonce', '/claim', '/stream', '/send']);
+      const request = q.r.at(-4);
+      assert.equal(request.headers.Authorization, undefined);
+      assert.equal(request.credentials, 'omit');
+      assert.equal(request.method, 'POST');
+      assert.ok(q.r.at(-3).headers.Authorization === 'Bearer ' + opts.proof);
+      assert.deepEqual([...packet(q.client(), 'input', 0, q.sends()[0].body, opts.master)], [0]);
+    }
+    q.stream.enqueue(q.output(0, 0));
+    await until(() => q.el('status').textContent === 'Connected' && opts.indexedDB.records.get(id));
+    assert.equal(q.el('trust').textContent, 'Forget device');
+    await q.el('stop').onclick();
+    await until(() => !opts.indexedDB.records.has(id));
+    assert.equal(opts.indexedDB.records.get('trust:' + id).approved, true);
+  }
+});
+
+test('a revoked device never opens a stream or retries its claim, and can forget locally', async () => {
+  const opts = await trusted();
+  const q = page({ ...opts, claimStatus: 403, streamStatus: [403] });
+  await until(() => q.el('status').textContent === 'Trusted device');
+  q.el('reconnect').onclick();
+  await until(() => q.r.length >= 3 && !q.el('reconnect').disabled);
+  assert.deepEqual(q.r.map(req => req.url.slice(relay.length)), ['/stream', '/nonce', '/claim']);
+  assert.equal(q.el('keys').disabled, true);
+  assert.equal(q.el('status').textContent, 'Access unavailable');
+  assert.equal(q.el('pair-again').hidden, false);
+  assert.match(q.el('hint').textContent, /Could not reconnect.*Android/);
+  await q.el('trust').onclick();
+  await until(() => q.el('pairing').open);
+  assert.equal(opts.indexedDB.records.size, 0);
+});
+
+test('the hosted site cannot initiate a trust request', async () => {
+  const p = page({ href: link.replace(origin, hostedUI), target: hostedRelay, indexedDB: database() });
+  await p.prove();
+  p.stream.enqueue(p.output(0, 0));
+  await until(() => p.sends().length === 2);
+  assert.equal(p.el('trust').hidden, true);
+  await p.el('trust').onclick();
+  assert.equal(p.sends().length, 2);
+});
+
+test('a new QR can replace revoked trust only after another explicit Android approval', async () => {
+  const { indexedDB } = await trusted();
+  const old = indexedDB.records.get('trust:' + id);
+  const p = page({ indexedDB });
+  await p.prove();
+  p.stream.enqueue(p.output(0, 0));
+  await until(() => p.sends().length === 2);
+  assert.equal(indexedDB.records.get('trust:' + id).digest, old.digest);
+  await p.el('trust').onclick();
+  await until(() => p.sends().length === 3);
+  const seed = packet(p.client(), 'input', 2, p.sends()[2].body).subarray(1);
+  const digest = createHash('sha256').update(seed).digest();
+  assert.equal(indexedDB.records.get('trust:' + id).digest, old.digest);
+  p.stream.enqueue(p.output(1, 5, digest));
+  await until(() => p.el('trust').dataset.state === 'trusted');
+  assert.equal(indexedDB.records.get('trust:' + id).digest, digest.toString('base64url'));
+});
+
+test('a connected trusted profile can forget both local records without ending the current tab', async () => {
+  const { p, indexedDB, digest } = await requestTrust();
+  p.stream.enqueue(p.output(1, 5, digest));
+  await until(() => p.el('trust').dataset.state === 'trusted');
+  await p.el('trust').onclick();
+  assert.equal(p.el('status').textContent, 'Connected');
+  assert.equal(indexedDB.records.size, 0);
+  const q = page({ indexedDB, href: url });
+  await until(() => q.el('pairing').open);
+  assert.equal(q.r.length, 0);
+});
+
+test('the restored bookmark identifies the same device code and resists stale profile use', async () => {
+  const opts = await trusted();
+  const stored = opts.indexedDB.records.get('trust:' + id);
+  const code = Buffer.from(stored.digest, 'base64url').toString('hex').slice(0, 12).toUpperCase();
+  const first = page(opts), second = page(opts);
+  await until(() => first.el('status').textContent === 'Trusted device' &&
+    second.el('status').textContent === 'Trusted device');
+  assert.ok(first.el('hint').textContent.includes(code));
+  await first.el('trust').onclick();
+  assert.equal(opts.indexedDB.records.size, 0);
+  second.el('reconnect').onclick();
+  await until(() => !second.el('reconnect').disabled || second.el('pairing').open);
+  assert.equal(second.r.length, 0);
+  assert.equal(second.el('keys').disabled, true);
+});
+
+test('a one-time QR after revocation remains a one-time session on reload, even with old approved metadata', async () => {
+  for (const remember of [false, true]) {
+    const opts = await trusted();
+    const old = page({ ...opts, claimStatus: 403, streamStatus: [403] });
+    await until(() => old.el('status').textContent === 'Trusted device');
+    old.el('reconnect').onclick();
+    await until(() => old.r.length >= 3 && !old.el('reconnect').disabled);
+    const { indexedDB } = opts;
+    const p = page({ indexedDB });
+    await p.prove();
+    p.stream.enqueue(p.output(0, 0));
+    await until(() => p.sends().length === 2);
+    if (remember) await p.el('remember').onclick();
+    p.hide();
+    const reload = page({ href: url, storage: p.storage, indexedDB });
+    await until(() => reload.stream || reload.el('status').textContent === 'Trusted device');
+    assert.notEqual(reload.el('status').textContent, 'Trusted device');
+    await reload.prove();
+    reload.stream.enqueue(reload.output(0, 0));
+    await until(() => reload.sends().length === 2);
+    assert.notEqual(reload.el('trust').dataset.state, 'trusted');
+    assert.equal(indexedDB.records.has(id), remember);
+    assert.equal(indexedDB.records.get(id)?.trustedDigest, undefined);
+    assert.deepEqual(reload.r.map(req => req.url.slice(relay.length)), ['/stream', '/send', '/send']);
+  }
+});
+
+test('trust approval upgrades a previously saved short session and scopes the wrapped record to the approved key', async () => {
+  const { p, indexedDB } = await remembered();
+  await p.el('trust').onclick();
+  await until(() => p.sends().length === 3);
+  const seed = packet(p.client(), 'input', 2, p.sends()[2].body).subarray(1);
+  const digest = createHash('sha256').update(seed).digest();
+  p.stream.enqueue(p.output(1, 5, digest));
+  await until(() => p.el('trust').dataset.state === 'trusted');
+  assert.equal(indexedDB.records.get(id).trustedDigest, digest.toString('base64url'));
+  p.hide();
+  indexedDB.records.delete('trust:' + id);
+  const q = page({ href: url, indexedDB });
+  await until(() => q.el('pairing').open);
+  assert.equal(q.r.length, 0);
 });

@@ -158,10 +158,49 @@ object LocalRuntime {
 
     private var pendingSealed: Any? = null
 
+    private val trustWorker = Executors.newSingleThreadExecutor()
+    // Mutations are initiated on the main thread. Do not publish a cached offer
+    // while its keys are being updated, even when the VM is between sessions.
+    private var trustUpdates = 0
+    internal val trustRequest get() = (web as? SealedTerminal)?.trustRequest
+
+    private fun updateTrust(done: (Boolean) -> Unit, operation: () -> Boolean) {
+        trustUpdates++
+        trustWorker.execute {
+            val ok = runCatching(operation).getOrDefault(false)
+            main.post {
+                trustUpdates--
+                done(ok)
+            }
+        }
+    }
+
+    internal fun approveTrust(request: SealedTerminal.TrustRequest, done: (Boolean) -> Unit) {
+        val endpoint = web as? SealedTerminal ?: return done(false)
+        updateTrust(done) {
+            endpoint.approveTrust(request, TrustedDevices::add, TrustedDevices::remove)
+        }
+    }
+
+    internal fun revokeTrust(id: String, done: (Boolean) -> Unit) {
+        // A live offer contains per-session keys for all its candidates. Retire
+        // it locally before deleting an alias, even if the relay is unreachable.
+        pendingSealed = null
+        if (web is SealedTerminal) {
+            web = null
+            TerminalIO.disableWeb()
+            publish(state.copy(webEnabled = false, browser = BrowserStatus.OFF, sealedAddress = null))
+        }
+        updateTrust(done) {
+            TrustedDevices.remove(id)
+            true
+        }
+    }
+
     fun startSealed(context: Context) {
         val hosted = context.resources.getBoolean(R.bool.hosted_relay)
         if (!hosted && !context.resources.getBoolean(R.bool.sealed_lab)) return
-        if (pendingSealed != null) return
+        if (pendingSealed != null || trustUpdates != 0) return
         val session = current ?: return
         if (!available(context) || !state.terminal || state.phase != LocalPhase.READY || state.webEnabled) return
         val request = Any()

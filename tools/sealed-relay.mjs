@@ -5,6 +5,7 @@ import {createServer as httpsServer} from 'node:https';
 const relayHost = 'emocio-relay.example.invalid';
 const minute = 60_000;
 const token = () => randomBytes(32).toString('base64url');
+const maxLabOffer = 32 * (2 + 5); // QR proof, offer nonce and up to five trusted proofs.
 
 function frame(kind, payload) {
   const data=Buffer.allocUnsafe(5+payload.length);
@@ -23,6 +24,18 @@ function matches(header, expected) {
   const value = Buffer.from(header ?? '');
   const wanted = Buffer.from('Bearer '+expected);
   return value.length === wanted.length && timingSafeEqual(value,wanted);
+}
+
+function parseOffer(data) {
+  if (data.length===32) return {proofs:[data]};
+  if (data.length<96 || data.length>maxLabOffer || data.length%32) return null;
+  const proofs=[data.subarray(0,32)];
+  for (let i=64;i<data.length;i+=32) {
+    const proof=data.subarray(i,i+32);
+    if (proofs.some(value=>value.equals(proof))) return null;
+    proofs.push(proof);
+  }
+  return {proofs,nonce:data.toString('base64url',32,64)};
 }
 
 function registration(deviceId,publicKey,now) {
@@ -82,7 +95,7 @@ export function createSealedRelay({cert,key,hosted=false,deviceId,publicKey,now=
     current=undefined;
     s.browser?.end();
     s.android.end(frame(6,Buffer.of(expired?1:0)));
-    s.proof=s.device=s.token=s.client=undefined;
+    s.offer=s.device=s.token=s.client=undefined;
   }
   function close() {
     clearInterval(timer);
@@ -141,10 +154,10 @@ export function createSealedRelay({cert,key,hosted=false,deviceId,publicKey,now=
     };
     if (hosted && req.method==='GET' && req.url==='/healthz') return reply(200,'ok');
     if (hosted && (h.host!==relayHost || h['x-forwarded-proto']!=='https')) return reply(403);
-    const parts=/^\/d\/([A-Za-z0-9_-]{22})\/(challenge|open|output|close|claim|stream|send|alive|detach|stop)$/.exec(req.url);
+    const parts=/^\/d\/([A-Za-z0-9_-]{22})\/(challenge|open|output|close|nonce|claim|stream|send|alive|detach|stop)$/.exec(req.url);
     if (!parts || !decode(parts[1],16)) return reply(404);
     const [,id,op]=parts;
-    if (!hosted && op==='challenge') return reply(404);
+    if (hosted ? op==='nonce' : op==='challenge') return reply(404);
     if (['challenge','open','output','close'].includes(op)) {
       if ((!hosted && h.host!=='10.0.2.2:19443') || h.origin!==undefined) return reply(403);
     } else {
@@ -158,7 +171,7 @@ export function createSealedRelay({cert,key,hosted=false,deviceId,publicKey,now=
     }
     if (hosted && id!==deviceId) return reply(403);
     if (req.method!=='POST') return reply(405);
-    const limit=op==='output'?16429:op==='send'?16413:op==='open'?32:0;
+    const limit=op==='output'?16429:op==='send'?16413:op==='open'?(hosted?32:maxLabOffer):0;
     if ((!hosted && h['transfer-encoding']) || Number(h['content-length'])>limit) return reply(413);
     const before=current;
     // A proxy can translate HTTP/2 into chunked HTTP/1.1 without a declared length.
@@ -183,9 +196,10 @@ export function createSealedRelay({cert,key,hosted=false,deviceId,publicKey,now=
     }
     if (op==='open') {
       if (s) return reply(409);
-      if (data.length!==32) return reply(400);
+      const offer=parseOffer(data);
+      if (!offer) return reply(400);
       if (hosted && !auth.authorize(h,data)) return reply(403);
-      const next=current={id,proof:data,android:res,device:token(),deadline:now()+2*minute,absolute:now()+480*minute};
+      const next=current={id,offer,android:res,device:token(),deadline:now()+2*minute,absolute:now()+480*minute};
       res.once('close',()=>end(next));
       res.writeHead(200,{'X-Device-Token':next.device,'Content-Type':'application/octet-stream'});
       return res.flushHeaders();
@@ -203,11 +217,20 @@ export function createSealedRelay({cert,key,hosted=false,deviceId,publicKey,now=
     }
     const client=decode(h['x-client-id'],16);
     if (!client) return reply(403);
+    if (op==='nonce') return s.offer?.nonce ? reply(200,s.offer.nonce) : reply(410);
     if (op==='claim') {
-      if (!s.proof) return reply(409);
+      if (!s.offer) return reply(409);
       const ticket=decode(/^Bearer (\S+)$/.exec(h.authorization)?.[1],32);
-      if (!ticket || !timingSafeEqual(createHash('sha256').update(ticket).digest(),s.proof)) return reply(403);
-      s.proof=undefined;
+      if (!ticket) return reply(403);
+      const digest=createHash('sha256').update(ticket).digest();
+      let slot=-1;
+      for (const [index,proof] of s.offer.proofs.entries()) {
+        if (timingSafeEqual(digest,proof)) slot=index;
+      }
+      if (slot<0) return reply(403);
+      // The first accepted claim consumes every option and fixes the peer for all reattachments.
+      s.slot=slot;
+      s.offer=undefined;
       s.token=token();
       s.deadline=now()+15*minute;
       return reply(200,s.token);
@@ -223,7 +246,8 @@ export function createSealedRelay({cert,key,hosted=false,deviceId,publicKey,now=
       res.once('close',()=>detach(s,res));
       res.writeHead(200,{'Content-Type':'application/octet-stream'});
       res.flushHeaders();
-      return forward(s,s.android,4,client);
+      const attachment=s.slot ? Buffer.concat([client,Buffer.of(s.slot)]) : client;
+      return forward(s,s.android,4,attachment);
     }
     if (s.browser && !client.equals(s.client)) return reply(409);
     if (op==='detach') {

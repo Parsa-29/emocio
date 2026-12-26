@@ -68,6 +68,8 @@ class MainActivity : Activity() {
     private var localCard: RuntimeCard? = null
     private var remoteDialog: AlertDialog? = null
     private var claudeDialog: AlertDialog? = null
+    internal var trustDialog: AlertDialog? = null
+        private set
     private var screen = Screen.INTRO
     private var stage = Stage.EMPTY
     private var busy = false
@@ -127,6 +129,7 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+        trustDialog?.dismiss()
         claudeDialog?.dismiss()
         remoteDialog?.dismiss()
         LocalRuntime.detach(::showRuntime)
@@ -326,6 +329,10 @@ class MainActivity : Activity() {
         freeStorage = null
         content.removeAllViews()
         content.brand()
+        if (resources.getBoolean(R.bool.sealed_lab)) {
+            content.action(R.string.trusted_devices, primary = false, compact = true, click = ::manageTrust)
+                .layoutParams.width = MATCH_PARENT
+        }
         when (screen) {
             Screen.INTRO -> intro()
             Screen.REPORT -> summary()
@@ -448,6 +455,77 @@ class MainActivity : Activity() {
         val row = block(top = 10, horizontal = true)
         row.label(getString(name), 14, GRAY, weight = 1f)
         row.label(getString(result), 14, color, weight = 1.6f, bold = true).gravity = Gravity.END
+    }
+
+    private fun showTrust(builder: AlertDialog.Builder): AlertDialog {
+        trustDialog?.dismiss()
+        val dialog = builder.setNegativeButton(android.R.string.cancel, null).create()
+        trustDialog = dialog
+        dialog.setOnDismissListener { if (trustDialog === dialog) trustDialog = null }
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.show()
+        return dialog
+    }
+
+    private fun manageTrust() {
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24.dp, 12.dp, 24.dp, 8.dp)
+        }
+        val description = body.label(getString(R.string.trust_loading), 15)
+        val dialog = showTrust(AlertDialog.Builder(this)
+            .setTitle(R.string.trusted_devices)
+            .setView(ScrollView(this).apply { addView(body) })
+            .setNeutralButton(R.string.again) { _, _ -> manageTrust() })
+        worker.execute {
+            val ids = runCatching { TrustedDevices.list() }.getOrNull()
+            runOnUiThread {
+                if (dialog !== trustDialog || !dialog.isShowing) return@runOnUiThread
+                val request = LocalRuntime.trustRequest
+                description.setText(when {
+                    ids == null -> R.string.trust_failed
+                    ids.size >= TrustedDevices.LIMIT -> R.string.trust_full
+                    request != null -> R.string.trust_requested
+                    ids.isEmpty() -> R.string.trust_empty
+                    else -> R.string.trust_saved
+                })
+                if (ids == null) return@runOnUiThread
+                if (request != null && ids.size < TrustedDevices.LIMIT) {
+                    body.action(R.string.trust_review, 12) { confirmTrust(request.fingerprint, request) }
+                        .text = getString(R.string.trust_review, request.fingerprint)
+                }
+                ids.forEach { id ->
+                    body.action(R.string.trust_revoke_device, 6, primary = false) {
+                        confirmTrust(id, null)
+                    }.apply {
+                        text = getString(R.string.trust_revoke_device, id)
+                        setTextColor(ALERT)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun confirmTrust(id: String, request: SealedTerminal.TrustRequest?) {
+        val approve = request != null
+        val action = if (approve) R.string.trust_approve else R.string.trust_revoke
+        val message = if (approve) R.string.trust_compare else R.string.trust_remove
+        val dialog = showTrust(AlertDialog.Builder(this)
+            .setTitle(action)
+            .setMessage(getString(message, id))
+            .setPositiveButton(action) { current, _ ->
+                if (current !== trustDialog || trustDialog?.isShowing != true) return@setPositiveButton
+                val done: (Boolean) -> Unit = { success ->
+                    val notice = when {
+                        !success -> R.string.trust_failed
+                        approve -> R.string.trust_added
+                        else -> R.string.trust_removed
+                    }
+                    android.widget.Toast.makeText(applicationContext, notice, android.widget.Toast.LENGTH_LONG).show()
+                }
+                if (request != null) LocalRuntime.approveTrust(request, done) else LocalRuntime.revokeTrust(id, done)
+            })
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).filterTouchesWhenObscured = true
     }
 
     internal fun confirmClaude(status: ClaudeStatus, change: (Boolean) -> Unit): AlertDialog {

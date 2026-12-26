@@ -66,7 +66,7 @@ internal class SealedCrypto(id: String, key: ByteArray, client: ByteArray, chall
         }
 
         fun seal(kind: Int, bytes: ByteArray = byteArrayOf()): ByteArray {
-            require(kind in 0..4 && bytes.size <= TerminalFrame.LIMIT)
+            require(kind in 0..5 && bytes.size <= TerminalFrame.LIMIT)
             val iv = nextIv()
             return iv + cipher(Cipher.ENCRYPT_MODE, iv).doFinal(byteArrayOf(kind.toByte()) + bytes)
         }

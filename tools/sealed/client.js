@@ -34,6 +34,9 @@
   const keys = byId('keys');
   const reconnect = byId('reconnect');
   const remember = byId('remember');
+  const trust = byId('trust');
+  const pairAgain = byId('pair-again');
+  const lab = ui === 'https://127.0.0.1:19444';
   const stop = byId('stop');
   const status = byId('status');
   const encoder = new TextEncoder();
@@ -77,8 +80,96 @@
     });
   }
 
+  // Separate from the expiring session. Only a matching encrypted Android
+  // acknowledgement promotes a pending key. Keep just a reference in the UI.
+  const trustKey = id => 'trust:' + id;
+  let trusted, pending;
+  function fingerprint(digest) {
+    return Array.from(decode(digest, 32).subarray(0, 6), b => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+  }
+
+  function approved(id, record) {
+    if (record?.approved !== true || record.key?.extractable !== false ||
+        record.key.algorithm?.name !== 'HMAC' || record.key.algorithm.hash?.name !== 'SHA-256') return;
+    decode(record.digest, 32);
+    return { id, digest: record.digest };
+  }
+
+  function discardRequest({ id, digest }) {
+    const name = trustKey(id);
+    return withRecord(name, (store, record) => {
+      if (record?.candidate?.digest === digest) {
+        delete record.candidate;
+        store.put(record, name);
+      } else if (record?.digest === digest && !record.approved) store.delete(name);
+    });
+  }
+
+  function removeTrust({ id, digest }) {
+    const name = trustKey(id);
+    return withRecord(name, (store, record) => {
+      if (record?.digest === digest) store.delete(name);
+    });
+  }
+
+  function cancelRequest() {
+    if (!pending) return '';
+    const code = fingerprint(pending.digest);
+    clearTimeout(pending.timer);
+    discardRequest(pending).catch(() => {});
+    pending = null;
+    return ' If listed, remove ' + code + ' from Trusted Devices on Android.';
+  }
+
+  async function requestTrust(session) {
+    const id = access.id;
+    const name = trustKey(id);
+    const seed = crypto.getRandomValues(new Uint8Array(32));
+    try {
+      const key = await crypto.subtle.importKey('raw', seed, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+      const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', seed));
+      const digest = encode(hash);
+      const code = fingerprint(digest);
+      const stored = await withRecord(name, (store, record) => {
+        if (active !== session) return false;
+        // A fresh QR can renew a revoked pairing. Keep the previous key until approval.
+        const candidate = { key, digest, approved: false };
+        store.put(record?.approved ? { ...record, candidate } : candidate, name);
+        return true;
+      });
+      if (!stored) throw new Error();
+      if (active !== session) return await discardRequest({ id, digest });
+      const timer = setTimeout(() => {
+        show('Connected', 'Approval expired.' + cancelRequest());
+      }, 120000);
+      pending = { id, digest, timer };
+      session.requested = true;
+      show('Connected', 'Compare ' + code + ' with Android. Only trust a private profile. If interrupted, remove this code from Trusted Devices on Android.');
+      await send(5, seed);
+    } finally { seed.fill(0); }
+  }
+
+  async function acceptTrust(session, digest) {
+    const request = pending;
+    if (!request || request.digest !== digest) throw new ProtocolError();
+    clearTimeout(request.timer);
+    const name = trustKey(request.id);
+    const stored = await withRecord(name, (store, record) => {
+      const candidate = record?.approved ? record.candidate : record;
+      if (pending !== request || candidate?.digest !== digest) return false;
+      store.put({ ...candidate, approved: true }, name);
+      return true;
+    });
+    if (session !== active) return;
+    if (!stored) throw new ProtocolError();
+    trusted = { id: request.id, digest };
+    pending = null;
+    await saveTrustedSession(session);
+  }
+
   const windowMs = 15 * 60000;
-  const context = id => encoder.encode('Emocio/browser/v1/' + ui + '/d/' + id);
+  const context = (id, digest) => encoder.encode('Emocio/browser/v1/' + ui + '/d/' + id +
+    (digest ? '/trust/' + digest : ''));
   function erase({ id, saved }, expiredOnly = false) {
     return withRecord(id, (store, record) => {
       if (record && record.saved === saved && (!expiredOnly || record.expires <= Date.now())) store.delete(id);
@@ -123,18 +214,19 @@
         store.delete(id);
         return;
       }
-      return { id, saved, expires };
+      return { id, saved, expires, trustedDigest: record.trustedDigest };
     });
   }
 
   // A bookmark holds only a reference. Re-read on click in case a different
   // tab has forgotten this browser or paired a different session since load.
-  async function unlock({ id, saved }) {
+  async function unlock({ id, saved, trustedDigest }) {
     const record = await withRecord(id, (_, value) => value);
-    if (record?.saved !== saved || record.expires <= Date.now() || record.key?.extractable !== false)
+    if (record?.saved !== saved || record.trustedDigest !== trustedDigest ||
+        record.expires <= Date.now() || record.key?.extractable !== false)
       throw new ProtocolError();
     const bytes = await crypto.subtle.decrypt({
-      name: 'AES-GCM', iv: decode(saved, 12), additionalData: context(id),
+      name: 'AES-GCM', iv: decode(saved, 12), additionalData: context(id, trustedDigest),
     }, record.key, record.ciphertext);
     if (bytes.byteLength !== 64) throw new ProtocolError();
     return { token: encode(new Uint8Array(bytes, 0, 32)), key: encode(new Uint8Array(bytes, 32)) };
@@ -143,7 +235,7 @@
   function forget(expiredOnly = false) {
     clearTimeout(expiryTimer);
     if (access?.saved) erase(access, expiredOnly).catch(() => {});
-    try { sessionStorage.removeItem(storageKey(access.id)); } catch { /* Storage unavailable. */ }
+    try { if (access) sessionStorage.removeItem(storageKey(access.id)); } catch { /* Storage unavailable. */ }
     access = null;
   }
 
@@ -152,11 +244,16 @@
     if (!initialLink) {
       const tab = restoreTab();
       access = tab.token ? tab : globalThis.indexedDB && await restoreSaved(tab.id).catch(() => null);
+      // A QR tab or a manually remembered session is independent of any old
+      // trust record, including one that Android has since revoked.
+      if (lab && globalThis.indexedDB && (!access || access.trustedDigest))
+        trusted = await withRecord(trustKey(tab.id), (_, record) => approved(tab.id, record)).catch(() => null);
+      if (access?.trustedDigest && trusted?.digest !== access.trustedDigest) forget();
       bookmark = access?.saved && tab.marker !== access.saved;
     }
     // A new QR can arrive while IndexedDB opens. It always takes priority.
     if (initialLink) {
-      access = null;
+      access = trusted = null;
       bookmark = false;
       access = parseLink(initialLink);
     }
@@ -182,12 +279,22 @@
     const live = label === 'Connected';
     status.textContent = label;
     status.dataset.live = String(live);
-    byId('hint').textContent = message;
+    const prefix = trusted ? fingerprint(trusted.digest) + ' · ' : '';
+    byId('hint').textContent = message.startsWith(prefix) ? message : prefix + message;
     screen.inert = keys.disabled = !live;
-    reconnect.disabled = !(access?.token || access?.saved) || !!active || label === 'Stopping';
+    reconnect.disabled = !(access?.token || access?.saved || trusted) || !!active || label === 'Stopping' || saving;
+    pairAgain.hidden = !trusted || !!active || label === 'Stopping';
+    trust.hidden = !lab || (!trusted && !active?.qr);
+    trust.disabled = trust.hidden || saving || !!pending || label === 'Stopping' ||
+      (trusted ? !!active && !live : !live || !!active.requested);
+    trust.dataset.state = pending ? 'pending' : trusted ? 'trusted' : 'new';
+    trust.textContent = pending ? 'Awaiting approval' : trusted ? 'Forget device' : 'Trust device';
+    trust.title = trusted ? 'Forget this profile locally. Revoke access on Android to remove the device.' :
+      'Allow this private profile to reconnect after Linux restarts. Approve on Android.';
     stop.disabled = !live;
     const saved = !!access?.saved;
-    remember.disabled = saving || (!live && (!saved || reconnect.disabled));
+    remember.hidden = !!(trusted || pending);
+    remember.disabled = remember.hidden || saving || (!live && (!saved || reconnect.disabled));
     remember.dataset.saved = String(saved);
     remember.textContent = saved ? 'Forget browser' : 'Remember browser';
     clearTimeout(expiryTimer);
@@ -199,10 +306,70 @@
     }
   }
 
+  trust.onclick = async () => {
+    if (trust.disabled) return;
+    const session = active;
+    saving = trust.disabled = remember.disabled = reconnect.disabled = true;
+    try {
+      if (trusted) {
+        await removeTrust(trusted);
+        trusted = null;
+        if (access?.saved) {
+          await erase(access);
+          if (access) {
+            delete access.trustedDigest;
+            delete access.saved;
+            delete access.expires;
+          }
+        }
+        if (!active) {
+          forget();
+          return prompt('Forgotten here. Revoke the device on Android to remove its access.');
+        }
+        writeTab();
+        byId('hint').textContent = 'Forgotten here. Stop ends this session. Revoke the device on Android to remove its access.';
+      } else await requestTrust(session);
+    } catch {
+      byId('hint').textContent = 'Could not update this browser. Check storage permissions and manage trusted devices on Android.';
+    } finally {
+      saving = false;
+      show(status.textContent, byId('hint').textContent);
+    }
+  };
+
+  async function saveSession(current, trustedDigest) {
+    const { id, token, key } = current;
+    const wrappingKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const bytes = new Uint8Array(64);
+    bytes.set(decode(token, 32));
+    bytes.set(decode(key, 32), 32);
+    const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: context(id, trustedDigest) }, wrappingKey, bytes);
+    const record = { key: wrappingKey, saved: encode(iv), ciphertext, expires: Date.now() + windowMs, trustedDigest };
+    if (current !== access || !active) return;
+    await withRecord(id, store => store.put(record, id));
+    if (current !== access || !active) return await erase({ id, saved: record.saved });
+    current.trustedDigest = trustedDigest;
+    current.saved = record.saved;
+    current.expires = record.expires;
+    writeTab();
+  }
+
+  async function saveTrustedSession(session) {
+    let message = 'Bookmark this address. After restarting Linux, enable encrypted access on Android and reconnect.';
+    try {
+      await saveSession(access, trusted.digest);
+    } catch { message = 'Device trusted. Could not save the current session. Keep this tab open.'; }
+    if (session === active) {
+      session.trustHint = message;
+      show('Connected', message);
+    }
+  }
+
   remember.onclick = async () => {
     if (remember.disabled || !access) return;
     const current = access;
-    const { id, token, key, saved } = current;
+    const { saved } = current;
     saving = remember.disabled = true;
     try {
       if (saved) {
@@ -217,19 +384,9 @@
         writeTab();
         byId('hint').textContent = 'Browser forgotten. Only this tab can reconnect.';
       } else {
-        const wrappingKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
-        const iv = crypto.getRandomValues(new Uint8Array(12));
-        const bytes = new Uint8Array(64);
-        bytes.set(decode(token, 32));
-        bytes.set(decode(key, 32), 32);
-        const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: context(id) }, wrappingKey, bytes);
-        const record = { key: wrappingKey, saved: encode(iv), ciphertext, expires: Date.now() + windowMs };
+        trust.disabled = true;
+        await saveSession(current);
         if (current !== access || !active) return;
-        await withRecord(id, store => store.put(record, id));
-        if (current !== access || !active) return await erase({ id, saved: record.saved });
-        current.saved = record.saved;
-        current.expires = record.expires;
-        writeTab();
         byId('hint').textContent = 'Bookmark this address. Anyone using this browser profile can reconnect within 15 minutes of disconnecting.';
       }
     } catch {
@@ -242,6 +399,7 @@
   };
 
   function prompt(message = '') {
+    if (trusted) return show('Trusted device', message || 'Enable encrypted access on Android, then select Reconnect.');
     show('Offline', 'Pair this tab with Android.');
     byId('pair-error').textContent = message;
     pairing.showModal();
@@ -250,42 +408,46 @@
   function disconnect(session, error) {
     if (active !== session) return;
     active = null;
+    const interrupted = cancelRequest();
     session.abort();
     term.reset();
-    if (error instanceof ProtocolError) {
+    if (trusted && !access?.token) {
       forget();
-      prompt('Could not verify the encrypted session. Stop access on Android and get a new link.');
+      show('Access unavailable', 'Could not reconnect. Enable encrypted access on Android and retry, or use a new QR if revoked.');
+    } else if (error instanceof ProtocolError) {
+      forget();
+      prompt('Could not verify the encrypted session. Stop access on Android and get a new link.' + interrupted);
     } else if (!error || [401, 403, 410].includes(error.status)) {
       forget();
-      prompt('Access ended or the link expired. Start a new session on Android.');
+      prompt('Access ended or the link expired. Start a new session on Android.' + interrupted);
     } else if (!access.token) {
       forget();
       prompt('Could not claim this link. Check the relay and request a new link on Android.');
     } else if (error.status === 409) {
-      show('In use', 'Close the other tab and reconnect.');
+      show('In use', 'Close the other tab and reconnect.' + interrupted);
     } else {
-      show('Offline', 'Reconnect within 15 minutes. Check the last command before typing again.');
+      show('Offline', 'Reconnect within 15 minutes. Check the last command before typing again.' + interrupted);
     }
   }
 
   async function post(session, path, body = null) {
     const { id, token, ticket } = access;
     const stream = path === '/stream';
+    const nonce = path === '/nonce';
     const keepalive = path === '/detach';
     const signal = keepalive ? undefined : stream ? session.signal :
       AbortSignal.any([session.signal, AbortSignal.timeout(10000)]);
     const response = await fetch(relay + '/d/' + id + path, {
       method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error',
       referrerPolicy: 'no-referrer', body, signal, keepalive,
-      headers: { Authorization: 'Bearer ' + (path === '/claim' ? ticket : token),
+      headers: { ...(nonce ? {} : { Authorization: 'Bearer ' + (path === '/claim' ? ticket : token) }),
         'X-Client-Id': encode(session.client) },
     });
-    if (response.status !== (stream || path === '/claim' ? 200 : 204)) throw response;
+    if (response.status !== (stream || nonce || path === '/claim' ? 200 : 204)) throw response;
     return response;
   }
 
-  async function claim(session) {
-    const response = await post(session, '/claim');
+  async function responseToken(response) {
     const reader = response.body.getReader();
     let token = '';
     while (true) {
@@ -295,8 +457,29 @@
       token += String.fromCharCode(...value);
     }
     decode(token, 32);
+    return token;
+  }
+
+  async function freshTrust(session) {
+    const { id, digest } = trusted;
+    const nonce = await responseToken(await post(session, '/nonce'));
+    const key = await withRecord(trustKey(id), (_, record) =>
+      approved(id, record)?.digest === digest ? record.key : null);
+    if (!key) throw new ProtocolError();
+    const sign = async purpose => encode(new Uint8Array(await crypto.subtle.sign('HMAC', key,
+      encoder.encode('Emocio/trust/v1/' + id + '/' + nonce + '/' + purpose))));
+    const next = { id, ticket: await sign('ticket'), key: await sign('key') };
+    if (active !== session) return;
+    access = next;
+    await claim(session);
+    session.trustClaim = true;
+  }
+
+  async function claim(session) {
+    const token = await responseToken(await post(session, '/claim'));
+    if (session !== active) return;
     access = { id: access.id, key: access.key, token };
-    writeTab();
+    if (!trusted) writeTab();
     // A successful one-time claim means any earlier session has ended.
     // Never carry its opt-in forward to this new pairing.
     const { id } = access;
@@ -349,6 +532,7 @@
       const packet = await session.box.seal(kind, bytes);
       if (session === active) await post(session, '/send', packet);
     }).catch(error => disconnect(session, error));
+    return session.queue;
   }
 
   function input(bytes) {
@@ -390,7 +574,10 @@
       refreshSaved();
       writeTab();
     }
-    show('Connected', 'End-to-end encrypted. Check the prompt before pressing Enter.');
+    const hint = lab && session.qr ?
+      'Remember browser for 15 minutes, or choose Trust device to reconnect after Linux restarts.' :
+      'End-to-end encrypted. Check the prompt before pressing Enter.';
+    show('Connected', session.trustHint || hint);
     const timer = setInterval(() => {
       if (active === session) post(session, '/alive').then(() => {
         if (active === session) refreshSaved();
@@ -414,12 +601,14 @@
   });
 
   async function connect() {
-    if (active || !access) return;
-    if (access.saved && access.expires <= Date.now()) {
+    if (active || (!access && !trusted)) return;
+    if (access?.saved && access.expires <= Date.now()) {
       forget(true);
-      return prompt('Reconnect window expired. Start a new session on Android.');
+      if (!trusted) return prompt('Reconnect window expired. Start a new session on Android.');
     }
+    if (!access) access = { id: trusted.id };
     const session = active = new AbortController();
+    session.qr = !!access.ticket;
     session.client = crypto.getRandomValues(new Uint8Array(16));
     session.queue = Promise.resolve();
     show('Connecting', 'Verifying Android…');
@@ -432,7 +621,10 @@
         if (active !== session) return;
         Object.assign(access, credentials);
       }
+      let canRenew = trusted && !!access.token;
       if (access.ticket) await claim(session);
+      else if (!access.token && trusted) await freshTrust(session);
+      if (active !== session) return;
       const deadline = setTimeout(() => disconnect(session, new Error()), 30000);
       session.signal.addEventListener('abort', () => clearTimeout(deadline), { once: true });
       let stream;
@@ -441,6 +633,14 @@
           stream = await post(session, '/stream');
           break;
         } catch (error) {
+          if (canRenew && [401, 403, 410].includes(error.status)) {
+            canRenew = false;
+            forget();
+            access = { id: trusted.id };
+            await freshTrust(session);
+            if (active !== session) return;
+            continue;
+          }
           // Allow one hosted proxy heartbeat for the old connection to drain.
           if (error.status !== 409 || retry >= 19) throw error;
           show('Connecting', 'Waiting for the previous tab to disconnect…');
@@ -461,7 +661,11 @@
         if (!live && plain[0] === 0 && plain.length === 1) {
           clearTimeout(deadline);
           live = true;
+          if (session.trustClaim) await saveTrustedSession(session);
+          if (active !== session) return;
           ready(session);
+        } else if (live && plain[0] === 5 && plain.length === 33) {
+          await acceptTrust(session, encode(plain.subarray(1)));
         } else if (plain[0] === (live ? 3 : 4) && plain.length > 1) {
           // Finish processing replay, including any cursor queries, while input is locked.
           await new Promise(resolve => term.write(plain.subarray(1), resolve));
@@ -478,6 +682,7 @@
     const session = active;
     if (!session || stop.disabled) return;
     active = null;
+    const interrupted = cancelRequest();
     show('Stopping', 'Closing remote access…');
     let stopped = false;
     try {
@@ -488,11 +693,17 @@
       session.abort();
       forget();
       term.reset();
-      if (stopped) show('Stopped', 'Confirm access has ended on Android. Reload to pair this device again.');
-      else show('Offline', 'Could not confirm shutdown. Stop access on Android.');
+      if (stopped && trusted) show('Stopped', 'Session ended. Trust remains until revoked on Android.');
+      else if (stopped) show('Stopped', 'Confirm access has ended on Android. Reload to pair this device again.' + interrupted);
+      else show('Offline', 'Could not confirm shutdown. Stop access on Android.' + interrupted);
     }
   };
-  pairing.oncancel = event => event.preventDefault();
+  pairAgain.onclick = () => {
+    if (!trusted || active || saving) return;
+    byId('pair-error').textContent = '';
+    pairing.showModal();
+  };
+  pairing.oncancel = event => { if (!trusted) event.preventDefault(); };
   byId('pair').onsubmit = event => {
     event.preventDefault();
     if (active) return;
@@ -504,6 +715,7 @@
         return;
       }
       history.replaceState(null, '', path);
+      trusted = null;
       access = link;
       pairing.close();
       connect();
@@ -514,9 +726,11 @@
     }
   };
   onLink = text => {
-    if (active || (!pairing.open && status.textContent !== 'Saved session')) return;
+    if (active || saving || status.textContent === 'Stopping' ||
+        (!pairing.open && !trusted && status.textContent !== 'Saved session')) return;
     try {
       access = parseLink(text);
+      trusted = null;
       pin.value = '';
       pairing.close();
       connect();
@@ -524,7 +738,8 @@
       byId('pair-error').textContent = 'Invalid pairing link.';
     }
   };
-  if (bookmark) show('Saved session', 'Select Reconnect to verify Android and resume this session.');
+  if (trusted) prompt();
+  else if (bookmark) show('Saved session', 'Select Reconnect to verify Android and resume this session.');
   else if (access) connect();
   else prompt();
 })();
