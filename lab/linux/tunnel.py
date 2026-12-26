@@ -17,6 +17,19 @@ ALLOWED = {b"auth.openai.com:443", b"chatgpt.com:443", b"api.openai.com:443",
            b"auth0.openai.com:443", b"api.github.com:443", b"github.com:443"}
 
 
+TERMINAL = {b"dl-cdn.alpinelinux.org:443",
+            b"downloads.claude.ai:443",
+            b"api.anthropic.com:443",
+            b"claude.ai:443",
+            b"platform.claude.com:443",
+            b"console.anthropic.com:443",
+            b"github.com:443",
+            b"api.github.com:443",
+            b"registry.npmjs.org:443",
+            b"pypi.org:443",
+            b"files.pythonhosted.org:443"}
+
+
 def connect_request(sock):
     header = bytearray()
     while len(header) < 8192:

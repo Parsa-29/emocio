@@ -1,0 +1,14 @@
+<resources>
+    <string name="terminal_title">Terminal</string>
+    <string name="terminal_return">Back to Emocio</string>
+    <string name="terminal_keyboard">Show keyboard</string>
+    <string name="terminal_help">Terminal help</string>
+    <string name="terminal_guide">Run setup-claude to install Claude Code. Then run claude and follow its sign-in instructions. Stopping Linux clears Claude sign-in. Use Copy to select a link and Paste to enter a code.\n\nInstall packages with apk add followed by the package name.\n\nSwipe to scroll. Tap Ctrl and a letter for shortcuts. Ctrl+C interrupts a command. Going back leaves the shell running while Linux is on.</string>
+    <string name="terminal_copy">Copy</string>
+    <string name="terminal_select">Select text to copy</string>
+    <string name="terminal_paste">Paste</string>
+    <string name="terminal_empty">No text to paste</string>
+    <string name="terminal_confirm">This text contains line breaks or control characters. Pasting it may run commands immediately.</string>
+    <string name="terminal_limit">Paste up to 32 KB at a time.</string>
+    <string name="terminal_error">Terminal unavailable. Reopen it to reconnect.</string>
+</resources>

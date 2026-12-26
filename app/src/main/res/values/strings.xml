@@ -96,4 +96,9 @@
     <string name="agent_logout">Sign out of ChatGPT</string>
     <string name="service_ready">Linux running · Ready for tasks</string>
     <string name="service_working">Linux running · Task in progress</string>
+    <string name="shell_start">Start Linux terminal</string>
+    <string name="shell_open">Open terminal</string>
+    <string name="shell_ready">Alpine terminal is ready</string>
+    <string name="shell_details">Separate Linux disk · 1.1 GiB. Packages and files persist. Run setup-claude to install Claude Code. Stop Linux to switch modes.</string>
+    <string name="shell_storage">Allow 2.7 GiB after installing the APK, or 1.4 GiB if the base image is already current. Existing disks are preserved.</string>
 </resources>

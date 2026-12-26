@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** The only local endpoint is QEMU's socket inside this app's private session directory. */
-internal class CodexTunnel(private val socket: File) : Closeable {
+internal class CodexTunnel(private val socket: File, private val terminal: Boolean = false) : Closeable {
     // See lab/linux/tunnel.py. Big endian kind (1), stream ID (4), payload length (2).
     private companion object {
         const val OPEN = 1
@@ -94,7 +94,7 @@ internal class CodexTunnel(private val socket: File) : Closeable {
                 OPEN -> {
                     if (length !in 1..64 || streams.containsKey(id)) return
                     val request = ByteArray(length).also { input.readFully(it) }
-                    val host = DestinationPolicy.host(request.toString(Charsets.US_ASCII))
+                    val host = DestinationPolicy.host(request.toString(Charsets.US_ASCII), terminal)
                     if (host == null || streams.size >= MAX_STREAMS) {
                         send(CLOSE, id)
                     } else {

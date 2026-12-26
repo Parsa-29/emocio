@@ -8,6 +8,8 @@
         android:theme="@style/Theme.Emocio"
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher">
+        <activity android:name=".TerminalActivity" android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
         <activity android:name=".ProjectsActivity" android:exported="false"
             android:windowSoftInputMode="adjustResize" />
         <activity android:name=".MainActivity" android:exported="true"

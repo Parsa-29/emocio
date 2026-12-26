@@ -48,7 +48,7 @@ dependencies {
 def packageRuntime = tasks.register('packageRuntime', Exec) {
     workingDir rootProject.projectDir
     inputs.files(rootProject.fileTree('lab/linux') {
-        include '*.py', 'init', 'session.sh', 'packages.lock', 'launch.c'
+        include '*.py', 'init', 'session.sh', 'terminal.sh', 'setup-claude', 'packages.lock', 'launch.c'
         exclude 'test_*.py'
     })
     inputs.file(rootProject.file('lab/checkout/shipping.py'))

@@ -7,7 +7,20 @@ internal object DestinationPolicy {
     private val hosts = setOf("auth.openai.com", "chatgpt.com", "api.openai.com", "auth0.openai.com",
         "api.github.com", "github.com")
 
-    fun host(authority: String): String? = hosts.firstOrNull { authority == "$it:443" }
+    private val terminalHosts = setOf("dl-cdn.alpinelinux.org",
+        "downloads.claude.ai",
+        "api.anthropic.com",
+        "claude.ai",
+        "platform.claude.com",
+        "console.anthropic.com",
+        "github.com",
+        "api.github.com",
+        "registry.npmjs.org",
+        "pypi.org",
+        "files.pythonhosted.org")
+
+    fun host(authority: String, terminal: Boolean = false): String? =
+        (if (terminal) terminalHosts else hosts).firstOrNull { authority == "$it:443" }
 
     // This emulator uses IPv4. Fail closed on IPv6, including address translation prefixes.
     fun isPublic(address: InetAddress): Boolean {

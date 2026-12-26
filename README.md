@@ -2,6 +2,10 @@
 
 Emocio boots an ARM64 Linux guest from an Android debug APK. The private workspace persists across sessions. Connect to GitHub, open a small repository, and ask Codex to explain it or propose changes. Select English or Georgian from the top bar. Only Emocio_API_36 is a supported test target.
 
+## Linux terminal
+
+Use **Start Linux terminal** on the debug emulator to boot a separate persistent Alpine shell with an interactive PTY. Open the terminal and run `apk add --no-cache jq` or `setup-claude`. Run `claude` to begin interactive setup. Stop the current VM before switching to the Codex workflow. See [terminal setup, supported network destinations and shutdown](docs/linux-terminal.md).
+
 ## Run from the app
 
 1. Allow 1.7 GiB of free storage after installation. Open Emocio, tap **Install and start** or **დააყენე და გაუშვი**, and allow notifications to see the running session and its Stop action. Once started you can use Home or turn the screen off. Updating an older test APK can temporarily need extra space while replacing the OS image.

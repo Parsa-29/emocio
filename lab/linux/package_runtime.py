@@ -69,6 +69,37 @@ def native_files(folder, assets):
     (assets / 'libraries.txt').write_text('\n'.join(lines) + '\n')
 
 
+ALPINE_ROOT = 'alpine-minirootfs-3.22.8-aarch64.tar.gz'
+ROOT_SHA = '36091efacd083c1cf5a8c837272530bff4fc72db1fbfdef559f52de0d890bca4'
+CLAUDE_KEY = 'claude-code.rsa.pub'
+KEY_SHA = '395759c1f7449ef4cdef305a42e820f3c766d6090d142634ebdb049f113168b6'
+
+
+def terminal_archive(work, offline):
+    archive = work / ALPINE_ROOT
+    key = work / CLAUDE_KEY
+    if offline and not archive.is_file():
+        raise FileNotFoundError(ALPINE_ROOT)
+    prepare.cache(archive, prepare.ALPINE + 'releases/aarch64/' + ALPINE_ROOT, ROOT_SHA)
+    if offline and not key.is_file():
+        raise FileNotFoundError(CLAUDE_KEY)
+    prepare.cache(key, 'https://downloads.claude.ai/keys/' + CLAUDE_KEY, KEY_SHA)
+    return archive, key
+
+
+def terminal_seed(work, offline):
+    archive, key = terminal_archive(work, offline)
+    disk = work / 'terminal.ext4'
+    disk.write_bytes(b'')
+    # Extract with Linux numeric ownership at first boot, never as the host user.
+    with tempfile.TemporaryDirectory(dir=work) as tmp:
+        shutil.copyfile(archive, Path(tmp) / '.alpine.tar.gz')
+        shutil.copyfile(key, Path(tmp) / '.claude-key')
+        subprocess.run(['mke2fs', '-q', '-t', 'ext4', '-j', '-F', '-m', '0', '-b', '4096',
+                        '-I', '256', '-d', tmp, disk, '1152M'], env=image.filesystem_env(), check=True)
+    return disk
+
+
 def build():
     lock = HERE / 'packages.lock'
     if '--offline' in sys.argv:
@@ -91,6 +122,8 @@ def build():
         rows = [pack(image.WORK / name, assets)
                 for name in ('Image', 'initrd', 'linux.ext4', 'workspace.ext4')]
         (assets / 'manifest.txt').write_text('\n'.join(rows) + '\n')
+        terminal = pack(terminal_seed(image.WORK, '--offline' in sys.argv), assets)
+        (assets / 'terminal.txt').write_text('\n'.join(rows[:3] + [terminal]) + '\n')
         if OUT.exists():
             shutil.rmtree(OUT)
         stage.rename(OUT)

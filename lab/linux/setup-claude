@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+# The key is verified against the SHA-256 published by Anthropic at APK build time.
+repo=https://downloads.claude.ai/claude-code/apk/stable
+grep -Fxq "$repo" /etc/apk/repositories || printf '\n%s\n' "$repo" >> /etc/apk/repositories
+apk add --no-cache bash curl git libgcc libstdc++ claude-code
+claude --version

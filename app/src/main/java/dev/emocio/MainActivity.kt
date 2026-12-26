@@ -162,8 +162,10 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun startLinux() {
-        LocalRuntime.start(applicationContext)
+    private fun startLinux() = startMode(false)
+
+    private fun startMode(terminal: Boolean) {
+        LocalRuntime.start(applicationContext, terminal)
         // Notification visibility is optional. Denying the prompt must not block the session.
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
@@ -490,11 +492,15 @@ class MainActivity : Activity() {
                 LocalPhase.GIT -> title.setText(R.string.local_git)
                 LocalPhase.DOCKER -> title.setText(R.string.local_docker)
                 LocalPhase.CODEX -> title.setText(R.string.local_codex)
-                LocalPhase.READY -> title.setText(R.string.local_ready)
+                LocalPhase.READY -> title.setText(if (state.terminal) R.string.shell_ready else R.string.local_ready)
                 LocalPhase.STOPPING -> title.setText(R.string.local_stopping)
                 LocalPhase.STOPPED -> title.setText(R.string.local_stopped)
                 LocalPhase.FAILED -> title.setText(R.string.local_failed)
                 LocalPhase.NO_SPACE -> title.setText(R.string.local_no_space)
+            }
+            if (idle || (failed && !state.terminal)) {
+                body.label(getString(R.string.shell_details), 14, GRAY, top = 12)
+                body.action(R.string.shell_start, 12) { startMode(true) }
             }
             when {
                 idle -> {
@@ -504,11 +510,24 @@ class MainActivity : Activity() {
                 }
                 failed -> {
                     val reason = if (phase == LocalPhase.NO_SPACE) {
-                        getString(if (installed) R.string.local_reclaim
-                            else R.string.local_storage)
+                        getString(when {
+                            state.terminal -> R.string.shell_storage
+                            installed -> R.string.local_reclaim
+                            else -> R.string.local_storage
+                        })
                     } else state.detail.take(160).replace(Regex("[\\p{C}\\s]+"), " ").trim()
                     if (reason.isNotEmpty()) body.label(reason, 14, GRAY, top = 12)
-                    body.action(R.string.local_retry, 18, click = ::startLinux)
+                    body.action(R.string.local_retry, 18) { startMode(state.terminal) }
+                    if (state.terminal) body.action(R.string.local_start, 10, primary = false, click = ::startLinux)
+                }
+                state.terminal && !stopping -> {
+                    if (phase == LocalPhase.READY) {
+                        body.action(R.string.shell_open, 14) {
+                            startActivity(Intent(this@MainActivity, TerminalActivity::class.java))
+                        }
+                    }
+                    body.label(getString(R.string.shell_details), 14, GRAY, top = 12)
+                    body.action(R.string.local_stop, 10, primary = false) { LocalRuntime.stop() }
                 }
                 !stopping -> {
                     if (!installing) checks(state.phase)

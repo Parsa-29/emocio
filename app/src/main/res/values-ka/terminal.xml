@@ -1,0 +1,14 @@
+<resources>
+    <string name="terminal_title">ტერმინალი</string>
+    <string name="terminal_return">Emocio-ში დაბრუნება</string>
+    <string name="terminal_keyboard">კლავიატურის ჩვენება</string>
+    <string name="terminal_help">ტერმინალის დახმარება</string>
+    <string name="terminal_guide">Claude Code-ის დასაყენებლად გაუშვი setup-claude. შემდეგ გაუშვი claude და მიჰყევი შესვლის ინსტრუქციას. Linux-ის გაჩერების შემდეგ Claude-ში ხელახლა შესვლა დაგჭირდება. ბმულის მოსანიშნად დააჭირე „კოპირებას“, კოდის ჩასასმელად კი „ჩასმას“.\n\nპაკეტის დასაყენებლად აკრიფე apk add და მიუწერე პაკეტის სახელი.\n\nგადასახვევად გაასრიალე თითი. კლავიშების კომბინაციისთვის დააჭირე Ctrl-ს და შემდეგ ასოს. Ctrl+C აჩერებს ბრძანებას. უკან დაბრუნების შემდეგ სესია გაგრძელდება Linux-ის გაჩერებამდე.</string>
+    <string name="terminal_copy">კოპირება</string>
+    <string name="terminal_select">მონიშნე ტექსტი კოპირებისთვის</string>
+    <string name="terminal_paste">ჩასმა</string>
+    <string name="terminal_empty">ჩასასმელი ტექსტი არ არის</string>
+    <string name="terminal_confirm">ტექსტი შეიცავს ახალ ხაზებს ან მართვის სიმბოლოებს. ჩასმისას შესაძლოა ბრძანებები მაშინვე შესრულდეს.</string>
+    <string name="terminal_limit">ერთ ჯერზე შეგიძლია ჩასვა 32 კბ-მდე ტექსტი.</string>
+    <string name="terminal_error">ტერმინალი მიუწვდომელია. ხელახლა გახსენი დასაკავშირებლად.</string>
+</resources>

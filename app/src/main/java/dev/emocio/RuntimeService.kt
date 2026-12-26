@@ -38,12 +38,12 @@ class RuntimeService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == START) {
+        if (intent?.action == START || intent?.action == TERMINAL) {
             if (!observing) {
                 update(LocalState(LocalPhase.INSTALLING))
                 observing = true
                 LocalRuntime.observe(::update)
-                LocalRuntime.startSession(applicationContext)
+                LocalRuntime.startSession(applicationContext, intent.action == TERMINAL)
                 update(LocalRuntime.state)
             }
         } else if (observing && intent?.action == STOP) {
@@ -88,7 +88,7 @@ class RuntimeService : Service() {
             ServiceStatus.STARTING -> R.string.local_booting
             ServiceStatus.STOPPING -> R.string.local_stopping
             ServiceStatus.WORKING -> R.string.service_working
-            else -> R.string.service_ready
+            else -> if (LocalRuntime.state.terminal) R.string.shell_ready else R.string.service_ready
         }
         val open = Intent.makeMainActivity(android.content.ComponentName(this, MainActivity::class.java))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -122,6 +122,7 @@ class RuntimeService : Service() {
     companion object {
         private const val CHANNEL = "local_runtime"
         private const val ID = 36
+        const val TERMINAL = "dev.emocio.START_TERMINAL"
         const val START = "dev.emocio.START_LINUX"
         private const val STOP = "dev.emocio.STOP_LINUX"
     }

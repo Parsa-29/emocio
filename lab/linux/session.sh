@@ -17,6 +17,9 @@ mount -t tmpfs -o nodev,nosuid,mode=0755 tmpfs /home
 mount -t cgroup2 none /sys/fs/cgroup
 mount --make-rprivate /
 stage=workspace
+case " $(cat /proc/cmdline) " in
+    *" emocio.terminal=1 "*) exec /bin/sh /opt/terminal.sh ;;
+esac
 mount -t ext4 -o nodev,nosuid,sync "$WORKSPACE_DEVICE" /workspace
 stage=linux
 ln -s /proc/self/fd /dev/fd

@@ -20,6 +20,7 @@ class RuntimeFiles(private val root: File, private val available: () -> Long) {
     fun install(manifest: String, open: (String) -> InputStream, progress: (Int) -> Unit) {
         val base = listOf("Image", "initrd", "linux.ext4")
         val workspace = "workspace.ext4"
+        val terminal = "terminal.ext4"
         val assets = manifest.trim().lines().map { row ->
             val fields = row.split(" ")
             require(fields.size == 3)
@@ -29,7 +30,7 @@ class RuntimeFiles(private val root: File, private val available: () -> Long) {
             }
         }
         val names = assets.map { it.name }
-        require(names == base || names == base + workspace)
+        require(names == base || names == base + workspace || names == base + terminal)
         val total = assets.sumOf { it.bytes }
         val part = File(root, "install.part")
         Files.deleteIfExists(part.toPath())
@@ -50,12 +51,16 @@ class RuntimeFiles(private val root: File, private val available: () -> Long) {
                     count += n
                     if (count > asset.bytes) return false
                     hash.update(buffer, 0, n)
-                    output?.write(buffer, 0, n)
+                    if (asset.name == terminal && output is java.io.FileOutputStream &&
+                        (0 until n).all { buffer[it] == 0.toByte() } && count < asset.bytes) {
+                        // Sparse holes retain future room for APK updates on the emulator.
+                        output.channel.position(count)
+                    } else output?.write(buffer, 0, n)
                     progress(((completed + count) * 100 / total).toInt())
                 }
                 return count == asset.bytes && hash.digest().joinToString("") { "%02x".format(it) } == asset.digest
             }
-            val seed = asset.name == workspace
+            val seed = asset.name == workspace || asset.name == terminal
             val cached = if (seed) {
                 val exists = Files.exists(file.toPath(), NOFOLLOW_LINKS)
                 if (exists && (!Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS) || file.length() != asset.bytes))

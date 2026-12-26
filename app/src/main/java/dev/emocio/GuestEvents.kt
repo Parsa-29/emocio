@@ -5,12 +5,16 @@ enum class LocalPhase {
 }
 
 data class LocalState(val phase: LocalPhase, val percent: Int = 0, val detail: String = "",
-                    val agent: AgentState = AgentState(), val project: ProjectState = ProjectState())
+                    val agent: AgentState = AgentState(), val project: ProjectState = ProjectState(),
+                    val terminal: Boolean = false)
 
 /** Only ordered markers from the live child process can advance the runtime card. */
-class GuestEvents {
+class GuestEvents(terminal: Boolean = false) {
     private var step = 0
-    private val expected = listOf(
+    private val expected = if (terminal) listOf(
+        Regex("AC LINUX aarch64 6\\.12\\.123-0-virt") to null,
+        Regex("AC READY") to LocalPhase.READY
+    ) else listOf(
         Regex("AC LINUX aarch64 6\\.12\\.123-0-virt") to LocalPhase.GIT,
         Regex("AC GIT [0-9a-f]{40}") to LocalPhase.DOCKER,
         Regex("AC DOCKER 28\\.3\\.3") to LocalPhase.CODEX,

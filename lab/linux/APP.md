@@ -1,5 +1,7 @@
 # In-app Linux with an optional Codex task
 
+This page describes the Codex mode. [Terminal mode](../../docs/linux-terminal.md) uses a separate disk and HTTPS policy.
+
 ## Local boundary
 
 This is a debug prototype for the dedicated 4 KiB page ARM64 Android 16 emulator. The Mac builds and installs the application. The app starts Linux as its own Android UID. There is no computer-side Linux VM, shell-provisioned image, root access or inbound TCP port. The older ADB developer lab remains offline.

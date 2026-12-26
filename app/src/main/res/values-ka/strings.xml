@@ -90,4 +90,9 @@
     <string name="agent_logout">გამოდი ChatGPT-დან</string>
     <string name="service_ready">Linux მუშაობს · მზადაა დავალებისთვის</string>
     <string name="service_working">Linux მუშაობს · დავალება სრულდება</string>
+    <string name="shell_start">გაუშვი Linux-ის ტერმინალი</string>
+    <string name="shell_open">გახსენი ტერმინალი</string>
+    <string name="shell_ready">Alpine-ის ტერმინალი მზადაა</string>
+    <string name="shell_details">ფაილები და პაკეტები ინახება ცალკე 1.1 GiB დისკზე. Claude Code-ის დასაყენებლად გაუშვი setup-claude. რეჟიმის შესაცვლელად შეაჩერე Linux.</string>
+    <string name="shell_storage">APK-ის დაყენების შემდეგ საჭიროა 2.7 GiB თავისუფალი ადგილი. თუ სისტემის მიმდინარე ვერსია უკვე დგას, საკმარისია 1.4 GiB. შენახული დისკები არ წაიშლება.</string>
 </resources>

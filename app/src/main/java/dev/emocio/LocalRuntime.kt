@@ -44,11 +44,11 @@ object LocalRuntime {
         listeners.toList().forEach { it(next) }
     }
 
-    fun start(context: Context) {
+    fun start(context: Context, terminal: Boolean = false) {
         if (current != null || !available(context)) return
         try {
             context.startForegroundService(Intent(context, RuntimeService::class.java)
-                .setAction(RuntimeService.START))
+                .setAction(if (terminal) RuntimeService.TERMINAL else RuntimeService.START))
         } catch (_: IllegalStateException) {
             publish(LocalState(LocalPhase.FAILED, detail = "Foreground start unavailable"))
         } catch (_: SecurityException) {
@@ -56,32 +56,34 @@ object LocalRuntime {
         }
     }
 
-    internal fun startSession(context: Context) {
+    internal fun startSession(context: Context, terminal: Boolean = false) {
         if (current != null || !available(context)) return
-        val session = Session(context.applicationContext)
+        val session = Session(context.applicationContext, terminal)
+        TerminalIO.bind(session.pty)
         current = session
-        publish(LocalState(LocalPhase.INSTALLING))
+        publish(LocalState(LocalPhase.INSTALLING, terminal = terminal))
         worker.execute {
             val result = session.run({ line, fixture -> guest(session, line, fixture) }) { next ->
-                main.post { if (current === session && !session.cancelled) publish(next) }
+                main.post { if (current === session && !session.cancelled) publish(next.copy(terminal = terminal)) }
             }
             main.post {
                 current = null
-                publish(result)
+                TerminalIO.bind(null)
+                publish(result.copy(terminal = terminal))
             }
         }
     }
 
     fun send(command: String) {
         val session = current ?: return
-        if (state.phase != LocalPhase.READY || state.project.busy || !state.agent.allows(command)) return
+        if (state.terminal || state.phase != LocalPhase.READY || state.project.busy || !state.agent.allows(command)) return
         publish(state.copy(agent = state.agent.request(command)))
         session.send(command)
     }
 
     fun project(op: String, args: Map<String, Any> = emptyMap()): Boolean {
         val session = current ?: return false
-        if (state.phase != LocalPhase.READY || !state.agent.canBrowse ||
+        if (state.terminal || state.phase != LocalPhase.READY || !state.agent.canBrowse ||
             !state.project.allows(op, state.agent.allows("LOGOUT"))) return false
         val next = state.project.start(op)
         val wire = next.command(args)
@@ -133,12 +135,12 @@ object LocalRuntime {
 
     fun stop() {
         val session = current ?: return
-        publish(LocalState(LocalPhase.STOPPING))
+        publish(LocalState(LocalPhase.STOPPING, terminal = state.terminal))
         session.stop()
     }
 }
 
-private class Session(context: Context) {
+private class Session(context: Context, private val terminal: Boolean) {
     @Volatile var response = ProjectState()
     private val assets = context.assets
     private val shutdown = ShutdownGate {
@@ -173,7 +175,11 @@ private class Session(context: Context) {
         }
     }
 
-    private val tunnel = CodexTunnel(File(root, "net.sock"))
+    private val tunnel = CodexTunnel(File(root, "net.sock"), terminal)
+    val pty = if (terminal) TerminalConnection(File(root, "pty.sock")) {
+        // A failing transport still needs a clean unmount.
+        Handler(Looper.getMainLooper()).post { if (child?.isAlive == true && !cancelled) stop() }
+    } else null
     @Volatile private var ready = false
 
     fun send(command: String) {
@@ -210,7 +216,7 @@ private class Session(context: Context) {
             Log.i(TAG, "Starting under UID ${android.os.Process.myUid()}")
             if (!root.isDirectory && !root.mkdirs()) throw IOException("Runtime storage")
             var last = -1
-            RuntimeFiles(root) { android.os.StatFs(root.path).availableBytes }.install(text("manifest.txt"), ::asset) { percent ->
+            RuntimeFiles(root) { android.os.StatFs(root.path).availableBytes }.install(text(if (terminal) "terminal.txt" else "manifest.txt"), ::asset) { percent ->
                 checkRunning()
                 if (percent != last) report(LocalState(LocalPhase.INSTALLING, percent))
                 last = percent
@@ -220,10 +226,12 @@ private class Session(context: Context) {
             report(LocalState(LocalPhase.BOOTING))
             val fixture = assets.open("shipping.py").bufferedReader().use { it.readText() }
             Files.deleteIfExists(File(root, "net.sock").toPath())
+            if (terminal) Files.deleteIfExists(File(root, "pty.sock").toPath())
             val process = launch()
             child = process
             tunnel.start()
-            val events = GuestEvents()
+            pty?.start()
+            val events = GuestEvents(terminal)
             deadline = SystemClock.uptimeMillis() + 480_000
             timer.scheduleWithFixedDelay({
                 if (SystemClock.uptimeMillis() > deadline) {
@@ -235,12 +243,12 @@ private class Session(context: Context) {
             var reason = "Startup"
             process.inputStream.bufferedReader().useLines { lines ->
                 lines.forEach { line ->
-                    if (line == "AC STOPPED" && cancelled) {
+                    if (line == "AC STOPPED" && (cancelled || terminal)) {
                         stopped = true
                         Log.i(TAG, "Workspace unmounted")
                     } else if ((!cancelled || !ready) && line.startsWith("AC ")) {
                         if (ready && line != "AC ALIVE") {
-                            if (line.startsWith("AC FAILED")) throw IOException()
+                            if (terminal || line.startsWith("AC FAILED")) throw IOException()
                             guest(line, fixture)
                         } else {
                             if (line.matches(Regex("AC FAILED [a-z-]{1,24}")))
@@ -262,7 +270,7 @@ private class Session(context: Context) {
                 }
             }
             val exit = process.waitFor()
-            if (shutdown.cleanExit(stopped)) return LocalState(LocalPhase.STOPPED)
+            if (shutdown.cleanExit(stopped) || (terminal && stopped && exit == 0)) return LocalState(LocalPhase.STOPPED)
             Log.e(TAG, "VM exit $exit at $reason")
             return LocalState(LocalPhase.FAILED, detail = if (timedOut) "Timeout" else reason)
         } catch (e: NoRuntimeSpace) {
@@ -274,6 +282,7 @@ private class Session(context: Context) {
         } finally {
             timer.shutdownNow()
             commands.shutdownNow()
+            pty?.close()
             tunnel.close()
             child?.let {
                 if (it.isAlive) it.destroyForcibly()
@@ -298,6 +307,8 @@ private class Session(context: Context) {
             Os.symlink(target.path, link.path)
         }
         checkRunning()
+        val disk = if (terminal) "terminal.ext4" else "workspace.ext4"
+        val boot = if (terminal) " emocio.terminal=1" else ""
         val cmd = listOf(
             File(native, "liblaunch.so").path, android.os.Process.myPid().toString(),
             File(native, "libloader.so").path, "--library-path", links.path,
@@ -305,15 +316,18 @@ private class Session(context: Context) {
             "-nodefaults", "-display", "none", "-monitor", "none", "-serial", "stdio", "-no-reboot",
             "-machine", "virt,gic-version=3", "-accel", "tcg,thread=multi", "-cpu", "cortex-a72",
             "-smp", "2", "-m", "1536", "-nic", "none", "-kernel", "Image", "-initrd", "initrd",
-            "-append", "console=ttyAMA0 earlycon panic=1 loglevel=4",
+            "-append", "console=ttyAMA0 earlycon panic=1 loglevel=4$boot",
             "-device", "virtio-rng-device", "-drive", "file=linux.ext4,if=none,id=os,format=raw,snapshot=on",
             "-device", "virtio-blk-device,drive=os,serial=emocio-os",
-            "-drive", "file=workspace.ext4,if=none,id=work,format=raw,cache=writethrough",
+            "-drive", "file=$disk,if=none,id=work,format=raw,cache=writethrough",
             "-device", "virtio-blk-device,drive=work,serial=emocio-work",
             "-chardev", "socket,id=tunnel,path=net.sock,server=on,wait=off",
             "-device", "virtio-serial-device",
             "-device", "virtserialport,chardev=tunnel,name=ac.net,nr=1"
-        )
+        ) + if (terminal) listOf(
+            "-chardev", "socket,id=pty,path=pty.sock,server=on,wait=off",
+            "-device", "virtserialport,chardev=pty,name=ac.pty,nr=2"
+        ) else emptyList()
         return ProcessBuilder(cmd).directory(root).redirectErrorStream(true).apply {
             environment().apply {
                 clear()
