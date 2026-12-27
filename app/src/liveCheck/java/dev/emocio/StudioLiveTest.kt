@@ -83,6 +83,15 @@ class StudioLiveTest {
    boot()
    command("CODEX","codex --version | grep -Fq '0.180.0' && codex remote-control --help >/tmp/rc && grep -q start /tmp/rc && grep -q stop /tmp/rc && grep -q pair /tmp/rc")
    command("NOAUTH","! codex login status >/dev/null 2>&1")
+   if (InstrumentationRegistry.getArguments().getString("nativeProbe") == "yes") {
+    command("PACKAGE", "test -f /run/emocio/codex-package/codex-package.json && bwrap --version && rg --version && test -x /run/emocio/codex-package/bin/codex-code-mode-host")
+    command("INITIALIZE", "emocio status codex >/run/init-status 2>&1; grep -qi 'not logged in' /run/init-status")
+    val isolated = "su -s /bin/sh accodex -c 'umask 077; export HOME=/run/accodex CODEX_HOME=/run/accodex/.codex PATH=/run/emocio:/usr/local/bin:/usr/bin:/bin; cd /projects/starter; "
+    command("SOCKETDIR", isolated+"test \"\$(stat -c %a /run/accodex/.codex)\" = 700 && test -L /run/accodex/.codex/packages/app-server-daemon/current'")
+    command("DAEMON", isolated+"codex app-server daemon start >/dev/null 2>&1'")
+    command("SOCKET", "python3 -I -S -B -c 'from pathlib import Path; import signal,json,tempfile,re,subprocess; root=Path(\"/run/accodex/.codex\"); assert any(p.is_socket() and (p.parent.stat().st_mode & 0o077)==0 for p in root.rglob(\"*\"))'")
+    command("DAEMONSTOP", isolated+"codex app-server daemon stop >/dev/null 2>&1'")
+   }
    command("CLAUDE","test -x /usr/local/bin/setup-claude")
    check(LocalRuntime.latestBenchmark != null)
    command("PYTHON","python3 -I -B -c 'import hashlib,tomllib,difflib,unicodedata' && emocio harness --help")

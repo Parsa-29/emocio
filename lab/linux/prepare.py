@@ -1,5 +1,7 @@
 """Prepare the local lab from SHA-256-pinned Alpine and Codex archives on macOS."""
 import hashlib
+import json
+import tarfile
 import os
 import re
 import shutil
@@ -39,6 +41,35 @@ def cache(path, url, expected):
         part.rename(path)
 
 
+def extract_cli(archive, root):
+    """Unpack the pinned platform payload with its native helpers and manifest."""
+    prefix = CLI.removesuffix("bin/codex")
+    with tarfile.open(archive, "r|gz") as package:
+        for item in package:
+            if not item.name.startswith(prefix) or item.isdir():
+                continue
+            name = item.name[len(prefix):]
+            if not item.isfile() or any(p in ("", ".", "..") for p in name.split("/")):
+                raise ValueError("Unsafe Codex archive member")
+            target = root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with package.extractfile(item) as source, target.open("xb") as out:
+                shutil.copyfileobj(source, out, 1024 * 1024)
+            target.chmod(0o755 if item.mode & 0o111 else 0o644)
+    for name in ("codex-package.json", "bin/codex", "bin/codex-code-mode-host",
+                 "codex-path/rg", "codex-resources/bwrap"):
+        path = root / name
+        if not path.is_file() or not path.stat().st_size:
+            raise ValueError(f"Incomplete Codex package: {name}")
+        if name != "codex-package.json":
+            path.chmod(0o755)
+    meta = json.loads((root / "codex-package.json").read_bytes())
+    if (meta.get("layoutVersion") != 1 or meta.get("entrypoint") != "bin/codex"
+            or meta.get("target") != "aarch64-unknown-linux-musl"
+            or archive.name != f"codex-{meta.get('version')}-linux-arm64.tgz"):
+        raise ValueError("Codex package does not match lock")
+
+
 def prepare(work, lock):
     # The lock preserves both original extraction orders. Shared packages appear once.
     packages = {"q": [], "g": []}
@@ -70,9 +101,8 @@ def prepare(work, lock):
                 subprocess.run(["tar", "-xf", apk, "-C", root], env=env, check=True)
         for directory in ("opt", "usr/local/bin", "dev", "proc", "sys", "tmp"):
             (stage / "guest" / directory).mkdir(parents=True, exist_ok=True)
-        with (stage / "codex").open("wb") as out:
-            subprocess.run(["tar", "-xOf", cli, CLI], env=env, stdout=out, check=True)
-        (stage / "codex").chmod(0o755)
+        extract_cli(cli, stage / "guest/opt/codex-package")
+        (stage / "codex").symlink_to("guest/opt/codex-package/bin/codex")
         subprocess.run(["tar", "-cf", "q.tar", "-C", "q", "lib", "usr/lib",
                         "usr/bin/qemu-system-aarch64"], cwd=stage, env=env, check=True)
         for name in ("q", "guest", "codex", "q.tar"):

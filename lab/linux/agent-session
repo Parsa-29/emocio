@@ -5,11 +5,23 @@ set -eu
 [ "$(id -u)" != 0 ] || exit 1
 case "$AC_NAME" in ''|[!a-zA-Z0-9_]*|*[!a-zA-Z0-9_.-]*) exit 1;; esac
 cd "/projects/$AC_NAME"
-umask 007
+umask 077
 export HOME="/run/ac$AC_AGENT" PATH=/run/emocio:/usr/local/bin:/usr/bin:/bin
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$PWD"
 export CODEX_HOME="$HOME/.codex" CLAUDE_CONFIG_DIR="$HOME/.claude" DISABLE_AUTOUPDATER=1 DISABLE_TELEMETRY=1
 mkdir -p "$CODEX_HOME" "$CLAUDE_CONFIG_DIR"
+if [ "$AC_AGENT" = codex ]; then
+    # The pinned CLI normally copies its entire distribution into CODEX_HOME.
+    # Reuse the read-only mount instead of allocating another 416 MiB of guest RAM.
+    package="$CODEX_HOME/packages/app-server-daemon"
+    mkdir -p "$package"
+    if [ ! -e "$package/current" ] && [ ! -L "$package/current" ]; then
+        ln -s /run/emocio/codex-package "$package/current"
+    fi
+fi
+# The Codex control socket must live in a private directory. Only ordinary
+# project commands and Claude need the shared work group's write permissions.
+if [ "$AC_AGENT" != codex ] || [ "$AC_MODE" = run ]; then umask 007; fi
 case "$AC_AGENT/$AC_MODE" in
     codex/status) exec codex login status;;
     claude/status) exec claude auth status;;
@@ -17,28 +29,104 @@ case "$AC_AGENT/$AC_MODE" in
     claude/login) exec claude auth login;;
     codex/logout)
         failed=0
-        if [ -f "$HOME/.managed" ]; then
-            if timeout 6 codex remote-control stop; then rm -f "$HOME/.managed"
-            else
-                echo 'Daemon stop failed. Stop Linux and revoke remote access from ChatGPT.'
-                failed=1
-            fi
+        # A daemon may already have detached when start exits without JSON.
+        if timeout 6 codex remote-control stop; then rm -f "$HOME/.managed"
+        else
+            echo 'Daemon stop failed. Stop Linux and revoke remote access from ChatGPT.'
+            failed=1
         fi
         rm -f "$HOME/.pair-ready"
         codex logout
         exit "$failed";;
     codex/pair)
         codex login status >/dev/null 2>&1 || { echo 'Run emocio login codex first'; exit 1; }
-        private=$(mktemp "$HOME/.pair.XXXXXX")
-        trap 'exit 1' HUP INT TERM
-        trap 'rm -f "$private"; codex remote-control stop && rm -f "$HOME/.managed"' EXIT
-        touch "$HOME/.managed"
-        codex remote-control start
-        NO_COLOR=1 codex remote-control pair >"$private" 2>&1 || { echo 'Pairing failed'; exit 1; }
-        [ -s "$private" ]
-        mv -f "$private" "$HOME/.pair-ready"
-        trap - EXIT HUP INT TERM
-        echo 'See Android for pairing. Stop with emocio unpair codex';;
+        # Keep both provider streams out of the PTY, including warnings and
+        # the full pairing token. Publish only the validated manual PIN.
+        exec python3 -I -S -B - <<'PY'
+import json
+from pathlib import Path
+import re
+import signal
+import subprocess
+import tempfile
+
+
+def remote(command):
+    try:
+        result = subprocess.run(["codex", "remote-control", command, "--json"],
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=90)
+    except (OSError, subprocess.TimeoutExpired):
+        raise SystemExit("Codex daemon unavailable or timed out. Check network and retry.")
+    if result.returncode:
+        error = result.stderr.lower()
+        for words, message in [
+            ((b"local package", b"packaged codex"), "Codex package incomplete. Update Emocio."),
+            ((b"socket parent", b"socket directory"), "Codex socket permissions invalid. Restart Linux."),
+            ((b"unauthorized", b"login", b"sign in"), "Run emocio login codex first."),
+            ((b"connection", b"network", b"timed out"), "Check the network and Codex connection."),
+        ]:
+            if any(word in error for word in words):
+                raise SystemExit(message)
+        raise SystemExit("Codex daemon " + command + " failed. Check status and retry.")
+    try:
+        data = json.loads(result.stdout)
+        if not isinstance(data, dict):
+            raise ValueError()
+        return data
+    except (ValueError, RecursionError):
+        raise SystemExit("Unexpected Codex daemon response.")
+
+
+def interrupt(*_):
+    raise KeyboardInterrupt()
+
+
+for sig in (signal.SIGHUP, signal.SIGTERM):
+    signal.signal(sig, interrupt)
+home = Path.home()
+ready = home / ".pair-ready"
+managed = home / ".managed"
+started = False
+try:
+    ready.unlink(missing_ok=True)
+    try:
+        state = remote("start")
+    except (SystemExit, KeyboardInterrupt):
+        print("If needed, stop the service with emocio unpair codex.")
+        raise
+    daemon = state.get("daemon")
+    started = isinstance(daemon, dict) and daemon.get("status") in ("started", "bootstrapped")
+    if started:
+        managed.touch()
+    if state.get("status") not in ("connected", "connecting"):
+        raise SystemExit("Codex remote control is offline. Check network and account permissions.")
+    code = remote("pair").get("manualPairingCode")
+    if not isinstance(code, str) or not re.fullmatch(r"[0-9]{4}[- ]?[0-9]{4}", code):
+        raise SystemExit("No valid 8-digit manual pairing PIN returned.")
+    with tempfile.NamedTemporaryFile(dir=home, prefix=".pair.", delete=False) as temp:
+        path = Path(temp.name)
+        try:
+            temp.write(re.sub(r"[- ]", "", code).encode("ascii"))
+            temp.close()
+            path.replace(ready)
+        finally:
+            path.unlink(missing_ok=True)
+    started = False
+    print("See Android for pairing. Stop with emocio unpair codex")
+except KeyboardInterrupt:
+    raise SystemExit("Pairing interrupted.")
+except OSError:
+    raise SystemExit("Cannot publish private pairing PIN.")
+finally:
+    if started:
+        stopped = subprocess.run(["timeout", "6", "codex", "remote-control", "stop"],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if stopped.returncode == 0:
+            managed.unlink(missing_ok=True)
+        else:
+            print("Daemon may still be running. Use emocio unpair codex.")
+PY
+        ;;
     codex/unpair)
         rm -f "$HOME/.pair-ready"
         codex remote-control stop

@@ -59,8 +59,11 @@ def image(session=False):
         archive.add(ROOT / libdir, arcname=libdir, recursive=False)
         for so in (ROOT / 'usr/lib').glob('libz.so*'):
             archive.add(so, arcname='usr/lib/' + so.name)
-    shutil.copyfile(WORK / 'codex', ROOT / 'usr/local/bin/codex')
-    (ROOT / 'usr/local/bin/codex').chmod(0o755)
+    # Preserve the package layout for native daemon discovery without duplicating binaries.
+    for name, relative in (('codex', 'bin/codex'), ('rg', 'codex-path/rg'), ('bwrap', 'codex-resources/bwrap')):
+        link = ROOT / 'usr/local/bin' / name
+        if not link.is_symlink():
+            link.symlink_to('../../../opt/codex-package/' + relative)
     if session:
         install_session_files(HERE, ROOT / 'opt')
     else:

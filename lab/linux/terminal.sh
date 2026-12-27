@@ -43,11 +43,13 @@ mount -t proc -o nosuid,nodev,noexec proc proc
 mount -t sysfs -o ro,nosuid,nodev,noexec sysfs sys
 mount -t tmpfs -o nosuid,nodev tmpfs run
 mkdir -m 700 run/claude run/codex
-# Mount only the pinned static executable. Home and login are ephemeral.
-mkdir run/emocio
-touch run/emocio/codex
-mount --bind /usr/local/bin/codex run/emocio/codex
-mount -o remount,bind,ro run/emocio/codex
+# Keep the complete verified distribution together for daemon and sandbox discovery.
+mkdir -p run/emocio/codex-package
+mount --bind /opt/codex-package run/emocio/codex-package
+mount -o remount,bind,ro run/emocio/codex-package
+ln -s codex-package/bin/codex run/emocio/codex
+ln -s codex-package/codex-path/rg run/emocio/rg
+ln -s codex-package/codex-resources/bwrap run/emocio/bwrap
 # All CLI entry points live in a fresh tmpfs, including on existing disks.
 for script in emocio agent-session; do
     cp "/opt/$script" "run/emocio/$script"
@@ -126,7 +128,7 @@ for item in os.listdir("/proc"):
         except FileNotFoundError:
             pass'
 sync
-for m in run/python/lib/python3.12 run/emocio/codex run sys proc dev/ptmx dev/tty dev/urandom dev/random dev/full dev/zero dev/null dev/pts dev; do
+for m in run/python/lib/python3.12 run/emocio/codex-package run sys proc dev/ptmx dev/tty dev/urandom dev/random dev/full dev/zero dev/null dev/pts dev; do
     umount "/workspace/$m"
 done
 umount /workspace

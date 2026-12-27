@@ -6,46 +6,99 @@ import tunnel
 HERE = Path(__file__).resolve().parent
 
 class RemoteTests(unittest.TestCase):
-    def invoke(self, mode, fail=''):
+    def invoke(self, mode, fail='', reason='', status='started', managed=False, pin='0123-4567'):
         import tempfile
+        import sys
         with tempfile.TemporaryDirectory() as folder:
             home = Path(folder)
-            (home / '.managed').touch()
-            script = (HERE / 'agent-session').read_text().split('case "$AC_AGENT/$AC_MODE" in')[1]
-            stub = """
-set -eu
-timeout() { shift; "$@"; }
-codex() {
-  echo "$*" >> "$HOME/actions"
-  if [ "$*" = "remote-control pair" ]; then echo TEST-ONLY; fi
-  if [ "$*" = "$FAIL" ]; then return 1; fi
-  return 0
-}
-case "$AC_AGENT/$AC_MODE" in"""
-            result = subprocess.run(['sh', '-c', stub + script.replace('exec codex', 'codex')],
-                env=dict(HOME=folder, AC_AGENT='codex', AC_MODE=mode, FAIL=fail, PATH='/usr/bin:/bin'),
+            if managed:
+                (home / '.managed').touch()
+            script = (HERE / 'agent-session').read_text()
+            script = script[script.index('umask '):]
+            script = script.replace('HOME="/run/ac$AC_AGENT" PATH=/run/emocio:', 'HOME="$HOME" PATH="$HOME":')
+            (home / 'python3').symlink_to(sys.executable)
+            stub = """#!/bin/sh
+echo "$*" >> "$HOME/actions"
+umask >> "$HOME/masks"
+echo TEST-ONLY >&2
+if [ "$1 $2" = "$FAIL" ]; then echo "$REASON" >&2; exit 1; fi
+case "$1 $2" in
+    "remote-control start") echo "$START" ;;
+    "remote-control pair") echo "$PAIR" ;;
+esac
+"""
+            for name, content in [('codex', stub), ('timeout', '#!/bin/sh\nshift; exec "$@"')]:
+                (home / name).write_text(content)
+                (home / name).chmod(0o700)
+            import json
+            result = subprocess.run(['sh', '-c', script],
+                env=dict(HOME=folder, AC_AGENT='codex', AC_MODE=mode, FAIL=fail, REASON=reason,
+                         START=json.dumps(dict(daemon=dict(status=status), status='connected')),
+                         PAIR=json.dumps(dict(manualPairingCode=pin, pairingCode='TEST-ONLY'))),
                 capture_output=True)
             actions = (home / 'actions').read_text().splitlines()
-            return result, actions, (home / '.managed').exists(), (home / '.pair-ready').exists()
+            self.assertEqual((home / '.codex/packages/app-server-daemon/current').readlink(),
+                             Path('/run/emocio/codex-package'))
+            self.assertEqual((home / '.codex').stat().st_mode & 0o777, 0o700)
+            masks = (home / 'masks').read_text().splitlines()
+            self.assertTrue(all(int(m, 8) == 0o077 for m in masks))
+            self.assertEqual(list(home.glob('.pair.*')), [])
+            ready = home / '.pair-ready'
+            return result, actions, (home / '.managed').exists(), ready.read_bytes() if ready.exists() else None
+
+    def test_explicit_logout_stops_even_after_interrupted_start(self):
+        result, actions, _, _ = self.invoke('logout')
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(actions, ['remote-control stop', 'logout'])
 
     def test_stop_failure_still_logs_out(self):
-        result, actions, managed, _ = self.invoke('logout', 'remote-control stop')
+        result, actions, managed, _ = self.invoke('logout', 'remote-control stop', managed=True)
         self.assertIn('logout', actions)
         self.assertTrue(managed)
         self.assertNotEqual(result.returncode, 0)
 
     def test_pair_code_never_in_terminal(self):
-        for failure in ('', 'remote-control pair'):
-            result, actions, managed, ready = self.invoke('pair', failure)
+        for pin in ('0123-4567', '01234567'):
+            result, actions, managed, ready = self.invoke('pair', pin=pin)
+            self.assertEqual(result.returncode, 0)
             self.assertNotIn(b'TEST-ONLY', result.stdout + result.stderr)
-            self.assertEqual(ready, not failure)
-            self.assertEqual(managed, not failure)
-            if failure:
-                self.assertIn('remote-control stop', actions)
+            self.assertNotIn(b'4567', result.stdout + result.stderr)
+            self.assertEqual(ready, b'01234567')
+            self.assertTrue(managed)
+            self.assertNotIn('remote-control stop', actions)
+
+    def test_remote_umask(self):
+        for mode in ('remote', 'unpair', 'login'):
+            self.assertEqual(self.invoke(mode, managed=True)[0].returncode, 0)
+
+    def test_start_failed_no_stop_or_leak(self):
+        for reason, diagnostic in [('this CLI has no complete local package', b'package'),
+                                   ('socket parent must be owned', b'socket'),
+                                   ('connection is errored', b'network'),
+                                   ('unauthorized', b'login'),
+                                   ('other', b'daemon')]:
+            result, actions, managed, ready = self.invoke('pair', 'remote-control start', reason)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn(b'TEST-ONLY', result.stdout + result.stderr)
+            self.assertIn(diagnostic, (result.stdout + result.stderr).lower())
+            self.assertNotIn('remote-control stop', actions)
+            self.assertFalse(managed)
+            self.assertIsNone(ready)
+
+    def test_pair_failure_only_stops_own_start(self):
+        for status in ('alreadyRunning', 'started', 'bootstrapped'):
+            for fail, pin in [('remote-control pair', '0123-4567'), ('', '12345678 ERROR')]:
+                result, actions, managed, ready = self.invoke('pair', fail, status=status, pin=pin)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn(b'TEST-ONLY', result.stdout + result.stderr)
+                self.assertEqual('remote-control stop' in actions, status != 'alreadyRunning')
+                self.assertFalse(managed)
+                self.assertIsNone(ready)
 
     def test_ephemeral_codex_without_mounting_codex_workspace(self):
         script = (HERE/'terminal.sh').read_text()
-        self.assertIn('mount --bind /usr/local/bin/codex run/emocio/codex', script)
+        self.assertIn('mount --bind /opt/codex-package run/emocio/codex-package', script)
+        self.assertIn('remount,bind,ro run/emocio/codex-package', script)
         self.assertIn('CODEX_HOME=/run/codex',script)
         self.assertNotIn('workspace.ext4',script)
 

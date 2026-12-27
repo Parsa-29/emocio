@@ -34,7 +34,12 @@ class PrepareTest(unittest.TestCase):
             }),
             "main/aarch64/guest.apk": archive({"lib/common": b"guest"}),
             "codex-0.180.0-linux-arm64.tgz": archive({
-                "package/vendor/aarch64-unknown-linux-musl/bin/codex": b"cli",
+                prepare.CLI: b"cli",
+                prepare.CLI.replace("bin/codex", "codex-package.json"):
+                    b'{"layoutVersion":1,"entrypoint":"bin/codex","target":"aarch64-unknown-linux-musl","version":"0.180.0"}',
+                prepare.CLI.replace("bin/codex", "codex-path/rg"): b"rg",
+                prepare.CLI.replace("bin/codex", "codex-resources/bwrap"): b"helper",
+                prepare.CLI.replace("bin/codex", "bin/codex-code-mode-host"): b"host",
             }),
         }
         self.lock.write_text("".join(
@@ -60,11 +65,25 @@ class PrepareTest(unittest.TestCase):
             self.assertTrue((self.work / "guest/usr/local/bin").is_dir())
             self.assertEqual((self.work / "codex").read_bytes(), b"cli")
             self.assertEqual((self.work / "codex").stat().st_mode & 0o777, 0o755)
+            root = self.work / "guest/opt/codex-package"
+            self.assertEqual((root / "bin/codex").read_bytes(), b"cli")
+            self.assertTrue((root / "codex-package.json").is_file())
+            self.assertEqual((root / "codex-path/rg").stat().st_mode & 0o777, 0o755)
+            self.assertEqual((root / "codex-resources/bwrap").read_bytes(), b"helper")
+            self.assertEqual((root / "bin/codex-code-mode-host").read_bytes(), b"host")
             with tarfile.open(self.work / "q.tar") as packed:
                 files = {item.name: packed.extractfile(item).read()
                          for item in packed if item.isfile()}
             self.assertEqual(files, {"lib/common": b"base", "usr/lib/q": b"lib",
                                      "usr/bin/qemu-system-aarch64": b"qemu"})
+
+    def test_bad_layout_never_published(self):
+        for key in ("bin/codex", "../outside"):
+            src = self.work / "codex-0.180.0-linux-arm64.tgz"
+            src.write_bytes(archive({prepare.CLI.replace("bin/codex", key): b"bad"}))
+            with self.assertRaises(ValueError):
+                prepare.extract_cli(src, self.work / "test" / key.split("/")[0].replace("..", "bad"))
+            self.assertFalse((self.work / "test/outside").exists())
 
     def test_corrupt_download_never_enters_cache(self):
         self.files["main/aarch64/shared.apk"] = b"bad"
