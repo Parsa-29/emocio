@@ -36,7 +36,7 @@ mount -t ext4 "$os_disk" /newroot
 cp /codex_check.py /newroot/opt/codex_check.py
 cp /probe.sh /newroot/boot-lab
 if [ -f /app-session ]; then
-    cp /terminal.py /claude_sync.py /terminal.sh /setup-claude /emocio /agent-session /harness.py /project-user.py /mcp.py /container_check.py /project_sync.py /newroot/opt/
+    cp /terminal.py /claude_sync.py /terminal.sh /setup-claude /emocio /agent-session /harness.py /project-user.py /mcp.py /container_check.py /project_sync.py /supervisor.py /dashboard.py /devtools.py /newroot/opt/
 fi
 for i in dev proc sys; do mount --move "/$i" "/newroot/$i"; done
 exec switch_root /newroot /bin/sh /boot-lab

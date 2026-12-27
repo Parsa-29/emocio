@@ -100,6 +100,17 @@ esac
                 self.assertIsNone(ready)
                 self.assertNotIn(b'TEST-ONLY', result.stdout + result.stderr)
 
+    def test_terminal_modules_cross_switch_root(self):
+        init = (HERE / 'init').read_text()
+        copied = next(line.split()[1:-1] for line in init.splitlines()
+                      if line.strip().endswith(' /newroot/opt/'))
+        source = (HERE / 'terminal.sh').read_text()
+        needed = {arg.removeprefix('/opt') for line in source.splitlines()
+                  if line.startswith('cp ') for arg in line.split()
+                  if arg.startswith('/opt/') and arg.endswith('.py')}
+        self.assertTrue({'/devtools.py', '/supervisor.py', '/dashboard.py'} <= needed)
+        self.assertEqual(set(), needed.difference(copied))
+
     def test_terminal_default_hostname(self):
         import tempfile
         script = (HERE / 'terminal.sh').read_text()
