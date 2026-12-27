@@ -45,7 +45,8 @@ class TunnelTest(unittest.TestCase):
         return a, b
 
     def stop(self):
-        self.peer.shutdown(socket.SHUT_RDWR)
+        if self.reader.is_alive():
+            self.peer.shutdown(socket.SHUT_RDWR)
         self.reader.join(2)
         self.assertFalse(self.reader.is_alive())
 
@@ -77,6 +78,48 @@ class TunnelTest(unittest.TestCase):
         a.shutdown(socket.SHUT_RDWR)
         self.assertEqual(read(self.peer, 7), frame(4, first))
 
+    def slow_reader(self):
+        local, client = self.pair()
+        local.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 8192)
+        client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 8192)
+        self.proxy.accept(local)
+        client.sendall(b"CONNECT chatgpt.com:443 HTTP/1.1\r\n\r\n")
+        _, stream, size = struct.unpack("!BIH", read(self.peer, 7))
+        read(self.peer, size)
+        self.peer.sendall(frame(2, stream))
+        self.assertIn(b"200", client.recv(256))
+        return client, stream
+
+    def test_slow_reader_does_not_hold_up_another_stream(self):
+        slow, first = self.slow_reader()
+        fast, second = self.open(b"api.openai.com:443")
+        try:
+            for _ in range(5):
+                self.peer.sendall(frame(3, first, b"x" * tunnel.LIMIT))
+            self.peer.sendall(frame(3, second, b"ok"))
+            self.assertEqual(read(fast, 2), b"ok")
+        finally:
+            slow.close()
+
+    def test_slow_reader_overflow_only_closes_its_own_stream(self):
+        slow, first = self.slow_reader()
+        fast, second = self.open(b"api.openai.com:443")
+        try:
+            for _ in range(64):
+                self.peer.sendall(frame(3, first, b"x" * tunnel.LIMIT))
+            self.assertEqual(read(self.peer, 7), frame(4, first))
+            self.peer.sendall(frame(3, second, b"ok"))
+            self.assertEqual(read(fast, 2), b"ok")
+        finally:
+            slow.close()
+
+    def test_close_drains_buffered_data_in_order(self):
+        client, stream = self.open(b"chatgpt.com:443")
+        pieces = [bytes([i]) * 1024 for i in range(70)]
+        self.peer.sendall(b"".join(frame(3, stream, b) for b in pieces) + frame(4, stream))
+        self.assertEqual(read(client, 70 * 1024), b"".join(pieces))
+        self.assertEqual(client.recv(1), b"")
+
     def test_never_accepts_non_connect_or_other_authorities(self):
         for line in (b"GET / HTTP/1.1", b"CONNECT chatgpt.com:80 HTTP/1.1",
                      b"CONNECT chatgpt.com.evil:443 HTTP/1.1",
@@ -104,6 +147,13 @@ class TunnelTest(unittest.TestCase):
         read(self.peer, length)
         self.peer.sendall(frame(4, stream))
         self.assertIn(b"502", client.recv(256))
+
+    def test_transport_shutdown_rejects_late_writes(self):
+        self.peer.shutdown(socket.SHUT_WR)
+        self.reader.join(2)
+        self.assertFalse(self.reader.is_alive())
+        with self.assertRaises(EOFError):
+            self.proxy.send(tunnel.CLOSE, 1)
 
     def test_oversize_frame_fails_closed(self):
         client, stream = self.open(b"auth0.openai.com:443")

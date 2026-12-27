@@ -4,13 +4,14 @@ import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import java.io.Closeable
 import java.io.DataInputStream
-import java.io.DataOutputStream
+import java.io.OutputStream
 import java.io.File
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.Socket
+import java.nio.ByteBuffer
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -28,7 +29,7 @@ internal class CodexTunnel(private val socket: File, private val terminal: Boole
         const val READY = 2
         const val DATA = 3
         const val CLOSE = 4
-        const val LIMIT = 16384
+        const val LIMIT = TunnelFrameWriter.MAX_PAYLOAD
         const val MAX_STREAMS = 8
     }
 
@@ -40,7 +41,7 @@ internal class CodexTunnel(private val socket: File, private val terminal: Boole
     )
     private val streams = ConcurrentHashMap<Int, Stream>()
     @Volatile private var local: LocalSocket? = null
-    private lateinit var output: DataOutputStream
+    private lateinit var output: TunnelFrameWriter
 
     fun start() {
         if (closed.get() || !started.compareAndSet(false, true)) return
@@ -78,7 +79,7 @@ internal class CodexTunnel(private val socket: File, private val terminal: Boole
                 Thread.sleep(100)
                 return@repeat
             }
-            output = DataOutputStream(endpoint.outputStream)
+            output = TunnelFrameWriter(endpoint.outputStream)
             receive(DataInputStream(endpoint.inputStream.buffered()))
             return
         }
@@ -123,10 +124,7 @@ internal class CodexTunnel(private val socket: File, private val terminal: Boole
         synchronized(writer) {
             if (closed.get()) return
             try {
-                output.writeByte(kind)
-                output.writeInt(id)
-                output.writeShort(length)
-                if (bytes != null) output.write(bytes, 0, length)
+                output.write(kind, id, bytes, length)
             } catch (_: IOException) {
                 close()
             }
@@ -209,5 +207,23 @@ internal class CodexTunnel(private val socket: File, private val terminal: Boole
         transport.shutdownNow()
         workers.shutdownNow()
         streams.values.forEach { it.finish(notify = false) }
+    }
+}
+
+/** One socket write per complete virtio frame. Call only while holding the tunnel writer lock. */
+internal class TunnelFrameWriter(private val output: OutputStream) {
+    companion object {
+        const val MAX_PAYLOAD = 16384
+        private const val HEADER = 7
+    }
+
+    private val frame = ByteBuffer.allocate(HEADER + MAX_PAYLOAD)
+
+    fun write(kind: Int, id: Int, bytes: ByteArray?, length: Int) {
+        require(length in 0..MAX_PAYLOAD && length <= (bytes?.size ?: 0))
+        frame.clear()
+        frame.put(kind.toByte()).putInt(id).putShort(length.toShort())
+        if (length > 0) frame.put(requireNotNull(bytes), 0, length)
+        output.write(frame.array(), frame.arrayOffset(), frame.position())
     }
 }

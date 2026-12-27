@@ -20,6 +20,7 @@ object LocalRuntime {
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private var current: Session? = null
+    private var pendingRecovery: Runnable? = null
     private val listeners = mutableSetOf<(LocalState) -> Unit>()
     @Volatile var state = LocalState(LocalPhase.IDLE)
         private set
@@ -56,13 +57,18 @@ object LocalRuntime {
     }
 
     internal fun startSession(context: Context, terminal: Boolean = false) {
-        if (current != null || !available(context)) return
+        if (current != null || pendingRecovery != null || !available(context)) return
+        launchSession(context, terminal, TerminalRecovery(), null)
+    }
+
+    private fun launchSession(context: Context, terminal: Boolean, recovery: TerminalRecovery,
+                              disk: TerminalDisk?) {
         if (state.phase == LocalPhase.STOPPING) {
             publish(LocalState(LocalPhase.STOPPED, terminal = terminal))
             return
         }
         if (terminal) latestBenchmark = null
-        val session = Session(context.applicationContext as android.app.Application, terminal)
+        val session = Session(context.applicationContext as android.app.Application, terminal, disk)
         TerminalIO.bind(session.pty)
         current = session
         publish(LocalState(LocalPhase.INSTALLING, terminal = terminal))
@@ -76,12 +82,37 @@ object LocalRuntime {
                 }
             }
             main.post {
+                if (current !== session) return@post
                 pendingAuto = null
+                pendingSealed = null
                 if (auto != null) disableAuto(context)
                 current = null
                 web = null
                 TerminalIO.bind(null)
-                publish(result.copy(terminal = terminal))
+                val saved = session.disk
+                val delay = recovery.nextDelay(terminal, session.ready,
+                    state.phase == LocalPhase.STOPPING || session.acknowledged || saved == null, result.phase)
+                if (delay == null || saved == null) {
+                    publish(result.copy(terminal = terminal))
+                    return@post
+                }
+
+                // Keep the same foreground service. Only the disk crosses the session boundary.
+                val retry = object : Runnable {
+                    override fun run() {
+                        if (pendingRecovery !== this) return
+                        pendingRecovery = null
+                        if (!available(context)) {
+                            publish(LocalState(LocalPhase.FAILED, terminal = true))
+                            return
+                        }
+                        launchSession(context, true, recovery, saved)
+                    }
+                }
+                pendingRecovery = retry
+                main.postDelayed(retry, delay)
+                Log.i(TAG, "Terminal recovery scheduled in ${delay}ms")
+                publish(LocalState(LocalPhase.INSTALLING, terminal = true))
             }
         }
     }
@@ -366,6 +397,12 @@ object LocalRuntime {
         }
         pendingSealed = null
         val session = current
+        pendingRecovery?.let {
+            pendingRecovery = null
+            main.removeCallbacks(it)
+            publish(LocalState(LocalPhase.STOPPED, terminal = true))
+            return
+        }
         if (session == null) {
             if (state.phase == LocalPhase.INSTALLING) publish(state.copy(phase = LocalPhase.STOPPING))
             return
@@ -380,7 +417,20 @@ object LocalRuntime {
 data class BootBenchmark(val sample: GuestSample, val limits: GuestLimits, val bootMs: Long,
                          val measuredAt: Long, val virtual: Boolean)
 
-private class Session(private val context: android.app.Application, private val terminal: Boolean) {
+private data class TerminalDisk(val device: Long, val inode: Long, val size: Long)
+
+private class Session(private val context: android.app.Application, private val terminal: Boolean,
+                      private val expected: TerminalDisk?) {
+    var disk: TerminalDisk? = null
+        private set
+    var acknowledged = false
+        private set
+
+    private fun terminalDisk(): TerminalDisk {
+        val stat = Os.lstat(File(root, "terminal.ext4").path)
+        return TerminalDisk(stat.st_dev, stat.st_ino, stat.st_size)
+    }
+
     var benchmark: BootBenchmark? = null
         private set
     @Volatile var response = ProjectState()
@@ -424,7 +474,8 @@ private class Session(private val context: android.app.Application, private val 
         // A failing transport still needs a clean unmount.
         Handler(Looper.getMainLooper()).post { if (child?.isAlive == true && !cancelled) stop() }
     } else null
-    @Volatile private var ready = false
+    @Volatile var ready = false
+        private set
 
     fun send(command: String) {
         try {
@@ -461,6 +512,8 @@ private class Session(private val context: android.app.Application, private val 
             val started = SystemClock.uptimeMillis()
             Log.i(TAG, "Starting under UID ${android.os.Process.myUid()}")
             if (!root.isDirectory && !root.mkdirs()) throw IOException("Runtime storage")
+            // Never let recovery create a fresh seed in place of a lost workspace.
+            if (expected != null) check(terminalDisk() == expected)
             var last = -1
             RuntimeFiles(root) { android.os.StatFs(root.path).availableBytes }.install(text(if (terminal) "terminal.txt" else "manifest.txt"), ::asset) { percent ->
                 checkRunning()
@@ -478,6 +531,10 @@ private class Session(private val context: android.app.Application, private val 
             }
             val limits = DeviceReport.limits(context) ?: return LocalState(LocalPhase.FAILED, detail = "memory")
             val boot = SystemClock.elapsedRealtime()
+            if (terminal) {
+                disk = terminalDisk()
+                if (expected != null) check(disk == expected)
+            }
             val process = launch(limits)
             child = process
             tunnel.start()
@@ -491,15 +548,16 @@ private class Session(private val context: android.app.Application, private val 
                     process.destroyForcibly()
                 }
             }, 5, 5, TimeUnit.SECONDS)
-            var stopped = false
             var reason = "Startup"
             process.inputStream.bufferedReader().useLines { lines ->
                 lines.forEach { line ->
                     if (line == "AC STOPPED" && (cancelled || terminal)) {
-                        stopped = true
+                        acknowledged = true
                         Log.i(TAG, "Workspace unmounted")
                     } else if ((!cancelled || !ready) && line.startsWith("AC ")) {
                         if (ready && line != "AC ALIVE") {
+                            // A guest-reported failure (including unmount) is not transport loss.
+                            if (terminal) ready = false
                             if (terminal || line.startsWith("AC FAILED")) throw IOException()
                             guest(line, fixture)
                         } else {
@@ -527,7 +585,7 @@ private class Session(private val context: android.app.Application, private val 
                 }
             }
             val exit = process.waitFor()
-            if (shutdown.cleanExit(stopped) || (terminal && stopped && exit == 0)) return LocalState(LocalPhase.STOPPED)
+            if (shutdown.cleanExit(acknowledged) || (terminal && acknowledged && exit == 0)) return LocalState(LocalPhase.STOPPED)
             Log.e(TAG, "VM exit $exit at $reason")
             return LocalState(LocalPhase.FAILED, detail = if (timedOut) "Timeout" else reason)
         } catch (e: NoRuntimeSpace) {

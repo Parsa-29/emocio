@@ -72,6 +72,51 @@ def connect_request(sock):
     return None, None
 
 
+class Downstream:
+    """A single slow loopback reader must never block the shared virtio reader."""
+
+    def __init__(self, sock):
+        self.sock = sock
+        self.ready = threading.Event()
+        self.changed = threading.Condition()
+        self.pending = bytearray()
+        self.closed = False
+        self.worker = threading.Thread(target=self.drain, daemon=True)
+
+    def enqueue(self, body):
+        with self.changed:
+            if self.closed or len(self.pending) + len(body) > 16 * LIMIT:
+                return False
+            self.pending.extend(body)
+            self.changed.notify()
+            return True
+
+    def finish(self):
+        with self.changed:
+            self.closed = True
+            self.changed.notify()
+
+    def abort(self):
+        self.finish()
+        with suppress(OSError):
+            self.sock.shutdown(socket.SHUT_RDWR)
+        self.ready.set()
+
+    def drain(self):
+        try:
+            while True:
+                with self.changed:
+                    self.changed.wait_for(lambda: self.pending or self.closed)
+                    if not self.pending:
+                        return
+                    chunk, self.pending = self.pending, bytearray()
+                self.sock.sendall(chunk)
+        except OSError:
+            pass
+        finally:
+            self.abort()
+
+
 class Proxy:
     def __init__(self, fd):
         self.fd = fd
@@ -85,6 +130,8 @@ class Proxy:
     def send(self, kind, stream, body=b""):
         data = memoryview(HEADER.pack(kind, stream, len(body)) + body)
         with self.writer:
+            if self.closed:
+                raise EOFError()
             while data:
                 size = os.write(self.fd, data)
                 if not size:
@@ -114,34 +161,29 @@ class Proxy:
                         self.clients.pop(stream, None)
                 if client is None:  # Late frame for a disconnected client.
                     continue
-                sock, ready = client
                 try:
-                    if kind == READY and not ready.is_set():
-                        sock.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
-                        ready.set()
-                    elif kind == DATA and ready.is_set():
-                        sock.sendall(body)
+                    # Only the initial short HTTP response goes to an empty socket.
+                    if kind == READY and not client.ready.is_set():
+                        client.sock.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                        client.ready.set()
+                    elif kind == DATA and client.ready.is_set():
+                        if not client.enqueue(body):
+                            client.abort()
                     elif kind == CLOSE:
-                        if not ready.is_set():
-                            sock.sendall(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
-                        sock.shutdown(socket.SHUT_RDWR)
+                        if not client.ready.is_set():
+                            client.sock.sendall(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
+                        client.finish()
                     else:
                         break
                 except OSError:
-                    with suppress(OSError):
-                        sock.shutdown(socket.SHUT_RDWR)
-                finally:
-                    if kind == CLOSE:
-                        ready.set()
+                    client.abort()
         except (EOFError, OSError):
             pass
         finally:
             with self.lock:
                 self.closed = True
-                for sock, ready in self.clients.values():
-                    with suppress(OSError):
-                        sock.shutdown(socket.SHUT_RDWR)
-                    ready.set()
+                for client in self.clients.values():
+                    client.abort()
                 self.clients.clear()
 
     def accept(self, sock):
@@ -151,22 +193,23 @@ class Proxy:
         threading.Thread(target=self.forward, args=(sock,), daemon=True).start()
 
     def forward(self, sock):
-        stream = None
+        stream = client = None
         try:
             sock.settimeout(10)
             host, pending = connect_request(sock)
             if not host:
                 sock.sendall(b"HTTP/1.1 403 Forbidden\r\n\r\n")
                 return
-            ready = threading.Event()
+            client = Downstream(sock)
+            client.worker.start()
             with self.lock:
                 if self.closed or self.sequence == 0x7fffffff:
                     return
                 self.sequence += 1
                 stream = self.sequence
-                self.clients[stream] = sock, ready
+                self.clients[stream] = client
             self.send(OPEN, stream, host)
-            if not ready.wait(20):
+            if not client.ready.wait(20):
                 return
             with self.lock:
                 if stream not in self.clients:
@@ -186,6 +229,9 @@ class Proxy:
         finally:
             with self.lock:
                 active = self.clients.pop(stream, None)
+            if client is not None and client.worker.ident is not None:
+                client.abort()
+                client.worker.join()
             sock.close()
             if active:
                 with suppress(OSError, EOFError):

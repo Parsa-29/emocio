@@ -40,3 +40,19 @@ internal class ShutdownGate(private val sendStop: () -> Unit) {
 
     fun cleanExit(unmounted: Boolean) = cancelled && unmounted
 }
+
+/** One budget per explicit start, including all subsequent successful reboots. */
+internal class TerminalRecovery {
+    private var attempts = 0
+
+    fun nextDelay(terminal: Boolean, ready: Boolean, blocked: Boolean, result: LocalPhase): Long? {
+        if (!terminal || !ready || blocked || result != LocalPhase.FAILED) return null
+        val delay = when (attempts) {
+            0 -> 3_000L
+            1 -> 10_000L
+            else -> return null
+        }
+        attempts++
+        return delay
+    }
+}
