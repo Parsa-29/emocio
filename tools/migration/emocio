@@ -1,0 +1,4 @@
+#!/bin/sh
+# Run directly from the local checkout without downloading an npm package.
+set -eu
+exec python3 -I -B "$(dirname "$0")/cli.py" "$@"

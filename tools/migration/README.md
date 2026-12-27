@@ -2,6 +2,22 @@
 
 Run these commands from the Emocio repository on a trusted Mac. Use Python 3.11 or later, local Git for the optional state test and an existing OpenSSL 3 with CMS AES-GCM support for the disposable vault check. The CLI reuses the repository's GitHub and harness checks. It never signs in, starts an agent, fetches dependencies or runs imported commands. Select only synthetic test data in the emulator lab.
 
+## Mac project handoff
+
+Run the local launcher in this checkout. No npm install is needed. For a synthetic rehearsal, create a disposable example project, review its working tree and stage a private folder.
+
+```sh
+lab=$(mktemp -d)
+tools/migration/emocio demo init "$lab/shop"
+tools/migration/emocio migrate "$lab/shop" "$lab/reviewed" --include .
+# Read the list and compare it with the source before substituting the approval digest.
+tools/migration/emocio migrate "$lab/shop" "$lab/reviewed" --include . --approve PREVIEW_DIGEST
+```
+
+Repeat `--include` for selected files and subdirectories, for example `--include src --include package.json`. The first pass only previews eligible working files and their hashes. Inspect every path, especially ignored and untracked files. Exclusion counts and environment variable names summarize the whole source. A changed selection, byte, source or destination invalidates the approval. A successful second pass creates a separate plaintext folder and reports `staged: true`. It never connects to a server or installs project packages.
+
+Pair the trusted local lab browser. Use **Upload reviewed folder** and check the SHA-256 against the CLI's `sha256` before sending. Check the same digest on the Linux **Ready** line, then run `emocio inbox` and `emocio receive shop`. The guest creates a fresh Git project. No history, credentials or package caches are copied. For large uploads use the manifest to review the full selection. The reverse snapshot flow is limited to 64 files and 256 KiB. To merge a subset of a larger upload, prepare a separate baseline containing only the approved return paths before changing the project.
+
 ## Inspect and select
 
 ```sh
@@ -17,7 +33,7 @@ Scan looks for Git markers below the chosen directory. A fresh demo has none. It
 
 Only explicitly selected UTF-8 files move. Choose paths relative to the project, with ASCII letters, digits, underscores, dots and hyphens, beginning each component with a letter, digit or underscore. The maximum length is 180 characters. Hidden paths, links, browser profiles, common credential filenames and detected credentials are refused. All outputs require fresh names under existing trusted directories, outside the source for export. Keep source and destination folders private and stable during each operation.
 
-Use the new plain directory for the encrypted lab browser upload. The browser limit is 64 files and 256 KiB of file data. Review and approve the destination separately. To prepare a reviewed AI configuration stage, use [the harness tool](../harness/README.md) first, then `migration export STAGE NEW_FOLDER --harness --plain`. This checks the staged manifest and its payloads again.
+Use the new plain directory for the encrypted lab browser upload. Upload limits are 2,048 UTF-8 files, 1 MiB each and 8 MiB total. Review and approve the destination separately. To prepare a reviewed AI configuration stage, use [the harness tool](../harness/README.md) first, then `migration export STAGE NEW_FOLDER --harness --plain`. This checks the staged manifest and its payloads again.
 
 ## Pinned local archive and resume
 
@@ -59,7 +75,7 @@ The tests use generated projects and local directories. Guest installation, actu
 Use only synthetic text files in a private, disposable profile. The return path sends a terminal control record through the existing encrypted PTY. The record can remain in terminal history and the downloaded JSON is **unencrypted**. Anyone controlling the shell could also emit a record. Never accept an unexpected download or treat its digest as proof of origin.
 
 1. Keep the original `--plain` folder unchanged as the common baseline. The export report lists selected files, hashes, omission counts and the SHA-256 of the exact browser payload. Compare this last value in **Upload reviewed folder** and the terminal's **Ready** response. Check `emocio inbox` before `emocio receive demo`. This creates a new project. For a regular checkout, add `--compare-git` to `export --plain` to compare HEAD, index and working hashes for each selected file. Only working bytes travel. For already deleted paths use the local Git layers above.
-2. After a disconnect, check the inbox first. If nothing is pending, select the same folder, check **Resume an interrupted upload** and send. The guest compares hashes for each 12,000-byte block. The browser sends the suffix starting at the first missing or damaged block. Stopping Linux discards the partial buffer.
+2. After a disconnect, check the inbox first. If nothing is pending, select the same folder, check **Resume an interrupted upload** and send. The guest compares hashes for each 12,000-byte block. Above 4,500,000 encoded bytes it verifies four blocks together so the probe fits one frame. The browser sends the suffix starting at the first missing or damaged block. Stopping Linux discards the partial buffer.
 3. Pause edits on both sides. In the paired loopback terminal select the same project. List **every** approved path relative to its root, including deleted files. Check each hash or missing marker before confirming.
 
 ```sh

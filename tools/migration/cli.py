@@ -55,8 +55,8 @@ def safe(name):
                     and not SENSITIVE.search(p) and not BINARY.search(p) for p in name.split("/")))
 
 
-def check_names(names):
-    require(1 <= len(names) <= 256 and all(safe(n) for n in names), "select safe relative files")
+def check_names(names, limit=256):
+    require(1 <= len(names) <= limit and all(safe(n) for n in names), "select safe relative files")
     require(len(set(names)) == len(names), "duplicate paths")
     harness.check_names(set(names))
 
@@ -125,6 +125,10 @@ def plan(root):
                 require(safe(name) and leaf in names, "excluded")
                 data = read(root, name)
                 check_text(data)
+                try:
+                    project_sync.validate(name, data)
+                except ValueError:
+                    raise Refused("Android transfer policy") from None
                 files[name] = len(data)
             except (OSError, Refused) as error:
                 reason = str(error) if isinstance(error, Refused) else "unreadable or link"
@@ -265,9 +269,11 @@ def export(args):
         require(not names and not args.git_state, "choose harness or selected files")
         files = harness.verify(harness.root(args.source))
         names = ["harness.json", *sorted({"payload/" + digest(v) + ".txt" for v in files.values()})]
-    check_names(names)
+    check_names(names, project_sync.UPLOAD_FILES if args.plain else 256)
     require(not (args.git_state and args.plain), "Git layers need a local archive")
     entries = git_layers(args.source, names) if args.git_state else {}
+    size = sum(map(len, entries.values()))
+    limit = project_sync.UPLOAD_BYTES if args.plain else MAX_BYTES
     for name in names:
         try:
             data = read(args.source, name)
@@ -276,17 +282,16 @@ def export(args):
             continue
         check_text(data)
         entries["work/" + name] = data
-        require(sum(map(len, entries.values())) <= MAX_BYTES, "archive too large")
+        size += len(data)
+        require(size <= limit, "selection exceeds size limit")
     if args.harness:
         require(json.loads(entries["work/harness.json"]) == json.loads(harness.manifest(files))
                 and all(entries["work/payload/" + digest(v) + ".txt"] == v for v in files.values()),
                 "staged harness changed")
-    size = sum(map(len, entries.values()))
     report = {"files": sorted(names), "bytes": size}
     if args.plain:
-        require(size <= 256 * 1024 and len(names) <= 64, "browser handoff limit")
         selected = {name: entries["work/" + name] for name in names}
-        report["sha256"] = digest(project_sync.encode(selected))
+        report["sha256"] = digest(project_sync.encode(selected, upload=True))
         report["hashes"] = {name: digest(data) for name, data in selected.items()}
         if args.compare_git:
             layers = git_layers(args.source, names)
@@ -302,6 +307,47 @@ def export(args):
         raw = pack(entries, args.git_state)
         publish_file(args.destination, raw)
         report["sha256"] = digest(raw)
+    return report
+
+
+def migrate(args):
+    """Review a directory selection and stage exactly the bytes bound to that review."""
+    root, dest = args.source, args.destination
+    new_target(dest)
+    require(not dest.resolve().is_relative_to(root.resolve()), "stage outside the selected project")
+    options = set(args.include)
+    require(all(n == "." or safe(n) for n in options), "unsafe selection")
+    inventory = plan(root)
+    paths = set()
+    for item in options:
+        matches = {path for path in inventory["files"]
+                   if item == "." or path == item or path.startswith(item + "/")}
+        require(matches, "selection has no eligible files")
+        paths.update(matches)
+    check_names(paths, project_sync.UPLOAD_FILES)
+
+    selected = {}
+    size = 0
+    for name in sorted(paths):
+        data = read(root, name, project_sync.UPLOAD_FILE_BYTES)
+        check_text(data)
+        size += len(data)
+        require(size <= project_sync.UPLOAD_BYTES, "select a smaller tree, 8 MiB total")
+        selected[name] = data
+    try:
+        wire = project_sync.encode(selected, upload=True)
+    except ValueError:
+        raise Refused("selection refused by Android transfer policy") from None
+    report = {"files": {k: digest(v) for k, v in selected.items()},
+              "bytes": size, "sha256": digest(wire), "skipped": inventory["skipped"],
+              "reinstall": inventory["reinstall"], "environment": inventory["environment"],
+              "authorization": inventory["authorization"]}
+    binding = [str(root.resolve()), str(dest.resolve()), sorted(options), report]
+    report["approval"] = digest(json.dumps(binding, sort_keys=True).encode())
+    report["staged"] = args.approve is not None
+    if args.approve is not None:
+        require(args.approve == report["approval"], "review expired, preview again")
+        publish_tree(dest, {"work/" + name: data for name, data in selected.items()}, False)
     return report
 
 
@@ -477,15 +523,20 @@ def vault_demo():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
-    for cmd in ("scan", "plan", "sync", "export", "verify", "transfer", "import", "demo", "vault-demo"):
+    for cmd in ("scan", "plan", "migrate", "sync", "export", "verify", "transfer", "import", "demo", "vault-demo"):
         p = sub.add_parser(cmd)
         if cmd == "demo":
             p.add_argument("action", choices=("init", "validate"))
             p.add_argument("--approve", action="store_true")
         if cmd != "vault-demo":
             p.add_argument("source", type=Path)
-        if cmd in ("sync", "export", "transfer", "import"):
+        if cmd in ("migrate", "sync", "export", "transfer", "import"):
             p.add_argument("destination", type=Path)
+        if cmd == "migrate":
+            p.add_argument("--include", action="append", required=True, metavar="FILE_OR_TREE",
+                           help="select eligible working files recursively, use . for the project")
+            p.add_argument("--approve", metavar="PREVIEW_DIGEST",
+                           help="create a new reviewed upload folder only if the preview matches")
         if cmd == "sync":
             p.add_argument("--base", type=Path, required=True)
             p.add_argument("--snapshot", type=Path, required=True)
@@ -509,6 +560,8 @@ def main():
         return scan(args.source)
     if args.cmd == "plan":
         return plan(args.source)
+    if args.cmd == "migrate":
+        return migrate(args)
     if args.cmd == "sync":
         return sync(args)
     if args.cmd == "export":

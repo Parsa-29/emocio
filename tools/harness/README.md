@@ -19,10 +19,24 @@ python3 -I -B tools/harness/migrate.py auth reviewed-stage
 | Instructions | Root and nested project `AGENTS.md` and `CLAUDE.md`, plus `.codex/AGENTS.md` and `.claude/CLAUDE.md`, keep their paths and bytes. |
 | Skills | `SKILL.md` under a named skill in `.agents/skills`, `.codex/skills`, `.claude/skills` or `skills`. Select each text resource separately, for example `--include .agents/skills/demo/references/example.md`. Supported extensions are md, txt, csv, py, sh and js. |
 | Subagents and memory | Select individual files under `.claude/agents/*.md`, `.codex/agents/*.toml`, `.claude/memory/*.md`, `.codex/memory/*.md` or root `MEMORY.md`. Codex agent settings are restricted to descriptive fields, model and reasoning effort. |
-| MCP | Recognizes `.mcp.json`, `.claude/mcp.json`, `.claude/settings.json` and `.codex/config.toml`. Review records contain the ID, likely local, remote or macOS transport, environment variable names and fields requiring manual review. Commands, arguments, working directories, URLs, headers and environment values stay behind. |
+| MCP | Recognizes `.mcp.json`, `.claude/mcp.json`, `.claude/settings.json` and `.codex/config.toml`. Review records contain the ID, likely local, remote or macOS transport, environment variable names and fields requiring manual review. Known local launchers produce a fixed runtime category such as npm. Commands, arguments, working directories, URLs, headers and environment values stay behind. |
 | Hooks and commands | Configured hooks and files under `.claude/hooks` and `.claude/commands` produce disabled records only. The scan's `review` map identifies the source. Recreate trusted actions separately after review. |
 
-The stage contains `harness.json` mapping destinations to SHA-256 hashes and inert `payload/<hash>.txt` files. Inspect the actual text before sharing or applying. Stage limits are 63 entries and 224 KiB including metadata. Only UTF-8 files are accepted. The selection rules exclude account files, chat logs, caches and common secret patterns. Pattern matching cannot detect every secret or unsafe instruction. Imported Markdown and scripts can influence an agent when you later run it. Avoid copying a skill without reviewing its supporting files.
+The stage contains `harness.json` mapping destinations to SHA-256 hashes and inert `payload/<hash>.txt` files. Inspect the actual text before sharing or applying. Stage limits are 255 entries and 4 MiB including metadata. The manifest and each individual file must fit within 224 KiB. Only UTF-8 files are accepted. The selection rules exclude account files, chat logs, caches and common secret patterns. Pattern matching cannot detect every secret or unsafe instruction. Imported Markdown and scripts can influence an agent when you later run it. Avoid copying a skill without reviewing its supporting files.
+
+## Check compatibility before importing
+
+The normal scan lists missing resources. To bundle direct Markdown links from a skill to its own `references/`, `scripts/` or `assets/`, inspect the expanded selection first.
+
+```sh
+python3 -I -B tools/harness/migrate.py scan demo-mac --with-references
+python3 -I -B tools/harness/migrate.py stage demo-mac expanded-stage --with-references
+python3 -I -B tools/harness/migrate.py compatibility expanded-stage
+```
+
+Only simple relative links in `SKILL.md` with supported text extensions and safe paths are recognized. This option does not follow links recursively. Missing selected files, filesystem links and suspicious contents block staging. Use `--include` for separately reviewed text resources.
+
+After uploading the expanded stage, run `emocio harness compatibility /run/incoming` before applying the import. It verifies the stage and reports missing references, likely macOS-specific dependencies and unavailable MCP runtime tools. This is a static review. A present executable tells you nothing about package versions, authentication or network access. The host command sees host tools. Repeat the check in the guest to inspect its actual PATH. Every imported MCP entry remains disabled.
 
 ## Transfer and import
 

@@ -14,10 +14,10 @@ class SealedCryptoTest {
 
     @Test fun webCryptoVectorsForBothDirectionsAndSuccessiveCounters() {
         val keys = keys()
-        val proof = hex("000000000000000000000000f33bf6763c31c4e16d172d8753ebeb7625")
-        val input = hex("000000000000000000000001d4216f8a9a215fb64fc72813e88afcc2bd21f115")
-        val ready = hex("0000000000000000000000005c170ca457b3e96e3bb7ed8b127bdee945")
-        val output = hex("00000000000000000000000174bb557464be8ebeb5be71ab5e68d498007846d4")
+        val proof = hex("000000000000000000000000c7e24032d5b8fd9758485159c85c3d8c05")
+        val input = hex("000000000000000000000001db80f845c8cf76232380d973ba62a192db845f72")
+        val ready = hex("0000000000000000000000002cc512ba9c767ed8f67c3f832ed76138fb")
+        val output = hex("000000000000000000000001bf1e6f04114af4af3f04bf20719b5d2f01c62488")
         assertArrayEquals(byteArrayOf(0), keys.input.open(proof))
         assertArrayEquals(byteArrayOf(1, 65, 66, 67), keys.input.open(input))
         assertArrayEquals(ready, keys.output.seal(0))

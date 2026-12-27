@@ -50,21 +50,24 @@ class Inbox:
                 raise ValueError()
             digest, total, offset = struct.unpack("!32sII", packet[:40])
             block = packet[40:]
-            if not 0 < total <= 393216 or (offset != 0xffffffff and offset + len(block) > total):
+            if not 0 < total <= project_sync.UPLOAD_WIRE or (offset != 0xffffffff and offset + len(block) > total):
                 raise ValueError()
             if (self.root / 'incoming').exists():
                 return b"Upload pending. Review or discard it first."
             if offset == 0xffffffff:
                 # Repair probe. Trust only complete blocks matching the selected folder.
-                if len(block) != 32 * ((total + 11999) // 12000):
+                # Retain the old repair format up to 375 packet hashes. Above that
+                # group four packets so even the largest probe fits one frame.
+                group = 12000 if total <= 375 * 12000 else 48000
+                if len(block) != 32 * ((total + group - 1) // group):
                     raise ValueError()
                 resume = 0
                 if self.identity == (digest, total):
                     for i in range(0, len(block), 32):
-                        chunk = self.data[resume:resume + 12000]
-                        if len(chunk) != 12000 or hashlib.sha256(chunk).digest() != block[i:i+32]:
+                        chunk = self.data[resume:resume + group]
+                        if len(chunk) != group or hashlib.sha256(chunk).digest() != block[i:i+32]:
                             break
-                        resume += 12000
+                        resume += group
                 del self.data[resume:]
                 return f"\x1b]7718;{digest.hex()};{resume}\x07".encode()
             if offset == 0 and self.identity != (digest, total):
@@ -80,6 +83,11 @@ class Inbox:
                 return b""
             if hashlib.sha256(self.data).digest() != digest:
                 return b"Upload rejected. Reselect the folder and choose Resume to repair it."
+            # Only a list of string pairs is valid. Bound container expansion
+            # before parsing an untrusted large payload, even with a valid digest.
+            if (self.data.count(b'[') > project_sync.UPLOAD_FILES + 1 or b'{' in self.data
+                    or self.data.count(b',') >= project_sync.UPLOAD_FILES * 2):
+                raise ValueError()
             count = self.stage(json.loads(self.data.decode("utf-8")))
             self.data.clear()
             self.identity = None
@@ -90,20 +98,24 @@ class Inbox:
             return b"Upload rejected. Check paths, size, contents and digest."
 
     def stage(self, files):
-        if not isinstance(files, list) or not 1 <= len(files) <= 64:
+        if not isinstance(files, list) or not 1 <= len(files) <= project_sync.UPLOAD_FILES:
             raise ValueError()
-        size, seen = 0, set()
+        size, seen = 0, {}
         with tempfile.TemporaryDirectory(dir=self.root) as stage:
             for entry in files:
                 if not isinstance(entry, list) or len(entry) != 2 or not all(isinstance(s,str) for s in entry):
                     raise ValueError()
                 path, encoded = entry
-                if path.lower() in seen:
+                project_sync.validate(path, None)
+                for parent in Path(path).parents:
+                    if seen.setdefault(str(parent).lower(), parent) != parent:
+                        raise ValueError()
+                if path.lower() in seen or len(encoded) > 4 * ((project_sync.UPLOAD_FILE_BYTES + 2) // 3):
                     raise ValueError()
-                seen.add(path.lower())
+                seen[path.lower()] = None
                 raw = base64.b64decode(encoded, validate=True)
                 size += len(raw)
-                if size > 262144 or b'\0' in raw or b'PRIVATE KEY-----' in raw:
+                if size > project_sync.UPLOAD_BYTES or len(raw) > project_sync.UPLOAD_FILE_BYTES or b'\0' in raw or b'PRIVATE KEY-----' in raw:
                     raise ValueError()
                 project_sync.validate(path, raw)
                 dest = Path(stage) / path

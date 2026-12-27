@@ -53,9 +53,13 @@ case "$cmd" in
     help) cat <<'HELP'
 emocio prepare | new NAME | clone OWNER/REPO | list | use NAME | where
 emocio plan | tools | space | install PACKAGE
+emocio dev [verify | init web --confirm | restore --confirm]
+emocio overview | preview index.html [style.css] --confirm
+emocio harness compatibility /run/incoming
 emocio diff | branch NAME | commit FILE MESSAGE | rollback
 emocio login|logout|status|run|remote codex|claude
-emocio pair codex | unpair codex
+emocio supervise codex|claude | health
+emocio pair codex | reconnect codex | unpair codex
 emocio mcp status | enable [--demo] --confirm | probe | disable
 emocio snapshot FILE ... [--confirm] | container --confirm
 emocio worktree NAME | network [only HOST ... | off | default]
@@ -77,6 +81,7 @@ HELP
         fi
         projectuser python3 -I -S -B /run/emocio/harness.py "$@"
         exit;;
+    health) exec python3 -I -S -B /run/emocio/supervisor.py health;;
     tools)
         for tool in git codex claude node python3 go rustc cargo npm pnpm bun uv docker; do
             if command -v "$tool" >/dev/null; then
@@ -151,6 +156,9 @@ valid "$name" && [ ! -L "$root/$name" ] || fail 'Invalid project'
 cd "$root/$name"
 case "$cmd" in
     where) pwd;;
+    dev) projectuser python3 -I -S -B /run/emocio/devtools.py "$@";;
+    overview) projectuser python3 -I -S -B /run/emocio/dashboard.py overview;;
+    preview) projectuser python3 -I -S -B /run/emocio/dashboard.py preview "$@";;
     network)
         folder="$root/.network"
         policy="$folder/$name"
@@ -219,7 +227,7 @@ case "$cmd" in
     container)
         [ "${1:-}" = --confirm ] && [ "$root" = /projects ] || fail 'Review sample.py and check.py, then use container --confirm'
         exec python3 -I -S -B /run/emocio/container_check.py client;;
-    login|logout|run|remote|status|pair|unpair)
+    login|logout|run|remote|supervise|status|pair|unpair|reconnect)
         case "${1:-}" in codex|claude) agent=$1;; *) fail 'Select codex or claude';; esac
         [ "$root" = /projects ] || fail 'Agent requires the terminal VM'
         command -v "$agent" >/dev/null || fail 'Run setup-claude first'

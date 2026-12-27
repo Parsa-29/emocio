@@ -38,11 +38,13 @@ case "$AC_AGENT/$AC_MODE" in
         rm -f "$HOME/.pair-ready"
         codex logout
         exit "$failed";;
-    codex/pair)
+    codex/pair|codex/reconnect)
         codex login status >/dev/null 2>&1 || { echo 'Run emocio login codex first'; exit 1; }
         # Keep both provider streams out of the PTY, including warnings and
-        # the full pairing token. Publish only the validated manual PIN.
+        # the full pairing token. Publish only the validated manual code.
         exec python3 -I -S -B - <<'PY'
+import fcntl
+import os
 import json
 from pathlib import Path
 import re
@@ -84,6 +86,11 @@ def interrupt(*_):
 for sig in (signal.SIGHUP, signal.SIGTERM):
     signal.signal(sig, interrupt)
 home = Path.home()
+lease = os.open(home, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+try:
+    fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    raise SystemExit("Stop the Codex supervisor first.")
 ready = home / ".pair-ready"
 managed = home / ".managed"
 started = False
@@ -100,9 +107,17 @@ try:
         managed.touch()
     if state.get("status") not in ("connected", "connecting"):
         raise SystemExit("Codex remote control is offline. Check network and account permissions.")
+    if os.environ["AC_MODE"] == "reconnect":
+        managed.touch()
+        started = False
+        print("Codex transport:", state["status"])
+        print("Check the existing device in your client. If missing, use emocio pair codex.")
+        raise SystemExit(0)
     code = remote("pair").get("manualPairingCode")
-    if not isinstance(code, str) or not re.fullmatch(r"[0-9]{4}[- ]?[0-9]{4}", code):
-        raise SystemExit("No valid 8-digit manual pairing PIN returned.")
+    if not isinstance(code, str) or not code:
+        raise SystemExit("Codex returned no manual pairing code.")
+    if not re.fullmatch(r"[A-Za-z0-9]{4}[- ]?[A-Za-z0-9]{4}", code):
+        raise SystemExit(f"Unsupported manual pairing format (length {len(code)}).")
     with tempfile.NamedTemporaryFile(dir=home, prefix=".pair.", delete=False) as temp:
         path = Path(temp.name)
         try:
@@ -116,7 +131,7 @@ try:
 except KeyboardInterrupt:
     raise SystemExit("Pairing interrupted.")
 except OSError:
-    raise SystemExit("Cannot publish private pairing PIN.")
+    raise SystemExit("Cannot publish private pairing code.")
 finally:
     if started:
         stopped = subprocess.run(["timeout", "6", "codex", "remote-control", "stop"],
@@ -132,12 +147,13 @@ PY
         codex remote-control stop
         rm -f "$HOME/.managed";;
     claude/logout) exec claude auth logout;;
+    codex/supervise|claude/supervise) exec python3 -I -S -B /run/emocio/supervisor.py;;
     codex/remote)
         codex login status >/dev/null 2>&1 || { echo 'Run emocio login codex first'; exit 1; }
-        exec codex remote-control --no-daemon;;
+        exec python3 -I -S -B /run/emocio/supervisor.py once;;
     claude/remote)
         claude auth status >/dev/null 2>&1 || { echo 'Run emocio login claude first'; exit 1; }
-        exec claude remote-control;;
+        exec python3 -I -S -B /run/emocio/supervisor.py once;;
     codex/run|claude/run) exec python3 -I -S -B /run/emocio/mcp.py run "$AC_AGENT";;
     *) exit 1;;
 esac

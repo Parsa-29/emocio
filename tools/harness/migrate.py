@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import tempfile
 import tomllib
@@ -15,11 +16,18 @@ import unicodedata
 SHARED_PROJECT = (__file__ == "/run/emocio/harness.py"
                   and os.environ.get("EMOCIO_SHARED_PROJECT") == "1" and os.geteuid() != 0)
 LIMIT = 224 * 1024
+# Also fit the Mac CLI archive, reserving one entry for the manifest.
+FILE_COUNT = 255
+TOTAL_LIMIT = 4 * 1024 * 1024
 CONFIGS = {".mcp.json", ".claude/settings.json", ".claude/mcp.json", ".codex/config.toml"}
 SKILLS = (".claude/skills/", ".agents/skills/", ".codex/skills/", "skills/")
 IGNORED = {"node_modules", "build", "dist", "venv", "__pycache__", "cache", "sessions",
            "history", "logs", "projects", "transcripts", "credentials", "backups", "tmp"}
 REVIEW = "emocio-review/"
+RUNTIMES = {"node": "node", "npm": "npm", "npx": "npm", "pnpm": "pnpm", "bun": "bun",
+            "python3": "python3", "uv": "uv", "uvx": "uv", "docker": "docker"}
+MAC = re.compile(r"/(?:Users|Applications|System|opt/homebrew)/|\b(?:osascript|pbcopy|pbpaste|xcrun)\b")
+REFERENCE = re.compile(r"\]\((?:\./)?((?:references|scripts|assets)/[A-Za-z0-9_./-]{1,158})(?:#[^)\s]*)?\)")
 NAME = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,79}")
 ENV = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]{0,79}")
 SENSITIVE = re.compile(r"(?i)(^|[._-])(auth|cookies?|credentials?|secrets?|tokens?|passwords?|"
@@ -124,7 +132,9 @@ def validate(name, data):
         row = parse(text)
         require(row["enabled"] is False and NAME.fullmatch(row["id"]))
         if row["kind"] == "mcp":
-            require(set(row) == {"id", "enabled", "kind", "transport", "environment", "review"})
+            require(set(row) - {"runtime"} == {"id", "enabled", "kind", "transport", "environment", "review"})
+            if "runtime" in row:
+                require(row["transport"] == "local" and row["runtime"] in RUNTIMES.values())
             require(row["transport"] in ("macos", "remote", "local"))
             require(isinstance(row["environment"], list) and all(ENV.fullmatch(k) for k in row["environment"]))
             require(isinstance(row["review"], list) and set(row["review"]) <=
@@ -163,15 +173,17 @@ def templates(name, config):
         endpoint = server.get("url", server.get("command"))
         require(isinstance(endpoint, str) and endpoint.strip())
         require(isinstance(server.get("cwd", ""), str))
-        mac = any(s.startswith(("/Users/", "/opt/homebrew/", "/Applications/", "/System/"))
-                  or s in ("osascript", "open", "pbcopy", "pbpaste", "xcrun")
+        mac = any(MAC.search(s) or s in ("open", "/usr/bin/open")
                   for s in [endpoint, server.get("cwd", ""), *args])
         review = set(server) & {"command", "cwd", "args", "url", "headers", "env"}
         if keys or "http_headers" in server:
             review.add("auth")
-        yield dict(id=label, kind="mcp", enabled=False, environment=sorted(keys),
-                   transport="macos" if mac else "remote" if "url" in server else "local",
-                   review=sorted(review))
+        transport = "macos" if mac else "remote" if "url" in server else "local"
+        row = dict(id=label, kind="mcp", enabled=False, environment=sorted(keys),
+                   transport=transport, review=sorted(review))
+        if transport == "local" and endpoint in RUNTIMES:
+            row["runtime"] = RUNTIMES[endpoint]
+        yield row
     if "hooks" in config:
         require(isinstance(config["hooks"], dict))
         yield dict(kind="hooks", id="hooks", enabled=False)
@@ -197,12 +209,49 @@ def manifest(files, pair=None):
     if pair is not None:
         obj["pair"] = pair
     document = encoded(obj)
-    require(len(files) <= 63 and len(document) + sum(map(len, files.values())) <= LIMIT,
+    require(len(files) <= FILE_COUNT and len(document) <= LIMIT
+            and len(document) + sum(map(len, files.values())) <= TOTAL_LIMIT,
             "exceeds transfer budget")
     return document
 
 
-def discover(folder, includes, sync=False):
+def resources(name, data):
+    for link in REFERENCE.findall(data.decode()):
+        path = name.rsplit("/", 1)[0] + "/" + link
+        if kind(path) == "resource":
+            yield path
+
+
+def integration(name, row):
+    status = {"macos": "incompatible with Linux", "remote": "review service and sign in",
+              "local": "review Linux command and dependencies"}[row["transport"]]
+    return dict(**row, template=name, status=status)
+
+
+def compatibility(files):
+    """Only inspect a verified stage. Never look up a command supplied by a project."""
+    skills, integrations = [], []
+    for name, data in sorted(files.items()):
+        if kind(name) == "skill":
+            prefix = name.rsplit("/", 1)[0] + "/"
+            support = [k for k in files if k.startswith(prefix) and k != name]
+            missing = sorted(set(resources(name, data)) - files.keys())
+            mac = any(MAC.search(files[k].decode()) for k in [name, *support])
+            status = "macOS dependencies" if mac else "missing resources" if missing else "review"
+            skills.append(dict(path=name, resources=len(support), missing=missing, status=status))
+        elif kind(name) == "template":
+            row = parse(data)
+            if row["kind"] == "mcp":
+                result = integration(name, row)
+                tool = row.get("runtime")
+                result["missing"] = [tool] if tool and not shutil.which(tool) else []
+                if result["missing"]:
+                    result["status"] = "missing local tool"
+                integrations.append(result)
+    return dict(skills=skills, integrations=integrations, environment="guest" if SHARED_PROJECT else "host")
+
+
+def discover(folder, includes, sync=False, with_references=False):
     files, errors, configs, review = {}, {}, [], {}
     selected = set(includes)
     require(all(kind(name) in ("resource", "agent", "memory") for name in selected),
@@ -212,7 +261,8 @@ def discover(folder, includes, sync=False):
         validate(name, data)
         require(name not in files or files[name] == data, "conflicting templates")
         files[name] = data
-        require(len(files) <= 63 and sum(map(len, files.values())) <= LIMIT, "exceeds transfer budget")
+        require(len(files) <= FILE_COUNT and sum(map(len, files.values())) <= TOTAL_LIMIT,
+                "exceeds transfer budget")
 
     def fail(error):
         raise error
@@ -249,17 +299,25 @@ def discover(folder, includes, sync=False):
     if not sync:
         for name in selected - files.keys():
             errors[name] = "missing or rejected selection"
+    links = {path for name, data in files.items() if kind(name) == "skill"
+             for path in resources(name, data)}
+    if with_references:
+        require(len(links) <= FILE_COUNT, "too many referenced files")
+        for path in sorted(links - files.keys()):
+            try:
+                add(path, read(target(folder, path)))
+            except (ValueError, OSError):
+                errors[path] = "missing or rejected reference"
     manifest(files)
     portable = {path: kind(path) for path in files if kind(path) != "template"}
     integrations = []
     for path in sorted(files.keys() - portable.keys()):
         row = parse(files[path])
         if row["kind"] == "mcp":
-            status = {"macos": "incompatible with Linux", "remote": "review service and sign in",
-                      "local": "review Linux command and dependencies"}[row["transport"]]
-            integrations.append(dict(**row, template=path, status=status))
+            integrations.append(integration(path, row))
     return files, dict(files=sorted(files), configurations=sorted(configs), review=review,
-                       portable=portable, integrations=integrations, errors=errors)
+                       portable=portable, integrations=integrations, errors=errors,
+                       missing_resources=sorted(links - files.keys()))
 
 
 def stage(folder, files):
@@ -285,20 +343,24 @@ def hashes(data, pair=None):
     require(set(obj) == {"version", "files"} and type(obj["version"]) is int
             and obj["version"] == 1 and isinstance(obj["files"], dict))
     rows = obj["files"]
-    require(len(rows) <= 63 and all(kind(k) and re.fullmatch("[0-9a-f]{64}", v) for k, v in rows.items()))
+    require(len(rows) <= FILE_COUNT and all(kind(k) and re.fullmatch("[0-9a-f]{64}", v) for k, v in rows.items()))
     check_names(rows)
     return rows
 
 
 def verify(folder):
     require(not folder.is_symlink(), "linked stage")
-    rows = hashes(read(child(folder, "harness.json")))
+    document = read(child(folder, "harness.json"))
+    rows = hashes(document)
+    size = len(document)
     payload = child(folder, "payload")
     require(rows and {p.name for p in folder.iterdir()} == {"harness.json", "payload"})
     require({p.name for p in payload.iterdir()} == {h + ".txt" for h in rows.values()})
     files = {}
     for name, expected in rows.items():
         data = read(child(payload, expected + ".txt"))
+        size += len(data)
+        require(size <= TOTAL_LIMIT, "exceeds transfer budget")
         require(digest(data) == expected, "payload checksum mismatch")
         validate(name, data)
         files[name] = data
@@ -452,11 +514,13 @@ def plan(args, left, right, a, b, base=None, previous=None):
 def run(args):
     left = root(args.source)
     if args.command in ("scan", "stage"):
-        files, report = discover(left, args.include)
+        files, report = discover(left, args.include, with_references=args.with_references)
         if args.command == "stage" and not report["errors"]:
             separate(left, args.output.resolve())
             stage(args.output, files)
         return report
+    if args.command == "compatibility":
+        return compatibility(verify(left))
     if args.command == "auth":
         integrations = []
         for name, data in verify(left).items():
@@ -507,11 +571,13 @@ def run(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="command", required=True)
-    for command in ("scan", "stage", "auth", "import", "check", "sync"):
+    for command in ("scan", "stage", "compatibility", "auth", "import", "check", "sync"):
         action = actions.add_parser(command)
         action.add_argument("source", type=Path)
         if command in ("scan", "stage", "sync"):
             action.add_argument("--include", action="append", default=[], metavar="RELATIVE_PATH")
+        if command in ("scan", "stage"):
+            action.add_argument("--with-references", action="store_true")
         if command == "stage":
             action.add_argument("output", type=Path)
         if command in ("import", "check", "sync"):

@@ -6,6 +6,10 @@ stage=terminal-mount
 trap 'echo "AC FAILED $stage"; sync; poweroff -f' EXIT
 mount -t ext4 -o nodev,nosuid "$WORKSPACE_DEVICE" /workspace
 ip link set lo up
+# Native remote clients use the guest hostname as the device label.
+case "$(cat /proc/sys/kernel/hostname)" in
+    ''|'(none)') printf '%s\n' Emocio > /proc/sys/kernel/hostname ;;
+esac
 echo "AC LINUX $(uname -m) $(uname -r)"
 cd /workspace
 stage=terminal-seed
@@ -61,7 +65,7 @@ mount --bind /usr/lib/python3.12 run/python/lib/python3.12
 mount -o remount,bind,ro run/python/lib/python3.12
 cp -L /usr/bin/python3.12 run/python/bin/
 cp -L /usr/lib/libpython3.12.so.1.0 run/python/lib/
-cp /opt/mcp.py /opt/container_check.py /opt/project_sync.py /opt/project-user.py /opt/harness.py run/emocio/
+cp /opt/mcp.py /opt/container_check.py /opt/project_sync.py /opt/supervisor.py /opt/dashboard.py /opt/devtools.py /opt/project-user.py /opt/harness.py run/emocio/
 cat > run/emocio/python3 <<'PY'
 #!/bin/sh
 if [ -x /usr/bin/python3 ]; then exec /usr/bin/python3 "$@"; fi

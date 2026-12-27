@@ -16,6 +16,8 @@ class RemoteTests(unittest.TestCase):
             script = (HERE / 'agent-session').read_text()
             script = script[script.index('umask '):]
             script = script.replace('HOME="/run/ac$AC_AGENT" PATH=/run/emocio:', 'HOME="$HOME" PATH="$HOME":')
+            script = script.replace('/run/emocio/supervisor.py', '"$HOME/supervisor.py"')
+            (home / 'supervisor.py').symlink_to(HERE / 'supervisor.py')
             (home / 'python3').symlink_to(sys.executable)
             stub = """#!/bin/sh
 echo "$*" >> "$HOME/actions"
@@ -57,6 +59,19 @@ esac
         self.assertTrue(managed)
         self.assertNotEqual(result.returncode, 0)
 
+    def test_reconnect_never_issues_or_exposes_a_pairing_code(self):
+        for status in ("started", "alreadyRunning"):
+            result, actions, managed, ready = self.invoke("reconnect", status=status)
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(actions, ["login status", "remote-control start --json"])
+            self.assertTrue(managed)
+            self.assertIsNone(ready)
+            self.assertNotIn(b"TEST-ONLY", result.stdout + result.stderr)
+        result, actions, _, ready = self.invoke("reconnect", "login status")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(actions, ["login status"])
+        self.assertIsNone(ready)
+
     def test_pair_code_never_in_terminal(self):
         for pin in ('0123-4567', '01234567'):
             result, actions, managed, ready = self.invoke('pair', pin=pin)
@@ -67,8 +82,45 @@ esac
             self.assertTrue(managed)
             self.assertNotIn('remote-control stop', actions)
 
+    def test_manual_code_accepts_ascii_letters_without_echo(self):
+        for pin in ('AC42-bD57', 'AC42 bD57', 'AC42bD57', 'ABCD-EFGH'):
+            with self.subTest(pin=pin):
+                result, _, _, ready = self.invoke('pair', pin=pin)
+                self.assertEqual(result.returncode, 0)
+                self.assertEqual(ready, pin.replace('-', '').replace(' ', '').encode('ascii'))
+                for fragment in (ready[:4], ready[4:], b'TEST-ONLY'):
+                    self.assertNotIn(fragment, result.stdout + result.stderr)
+
+    def test_malformed_manual_code_never_uses_full_token(self):
+        for pin in (None, '', 12345678, 'ABCD-EFG', 'A1B2-C3D4X', 'ABCD\nEFGH',
+                    'ABCD_EFGH', 'A1B2–C3D4', 'ＡBCD-EFGH', 'abcd--efgh'):
+            with self.subTest(pin=pin):
+                result, _, _, ready = self.invoke('pair', pin=pin)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIsNone(ready)
+                self.assertNotIn(b'TEST-ONLY', result.stdout + result.stderr)
+
+    def test_terminal_default_hostname(self):
+        import tempfile
+        script = (HERE / 'terminal.sh').read_text()
+        setup = script.split('ip link set lo up\n', 1)[1].split('echo "AC LINUX', 1)[0]
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "hostname"
+            for old, expected in (('(none)', 'Emocio'), ('', 'Emocio'), ('lab-two', 'lab-two')):
+                with self.subTest(name=old):
+                    target.write_text(old + '\n')
+                    subprocess.run(['sh', '-ec', setup.replace('/proc/sys/kernel/hostname', './hostname')],
+                                   cwd=folder, check=True)
+                    self.assertEqual(target.read_text(), expected + '\n')
+
+    def test_direct_remote_refuses_existing_daemon(self):
+        result, actions, _, _ = self.invoke("remote", managed=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("remote-control --no-daemon", actions)
+
     def test_remote_umask(self):
-        for mode in ('remote', 'unpair', 'login'):
+        self.assertEqual(self.invoke("remote")[0].returncode, 0)
+        for mode in ('unpair', 'login'):
             self.assertEqual(self.invoke(mode, managed=True)[0].returncode, 0)
 
     def test_start_failed_no_stop_or_leak(self):

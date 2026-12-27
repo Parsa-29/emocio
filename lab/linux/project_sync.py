@@ -8,6 +8,12 @@ import re
 import stat
 import sys
 
+# Uploads are binary frames. Return snapshots remain small PTY records.
+UPLOAD_FILES = 2048
+UPLOAD_BYTES = 8 * 1024 * 1024
+UPLOAD_FILE_BYTES = 1024 * 1024
+UPLOAD_WIRE = 12 * 1024 * 1024
+
 EXCLUDED = set(("node_modules venv vendor __pycache__ target build dist cache caches coverage "
                 "deriveddata pods env auth auth.json cookies cookies.sqlite logins.json chrome "
                 "chromium firefox profiles browser default sessions").split())
@@ -31,11 +37,14 @@ def validate(path, data):
         raise ValueError()
 
 
-def encode(files):
-    if not 1 <= len(files) <= 64 or sum(len(v or b'') for v in files.values()) > 262144:
+def encode(files, *, upload=False):
+    count, size = (UPLOAD_FILES, UPLOAD_BYTES) if upload else (64, 262144)
+    if not 1 <= len(files) <= count or sum(len(v or b'') for v in files.values()) > size:
         raise ValueError()
     rows = []
     for path, data in sorted(files.items()):
+        if upload and (data is None or len(data) > UPLOAD_FILE_BYTES):
+            raise ValueError()
         validate(path, data)
         rows.append([path, None if data is None else base64.b64encode(data).decode()])
     return json.dumps(rows, separators=(',', ':')).encode()

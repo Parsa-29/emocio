@@ -300,6 +300,8 @@
     trust.title = trusted ? 'Forget this profile locally. Revoke access on Android to remove the device.' :
       'Allow this private profile to reconnect after Linux restarts. Approve on Android.';
     stop.disabled = !live;
+    dashboard.hidden = !lab || !live;
+    if (!live) resetDashboard();
     if (!live) { clearUpload(); clearSnapshot(); }
     upload.hidden = !lab;
     upload.disabled = !lab || !live || !!handoff;
@@ -600,12 +602,16 @@
   const excluded = new Set(('node_modules venv vendor __pycache__ target build dist cache caches ' +
     'coverage deriveddata pods env auth auth.json cookies cookies.sqlite logins.json chrome chromium ' +
     'firefox profiles browser default sessions').split(' '));
-  const sensitive = /(^|[._-])(credentials?|secrets?|passwords?|tokens?|id_(rsa|dsa|ecdsa|ed25519)|google-services|service[-_]?account|api[-_]?keys?)([._-]|$)/i;
+  const sensitive = /(^|[._-])(auth|cookies?|credentials?|secrets?|passwords?|tokens?|id_(rsa|dsa|ecdsa|ed25519)|google-services|service[-_]?account|api[-_]?keys?)([._-]|$)/i;
   const skipped = /\.(pem|key|pfx|p12|p8|keystore|jks|kdbx|der|o|a|dylib|so|dll|exe|node|pyc|class|jar|apk|wasm|app|bin|zip|gz)$/i;
   const credential = /-----BEGIN [^\n]*PRIVATE KEY|\bBearer\s+\S+|\b(?:sk-|gh[pousr]_|github_pat_)\S{8,}|AKIA[A-Z0-9]{16}|(?:token|secret|password|cookie|authorization|api[_-]?key)['"]?\s*[:=]\s*\S|https?:\/\/[^/\s]+@|[?&](?:key|signature|token)=/i;
 
-  function selection(files) {
-    if (!files.length || files.length > 64) throw new Error();
+  const MiB = 1024 * 1024;
+  const uploadLimits = { count: 2048, total: 8 * MiB, each: MiB };
+  const snapshotLimits = { count: 64, total: 262144, each: 262144 };
+
+  function selection(files, limits = uploadLimits) {
+    if (!files.length || files.length > limits.count) throw new Error();
     const seen = new Map();
     let folder, size = 0;
     const entries = files.map(file => {
@@ -614,7 +620,7 @@
       folder ??= root;
       size += file.size;
       if (!root || root !== folder || root.startsWith('.') || !path || path.length > 180 ||
-          credential.test(path) || size > 262144) throw new Error();
+          credential.test(path) || file.size > limits.each || size > limits.total) throw new Error();
       let prefix = '';
       for (const [index, part] of parts.entries()) {
         if (!/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(part) || part.endsWith('.') ||
@@ -647,25 +653,134 @@
       pairs.push([path, btoa(raw)]);
     }
     const bytes = encoder.encode(JSON.stringify(pairs));
-    if (bytes.length > 393216) throw new Error();
+    if (bytes.length > 12 * MiB) throw new Error();
     const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
     return { bytes, hash, size, names: entries.map(row => row.path) };
   }
 
   const hex = bytes => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
 
+  // Never trust terminal output to choose a command, enable input or indicate trust.
+  const dashboard = byId('dashboard');
+  const overview = byId('overview');
+  const preview = byId('preview');
+  const previewOpen = byId('preview-open');
+  const previewFrame = byId('preview-frame');
+  let offer, watching;
+  function closePreview() {
+    watching = null;
+    if (preview.open) preview.close();
+    if (previewFrame.srcdoc) previewFrame.removeAttribute('srcdoc');
+    byId('preview-source').textContent = '';
+  }
+  function resetDashboard() {
+    if (overview.open) overview.close();
+    closePreview();
+    for (const name of ['project', 'uptime', 'memory', 'disk']) byId('metric-' + name).textContent = '—';
+    byId('last-sample').textContent = 'Check that the shell is idle before requesting a report.';
+  }
+
+  // Rebuild a small set of presentational elements from an inert template.
+  // No active attributes, forms, URLs, nested contexts, SVG, scripts or redirects.
+  // The empty iframe sandbox and restrictive CSP also apply on every update.
+  function staticPage(html, css) {
+    const tags = new Set(('article aside header footer main section nav h1 h2 h3 h4 h5 h6 ' +
+      'div p pre span b strong i em small sup sub code a button br hr ul ol li dl dt dd ' +
+      'table thead tbody tfoot tr th td caption blockquote time mark figure figcaption style').split(' '));
+    const source = document.createElement('template');
+    source.innerHTML = html;
+    const result = document.createElement('template');
+    let budget = 12000;
+    function copy(nodes, dest, depth) {
+      for (const node of nodes) {
+        if (--budget < 0 || depth > 80) throw new Error();
+        if (node.nodeType === 3) { dest.append(node.data); continue; }
+        if (node.namespaceURI !== 'http://www.w3.org/1999/xhtml' || !tags.has(node.localName)) continue;
+        const safe = result.ownerDocument.createElement(node.localName);
+        for (const name of ['class', 'id', 'style', 'lang', 'dir', 'colspan', 'rowspan']) {
+          if (node.hasAttribute(name)) safe.setAttribute(name, node.getAttribute(name));
+        }
+        if (node.localName === 'style') safe.textContent = node.textContent.replaceAll('<', '\\3c ');
+        else copy(node.childNodes, safe, depth + 1);
+        dest.append(safe);
+      }
+    }
+    copy(source.content.childNodes, result.content, 0);
+    return '<!doctype html><meta charset="utf-8">' +
+      '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; ' +
+      'style-src \'unsafe-inline\'; form-action \'none\'; base-uri \'none\'">' +
+      '<style>' + css.replaceAll('<', '\\3c ') + '</style>' + result.innerHTML;
+  }
+
+  function renderPreview() {
+    if (!offer || !active || keys.disabled) return closePreview();
+    try {
+      previewFrame.srcdoc = staticPage(offer.html, offer.css);
+      watching = offer.files;
+      byId('preview-source').textContent = watching + ' · Received ' + new Date().toLocaleTimeString();
+      if (!preview.open) preview.showModal();
+    } catch {
+      closePreview();
+      byId('hint').textContent = 'Cannot preview this page. Try simpler HTML.';
+    }
+  }
+
+  if (lab) {
+    dashboard.onclick = () => {
+      if (!active || keys.disabled) return;
+      byId('session-kind').textContent = 'Encrypted session · ' +
+        (trusted ? 'Trusted device' : 'Paired browser') + (active.alwaysOn ? ' · Always-on' : '');
+      overview.showModal();
+    };
+    byId('overview-close').onclick = () => overview.close();
+    for (const [id, action] of Object.entries({
+      'refresh-guest': 'overview', 'guest-list': 'list', 'guest-diff': 'diff',
+      'guest-tools': 'tools', 'guest-agents': 'health',
+    })) {
+      byId(id).onclick = () => {
+        const session = active;
+        const command = 'emocio ' + action;
+        if (!session || keys.disabled || !overview.open ||
+            !confirm('Only run at an empty Linux shell prompt. Run ' + command + ' now?')) return;
+        if (active !== session || keys.disabled) return;
+        input(encoder.encode(command + '\r'));
+        if (action !== 'overview') { overview.close(); term.focus(); }
+      };
+    }
+    term.parser.registerOscHandler(7719, value => {
+      if (!active || keys.disabled || value.length > 512) return true;
+      try {
+        const { project, freeMiB, diskMiB, uptime } = JSON.parse(value);
+        if (typeof project !== 'string' || !/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,63}$/.test(project) ||
+            ![freeMiB, diskMiB, uptime].every(n => Number.isSafeInteger(n) && n >= 0)) return true;
+        byId('metric-project').textContent = project;
+        byId('metric-memory').textContent = freeMiB + ' MiB';
+        byId('metric-disk').textContent = diskMiB + ' MiB';
+        byId('metric-uptime').textContent = Math.floor(uptime / 3600) + 'h ' + Math.floor(uptime / 60) % 60 + 'm';
+        byId('last-sample').textContent = 'Guest report from terminal output · Received ' + new Date().toLocaleTimeString();
+      } catch { /* Ignore unrelated terminal sequences. */ }
+      return true;
+    });
+    previewOpen.onclick = renderPreview;
+    byId('preview-close').onclick = closePreview;
+    preview.oncancel = closePreview;
+  }
+
   // OSC records are untrusted terminal output. Only live lab sessions may offer
   // a bounded JSON download. Never execute a record, paste it or save automatically.
   const saveSnapshot = byId('snapshot-save');
   let snapshot;
-  function clearSnapshot() {
+  function clearSnapshot(updating = false) {
+    if (!updating) closePreview();
+    previewOpen.hidden = true;
+    offer = null;
     snapshot = undefined;
     saveSnapshot.hidden = true;
   }
 
   async function receiveSnapshot(value, session) {
     if (!session || keys.disabled) return;
-    clearSnapshot();
+    clearSnapshot(true);
     try {
       if (value.length > 393216 + 65 || !/^[a-f0-9]{64};/.test(value)) return;
       const wire = value.slice(65);
@@ -674,30 +789,44 @@
       const rows = JSON.parse(wire);
       if (!Array.isArray(rows) || rows.length > 64 || JSON.stringify(rows) !== wire) return;
       const decoder = new TextDecoder('utf-8', { fatal: true });
+      const candidates = [];
       selection(rows.map(row => {
         if (!Array.isArray(row) || row.length !== 2 || typeof row[0] !== 'string' ||
             (row[1] !== null && typeof row[1] !== 'string')) throw new Error();
         const data = Uint8Array.from(atob(row[1] ?? ''), c => c.charCodeAt(0));
         const text = decoder.decode(data);
         if (text.includes('\0') || credential.test(text)) throw new Error();
+        if (row[1] !== null) candidates.push({ name: row[0], text });
         return { webkitRelativePath: 'snapshot/' + row[0], size: data.length };
-      }));
+      }), snapshotLimits);
+      const pages = candidates.filter(entry => entry.name.endsWith('.html'));
+      const styles = candidates.filter(entry => entry.name.endsWith('.css'));
+      if (pages.length === 1 && styles.length <= 1 && rows.length === 1 + styles.length) {
+        offer = { files: candidates.map(entry => entry.name).sort().join(' + '),
+          html: pages[0].text, css: styles[0]?.text || '' };
+        previewOpen.hidden = false;
+        if (watching === offer.files && preview.open) renderPreview();
+      }
+      if (watching && watching !== offer?.files) closePreview();
       snapshot = wire;
       saveSnapshot.hidden = false;
       byId('hint').textContent = 'Review the snapshot hash before saving · SHA-256 ' + hash;
     } catch { /* Unrecognized terminal data never enables a download. */ }
+    finally { if (session === active && !offer) closePreview(); }
   }
 
   async function resumeOffset(current) {
     const { bytes, hash } = current;
-    const probe = new Uint8Array(40 + 32 * Math.ceil(bytes.length / 12000));
+    // Match Inbox.chunk. Group hashes for large folders to keep a single probe.
+    const group = bytes.length <= 375 * 12000 ? 12000 : 48000;
+    const probe = new Uint8Array(40 + 32 * Math.ceil(bytes.length / group));
     const view = new DataView(probe.buffer);
     probe.set(hash);
     view.setUint32(32, bytes.length);
     view.setUint32(36, 0xffffffff);
-    for (let pos = 0; pos < bytes.length; pos += 12000) {
-      const block = bytes.subarray(pos, pos + 12000);
-      probe.set(new Uint8Array(await crypto.subtle.digest('SHA-256', block)), 40 + (pos / 12000) * 32);
+    for (let pos = 0; pos < bytes.length; pos += group) {
+      const block = bytes.subarray(pos, pos + group);
+      probe.set(new Uint8Array(await crypto.subtle.digest('SHA-256', block)), 40 + (pos / group) * 32);
     }
     if (handoff !== current || current.session !== active) return null;
     const result = new Promise(resolve => {
@@ -725,7 +854,7 @@
     });
     term.parser.registerOscHandler(7718, value => {
       const current = handoff;
-      const match = /^([0-9a-f]{64});([0-9]{1,6})$/.exec(value);
+      const match = /^([0-9a-f]{64});([0-9]{1,8})$/.exec(value);
       if (match && current?.resume && current.session === active && match[1] === hex(current.hash)) {
         const offset = Number(match[2]);
         if (offset % 12000 === 0 && offset < current.bytes.length) current.resume(offset);
@@ -764,7 +893,7 @@
       } catch {
         if (current !== handoff) return;
         clearUpload();
-        byId('hint').textContent = 'Select a reviewed --plain folder with up to 64 safe text files and 256 KiB total.';
+        byId('hint').textContent = 'Select a reviewed --plain folder with up to 2,048 safe text files, 1 MiB each and 8 MiB total.';
       }
     };
     review.oncancel = byId('upload-cancel').onclick = clearUpload;

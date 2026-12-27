@@ -39,7 +39,7 @@ class UploadTest(unittest.TestCase):
         for name in ['../evil','a//b','/absolute','foo/../bad','bad\\name','x/.git/x','x/.env','id_rsa','test.pem','a;cmd']:
             self.assertIn(b'rejected',self.box.chunk(frame(body(name))),name)
         data=frame(body())
-        for packet in [data[:-1]+b'X',data[:32]+struct.pack('!II',393217,0)+b'X',frame(body(),3),frame(b'[["a","QQ=="],["a","QQ=="]]')]:
+        for packet in [data[:-1]+b'X',data[:32]+struct.pack('!II',12*1024*1024+1,0)+b'X',frame(body(),3),frame(b'[["a","QQ=="],["a","QQ=="]]')]:
             self.assertIn(b'rejected',self.box.chunk(packet))
         self.assertFalse((self.root/'incoming').exists())
 
@@ -79,3 +79,33 @@ class UploadTest(unittest.TestCase):
             hashlib.sha256(data[i:i+12000]).digest() for i in range(0,len(data),12000))
         self.assertTrue(self.box.chunk(request).endswith(b';12000\x07'))
         self.assertIn(b'Ready', self.box.chunk(frame(data,12000)))
+
+    def test_multi_megabyte_repair_keeps_single_frame_limit(self):
+        # A hash per 12k packet would exceed a single frame here.
+        rows = {f'src/module{i}.js': b'// hello\n' * 420 for i in range(1100)}
+        data = json.dumps([[k, base64.b64encode(v).decode()] for k,v in rows.items()]).encode()
+        digest = hashlib.sha256(data).digest()
+        def packet(offset, payload):
+            return digest + struct.pack('!II', len(data), offset) + payload
+        for start in range(0, 1260000, 12000):
+            self.assertEqual(self.box.chunk(packet(start, data[start:start+12000])), b'')
+        hashes = b''.join(hashlib.sha256(data[i:i+48000]).digest()
+                          for i in range(0,len(data),48000))
+        probe = packet(0xffffffff, hashes)
+        self.assertLessEqual(len(probe),12040)
+        self.assertTrue(self.box.chunk(probe).endswith(b';1248000\x07'))
+        for start in range(1248000, len(data), 12000):
+            result = self.box.chunk(packet(start, data[start:start+12000]))
+        self.assertIn(b'Ready: 1100 files', result)
+        self.assertEqual(rows, {str(p.relative_to(self.root/'incoming')):p.read_bytes()
+                                for p in (self.root/'incoming/src').iterdir()})
+
+    def test_upload_limits_are_atomic(self):
+        for invalid in [
+            [[f'file{i}',''] for i in range(2049)],
+            [['file', base64.b64encode(b'a' * 1048577).decode()]],
+            [['Dir/a', 'YQ=='], ['dir/b', 'Yg==']],
+        ]:
+            with self.assertRaises(ValueError):
+                self.box.stage(invalid)
+            self.assertFalse((self.root/'incoming').exists())

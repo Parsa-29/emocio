@@ -31,9 +31,9 @@ class Migration(unittest.TestCase):
         self.source = self.project / "source.py"
         self.source.write_bytes(b"version = 1\n")
 
-    def cli(self, *args, fail=False):
+    def cli(self, *args, fail=False, timeout=10):
         proc = subprocess.run([sys.executable, "-I", "-B", CLI, *args], cwd=self.root,
-                              env=ENV, capture_output=True, timeout=10)
+                              env=ENV, capture_output=True, timeout=timeout)
         self.assertEqual(proc.returncode, 1 if fail else 0, proc.stderr)
         self.assertNotIn(b"fixture-private", proc.stdout + proc.stderr)
         if fail:
@@ -113,8 +113,50 @@ class Migration(unittest.TestCase):
         self.assertEqual(self.cli("scan", self.root)["projects"], ["demo"])
         self.cli("export", self.project, self.archive, "--git-state", "--file", "source.py", fail=True)
 
+    def test_migrate_reports_receiver_exclusions_and_honors_guest_hash(self):
+        (self.project / "auth.js").write_text("login code")
+        args = ("migrate", self.project, self.out, "--include", ".")
+        preview = self.cli(*args)
+        self.assertEqual(set(preview["files"]), {"source.py"})
+        self.assertEqual(preview["skipped"]["Android transfer policy"], 1)
+        canonical = b'[["source.py","dmVyc2lvbiA9IDEK"]]'
+        self.assertEqual(preview["sha256"], hashlib.sha256(canonical).hexdigest())
+
+    def test_migrate_reviewed_tree_at_scale(self):
+        src = self.project / "src"
+        src.mkdir()
+        for i in range(1100):
+            (src / f"test{i}.py").write_bytes(b"# module\n" * 450)
+        (self.project / "package.json").write_text("{}")
+        (src / "hidden").write_text("token=fixture-private")
+        (src / "loop").symlink_to(self.root)
+        args = ("migrate", self.project, self.out, "--include", "src", "--include", "package.json")
+        review = self.cli(*args, timeout=60)
+        self.assertEqual(len(review["files"]), 1101)
+        self.assertGreater(review["bytes"], 4*1024*1024)
+        self.assertNotIn("source.py", review["files"])
+        self.assertIn("Node.js", review["reinstall"])
+        self.assertFalse(self.out.exists())
+        result = self.cli(*args, "--approve", review["approval"], timeout=60)
+        self.assertEqual(result["sha256"], review["sha256"])
+        self.assertEqual(len(list(self.out.rglob("*.py"))),1100)
+        self.assertEqual((self.out / "src/test0.py").read_bytes(), (src / "test0.py").read_bytes())
+        self.assertFalse((self.out/"src/hidden").exists())
+        self.assertFalse((self.out/"src/loop").exists())
+
+    def test_migrate_binds_destination_and_explicit_selection(self):
+        args = ("migrate", self.project, self.out)
+        for name in ("../demo", "missing", "src//x", "source"):
+            self.cli(*args, "--include", name, fail=True)
+        pin = self.cli(*args, "--include", ".")["approval"]
+        self.cli("migrate", self.project, self.archive, "--include", ".", "--approve", pin, fail=True)
+        self.assertFalse(self.archive.exists())
+        self.source.write_text("version = 2")
+        self.cli(*args, "--include", ".", "--approve", pin, fail=True)
+        self.assertFalse(self.out.exists())
+
     def test_browser_limits(self):
-        self.source.write_bytes(b"X" * (256 * 1024 + 1))
+        self.source.write_bytes(b"X" * (1024 * 1024 + 1))
         self.cli("export", self.project, self.out, "--plain", "--file", "source.py", fail=True)
         self.assertFalse(self.out.exists())
 

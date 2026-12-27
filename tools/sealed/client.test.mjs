@@ -42,8 +42,8 @@ test('Web Crypto matches both fixed Android packets and rejects repeated counter
   load('crypto.js', context);
   const box = await context.SealedCrypto.derive(id, secret, Buffer.alloc(16, 3), challenge);
   const proof = await box.seal(0, new Uint8Array());
-  assert.equal(Buffer.from(proof).toString('hex'), '000000000000000000000000f33bf6763c31c4e16d172d8753ebeb7625');
-  const ready = Buffer.from('0000000000000000000000005c170ca457b3e96e3bb7ed8b127bdee945', 'hex');
+  assert.equal(Buffer.from(proof).toString('hex'), '000000000000000000000000c7e24032d5b8fd9758485159c85c3d8c05');
+  const ready = Buffer.from('0000000000000000000000002cc512ba9c767ed8f67c3f832ed76138fb', 'hex');
   assert.deepEqual([...await box.open(ready)], [0]);
   await assert.rejects(box.open(ready));
   await assert.rejects(box.seal(1, Buffer.alloc(16385)));
@@ -100,6 +100,7 @@ function page({ href = link, storage = new Map(), streamStatus = [], sendStatus 
   };
   const context = {
     ...primitives, URL, Blob, AbortController, AbortSignal, indexedDB,
+    confirm(message) { p.confirmation = message; return !!p.accept; },
     setTimeout(fn, ms) {
       if (ms === 900) return setTimeout(fn, 1);
       timeouts.set(fn, ms);
@@ -887,13 +888,13 @@ test('folder review sends deterministic encrypted data only after consent withou
 
 test('upload refuses unsafe paths, mismatched roots, credentials, extra files and oversized selections', async () => {
   const p = await uploadPage();
-  const many = Array.from({ length: 65 }, (_, i) => selected('dir/file' + i));
+  const many = Array.from({ length: 2049 }, (_, i) => selected('dir/file' + i));
   const invalid = ['a', 'dir//x', 'dir/../x', 'dir/.env', 'dir/.git/config', 'dir/test key',
     'dir/credentials.json', 'dir/node_modules/a', 'dir/app.node', 'dir/Cookies', 'dir/id_rsa',
     'dir/HISTORY/secret.txt', 'dir/' + 'a'.repeat(181)].map(path => [selected(path)]);
   for (const files of [...invalid, many, [selected('dir/a'), selected('other/b')],
     [selected('dir/file'), selected('dir/FILE')], [selected('dir/a'), selected('dir/a/b')],
-    [selected('dir/a', 'x'.repeat(262145))], [selected('dir/a', 'key\x00')],
+    [selected('dir/a', 'x'.repeat(1048577))], [selected('dir/a', 'key\x00')],
     [selected('dir/a', 'token=fixture-private')], [selected('dir/a', Uint8Array.of(255))]]) {
     await p.select(files);
     assert.ok(!p.el('upload-review').open);
@@ -976,4 +977,88 @@ test('repair requests only the suffix after the last verified chunk', async () =
   await sending;
   assert.equal(p.sends().length,4);
   assert.equal(packet(p.client(),'input',3,p.sends()[3].body).readUInt32BE(37),12000);
+});
+
+test('large uploads keep repair in one frame and resume at eight-digit offsets', async () => {
+  const p = await uploadPage();
+  await p.select(Array.from({ length: 1024 }, (_, i) =>
+    selected('dir/src/f' + i + '.js', 'x'.repeat(8192))));
+  assert.equal(p.el('upload-review').open, true);
+  p.el('upload-repair').checked = true;
+  const sending = p.el('upload-send').onclick();
+  await until(() => p.sends().length > 2);
+  const probe = packet(p.client(),'input',2,p.sends()[2].body);
+  const digest = probe.subarray(1,33).toString('hex');
+  const total = probe.readUInt32BE(33);
+  assert.ok(total > 10000000);
+  assert.equal(probe.length, 41 + 32 * Math.ceil(total/48000));
+  assert.ok(probe.length <= 12041);
+  const offset = Math.floor((total - 1) / 48000) * 48000;
+  p.stream.enqueue(p.output(1, 3, '\x1b]7718;' + digest + ';' + offset + '\x07'));
+  await sending;
+  assert.equal(packet(p.client(),'input',3,p.sends()[3].body).readUInt32BE(37), offset);
+});
+
+test('dashboard accepts bounded guest facts only and never sends commands on its own', async () => {
+  const p = await uploadPage();
+  const info = { project: 'starter', freeMiB: 132, diskMiB: 899, uptime: 3660 };
+  const overview = data => '\x1b]7719;' + JSON.stringify(data) + '\x07';
+  assert.equal(p.el('dashboard').hidden, false);
+  p.el('dashboard').onclick();
+  assert.equal(p.el('overview').open, true);
+  p.stream.enqueue(p.output(1, 3, overview({ ...info, project: '<img>' })));
+  p.stream.enqueue(p.output(2, 3, overview({ ...info, uptime: -1 })));
+  await wait(40);
+  assert.equal(p.el('metric-project').textContent, '—');
+  p.stream.enqueue(p.output(3, 3, overview(info)));
+  await until(() => p.el('metric-project').textContent === 'starter');
+  assert.equal(p.el('metric-memory').textContent, '132 MiB');
+  assert.equal(p.el('metric-disk').textContent, '899 MiB');
+  assert.equal(p.el('metric-uptime').textContent, '1h 1m');
+  assert.equal(p.sends().length, 2);
+  await p.el('stop').onclick();
+  assert.ok(!p.el('overview').open);
+  assert.equal(p.el('metric-project').textContent, '—');
+  const q = await uploadPage({ href: link.replace(origin, hostedUI), target: hostedRelay });
+  assert.equal(q.el('dashboard').hidden, true);
+  assert.equal(q.el('dashboard').onclick, undefined);
+});
+
+test('only verified static snapshot offers Preview and requires explicit opening', async () => {
+  const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
+  assert.match(html, /<iframe[^>]*sandbox=""[^>]*referrerpolicy="no-referrer"/);
+  const p = await uploadPage();
+  const snapshot = path => {
+    const raw = JSON.stringify([[path, btoa('<h1>Example</h1>')]]);
+    return '\x1b]7717;' + createHash('sha256').update(raw).digest('hex') + ';' + raw + '\x07';
+  };
+  p.stream.enqueue(p.output(1, 3, snapshot('sample.py')));
+  await until(() => !p.el('snapshot-save').hidden);
+  assert.equal(p.el('preview-open').hidden, true);
+  p.stream.enqueue(p.output(2, 3, snapshot('index.html')));
+  await until(() => p.el('preview-open').hidden === false);
+  assert.ok(!p.el('preview').open);
+  assert.ok(!p.el('preview-frame').srcdoc);
+  assert.equal(p.sends().length, 2);
+  await p.el('stop').onclick();
+  assert.equal(p.el('preview-open').hidden, true);
+});
+
+test('dashboard actions require confirmation for a specific fixed command on a live shell', async () => {
+  const p = await uploadPage();
+  p.el('dashboard').onclick();
+  for (const [button, action] of [['refresh-guest', 'overview'], ['guest-agents', 'health'],
+                                 ['guest-list', 'list'], ['guest-tools', 'tools'], ['guest-diff', 'diff']]) {
+    p.el(button).onclick();
+    assert.ok(p.confirmation.includes('emocio ' + action + ' now?'));
+    assert.ok(p.el('overview').open);
+  }
+  assert.equal(p.sends().length, 2);
+  p.accept = true;
+  p.el('refresh-guest').onclick();
+  await until(() => p.sends().length === 3);
+  assert.deepEqual(packet(p.client(), 'input', 2, p.sends()[2].body), Buffer.from('\x01emocio overview\r'));
+  await p.el('stop').onclick();
+  p.el('guest-list').onclick();
+  assert.equal(p.sends().length, 3);
 });

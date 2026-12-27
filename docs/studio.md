@@ -31,7 +31,7 @@ python3 -I -B tools/migration/cli.py plan "$lab/shop"
 python3 -I -B tools/migration/cli.py export "$lab/shop" "$lab/reviewed" --plain --file sample.py --file check.py
 ```
 
-ლოკალურ [დაშიფრულ ტერმინალში](sealed-relay.md) დაწყვილების შემდეგ აირჩიე **Upload reviewed folder**, მიუთითე მხოლოდ `reviewed` და გადაამოწმე სია. მაქსიმუმ 64 UTF-8 ფაილი და 256 KiB. დაელოდე `Ready` პასუხს. პროექტი ავტომატურად არ იქმნება. გაუქმებისთვის გამოიყენე `emocio discard --confirm`. მიღებული ფაილები დროებითია Linux-ის გაჩერებამდე.
+ლოკალურ [დაშიფრულ ტერმინალში](sealed-relay.md) დაწყვილების შემდეგ აირჩიე **Upload reviewed folder**, მიუთითე მხოლოდ `reviewed` და გადაამოწმე სია. მაქსიმუმ 2 048 UTF-8 ფაილი, თითოეული 1 MiB-მდე და ჯამში 8 MiB-მდე. უკუმიმართულებით ლიმიტია 64 ფაილი და 256 KiB. დაელოდე `Ready` პასუხს. პროექტი ავტომატურად არ იქმნება. გაუქმებისთვის გამოიყენე `emocio discard --confirm`. მიღებული ფაილები დროებითია Linux-ის გაჩერებამდე.
 
 ```sh
 emocio inbox
