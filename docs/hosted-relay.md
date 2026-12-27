@@ -1,5 +1,7 @@
 # Hosted terminal for Emocio_API_36
 
+**Example configuration only.** Hosted names in this checkout use reserved example.invalid hosts. They do not route to a live service. Replace both UI and relay names together in a private deployment. Keep all clients on the same protocol version.
+
 The hosted debug build pairs one enrolled Android emulator with one browser tab. Keep it on test data. The [loopback lab](sealed-relay.md) is a separate deployment.
 
 ## Start a session
