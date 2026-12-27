@@ -53,17 +53,19 @@ private val panel = Color.rgb(18, 28, 40)
 private val ink = Color.rgb(11, 16, 24)
 
 internal enum class StudioAction {
-    STATUS, LOGIN, LOGOUT, RUN, REMOTE, PAIR, UNPAIR, SETUP, LIST, WHERE, NEW, USE, WORKTREE, CLONE, RECEIVE, PLAN, TOOLS, SPACE, DIFF;
+    STATUS, LOGIN, LOGOUT, RUN, REMOTE, PAIR, UNPAIR, SETUP, LIST, WHERE, NEW, USE, WORKTREE, CLONE, RECEIVE, PLAN, TOOLS, SPACE, DIFF, SUPERVISE, RECONNECT, DEV, VERIFY, COMPATIBILITY, OVERVIEW, HEALTH;
 
     fun command(argument: String = ""): String? {
         val valid = when (this) {
             NEW, USE, WORKTREE, RECEIVE -> safeName.matches(argument)
-            PAIR, UNPAIR -> argument == "codex"
+            PAIR, UNPAIR, RECONNECT -> argument == "codex"
             CLONE -> argument.split('/').let { it.size == 2 && it.all(safeName::matches) }
-            LOGIN, LOGOUT, STATUS, RUN, REMOTE -> argument == "claude" || argument == "codex"
+            LOGIN, LOGOUT, STATUS, RUN, REMOTE, SUPERVISE -> argument == "claude" || argument == "codex"
             else -> argument.isEmpty()
         }
         if (!valid) return null
+        if (this == VERIFY) return "emocio dev verify"
+        if (this == COMPATIBILITY) return "emocio harness compatibility /run/incoming"
         if (this == SETUP) return "setup-claude"
         return "emocio " + name.lowercase() + if (argument.isEmpty()) "" else " $argument"
     }
@@ -93,6 +95,13 @@ internal class StudioPalette(private val host: Activity, private val send: (Stri
     }
 
     private fun label(action: StudioAction) = when (action) {
+        StudioAction.SUPERVISE -> R.string.studio_supervise
+        StudioAction.RECONNECT -> R.string.studio_reconnect
+        StudioAction.DEV -> R.string.studio_dev
+        StudioAction.VERIFY -> R.string.studio_verify
+        StudioAction.COMPATIBILITY -> R.string.studio_compatibility
+        StudioAction.OVERVIEW -> R.string.studio_overview
+        StudioAction.HEALTH -> R.string.studio_health
         StudioAction.NEW -> R.string.studio_new
         StudioAction.USE -> R.string.studio_use
         StudioAction.LIST -> R.string.studio_list
@@ -117,7 +126,8 @@ internal class StudioPalette(private val host: Activity, private val send: (Stri
     fun open() {
         val actions = listOf(StudioAction.LIST, StudioAction.WHERE, StudioAction.NEW, StudioAction.USE,
             StudioAction.CLONE, StudioAction.RECEIVE, StudioAction.PLAN, StudioAction.TOOLS,
-            StudioAction.SPACE, StudioAction.DIFF, StudioAction.WORKTREE)
+            StudioAction.SPACE, StudioAction.DIFF, StudioAction.WORKTREE,
+            StudioAction.HEALTH, StudioAction.OVERVIEW, StudioAction.DEV, StudioAction.VERIFY, StudioAction.COMPATIBILITY)
         val options = listOf("Codex", "Claude Code") + actions.map { host.getString(label(it)) }
         show(AlertDialog.Builder(host).setTitle(R.string.studio_title).setItems(options.toTypedArray()) { _, index ->
             if (index < 2) agent(index == 0)
@@ -130,8 +140,8 @@ internal class StudioPalette(private val host: Activity, private val send: (Stri
     }
 
     private fun agent(codex: Boolean) {
-        val actions = listOf(StudioAction.STATUS, StudioAction.LOGIN, StudioAction.RUN, StudioAction.REMOTE, StudioAction.LOGOUT) +
-            if (codex) listOf(StudioAction.PAIR, StudioAction.UNPAIR) else listOf(StudioAction.SETUP)
+        val actions = listOf(StudioAction.STATUS, StudioAction.LOGIN, StudioAction.RUN, StudioAction.REMOTE, StudioAction.SUPERVISE, StudioAction.LOGOUT) +
+            if (codex) listOf(StudioAction.RECONNECT, StudioAction.PAIR, StudioAction.UNPAIR) else listOf(StudioAction.SETUP)
         val options = actions.map { host.getString(label(it)) }.toTypedArray()
         show(AlertDialog.Builder(host).setTitle(if (codex) "Codex" else "Claude Code").setItems(options) { _, index ->
             val action = actions[index]

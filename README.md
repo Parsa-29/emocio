@@ -1,12 +1,23 @@
 # Emocio
 
-Emocio boots an ARM64 Linux guest from an Android debug APK. The private workspace persists across sessions. Connect to GitHub, open a small repository, and ask Codex to explain it or propose changes. Select English or Georgian from the top bar. Only Emocio_API_36 is a supported test target.
+Turn a spare Android device into a personal Linux workspace for coding agents.
+
+Emocio runs an ARM64 Alpine guest inside an Android debug app. Your files and installed packages live on the device. Claude Code and Codex use their own online accounts for inference. The app includes a terminal, a local Git workspace and an optional encrypted browser client.
+
+**Experimental pilot.** Tested on an ARM64 emulator. Physical performance, battery use and continuous availability still need validation. Use synthetic projects on a trusted test device. The hosted relay addresses in this source are examples. There is no public relay included in this build.
 
 ## Agent Studio
 
 Open **Start Linux terminal → Open terminal → Studio** to select a project, inspect tools, or launch Codex and Claude Code. Check each command before sending it to an empty prompt. Studio logins are temporary by default. Each has a separate opt-in Keystore record, independent of the original shell. A fresh terminal initializes the synthetic starter project. See [remote pairing, project sync, MCP and Docker](docs/remote-workflows.md). The guest can now use the bundled Git and Python without installing packages.
 
 [Studio walkthrough and verification status](docs/studio.md) · [Project transfer](tools/migration/README.md) · [Skills and instructions](tools/harness/README.md) · [Physical pilot checklist](docs/phone-pilot.md)
+
+### Try a project
+
+1. Start the Linux terminal. Use the starter project or [stage a reviewed copy](tools/migration/README.md) with `tools/migration/emocio migrate`. The Mac CLI only prepares a local folder. Upload the reviewed folder from a paired [local browser](docs/sealed-relay.md).
+2. Check the selected project with [development tools](docs/devtools.md). The [browser dashboard](docs/guest-dashboard.md) can display a reviewed static HTML preview.
+3. Sign in with `emocio login claude` or `emocio login codex`. Run `emocio supervise claude` or `emocio supervise codex` for a foreground Remote Control session. Stop it with Ctrl+C. Confirm connectivity in the provider's client before sending any task.
+
 
 ## Linux terminal
 

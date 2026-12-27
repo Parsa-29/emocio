@@ -188,6 +188,43 @@ class MainActivity : Activity() {
         }
     }
 
+    internal fun setupGuide(): AlertDialog {
+        val context = this
+        val steps = listOf(R.string.setup_linux, R.string.setup_project, R.string.setup_agent)
+        val ready = LocalRuntime.state.let { it.phase == LocalPhase.READY && it.terminal }
+        var index = if (ready) 1 else 0
+        val box = AlertDialog.Builder(context).setTitle(R.string.setup_guide)
+            .setMessage("").setNegativeButton(android.R.string.cancel, null)
+            .setNeutralButton(R.string.setup_previous, null)
+            .setPositiveButton(R.string.setup_next, null).show()
+        fun page() {
+            val copy = if (index == 0) getString(steps[index], capacity(report.free),
+                capacity(report.terminalStorage?.needed)) else getString(steps[index])
+            box.setMessage(getString(R.string.setup_position, index + 1) + "\n\n" + copy)
+            box.getButton(AlertDialog.BUTTON_NEUTRAL).visibility = if (index == 0) View.GONE else View.VISIBLE
+            box.getButton(AlertDialog.BUTTON_POSITIVE).setText(when {
+                index < steps.lastIndex -> R.string.setup_next
+                ready -> R.string.shell_open
+                else -> R.string.shell_start
+            })
+        }
+        box.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { if (index > 0) index--; page() }
+        box.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            if (index < steps.lastIndex) {
+                index++
+                page()
+            } else {
+                box.dismiss()
+                val state = LocalRuntime.state
+                if (ready && state.phase == LocalPhase.READY && state.terminal && !state.webEnabled && !state.alwaysOn)
+                    startActivity(Intent(context, TerminalActivity::class.java))
+                else if (!ready && !state.serviceActive) startMode(true)
+            }
+        }
+        page()
+        return box
+    }
+
     private fun startLinux() = startMode(false)
 
     private fun startMode(terminal: Boolean) {
@@ -963,6 +1000,7 @@ class MainActivity : Activity() {
             if (idle || (failed && !state.terminal)) {
                 body.label(getString(R.string.shell_details), 14, GRAY, top = 12)
                 body.action(R.string.shell_start, 12) { startMode(true) }
+                body.action(R.string.setup_guide, 6, primary = false, compact = true) { setupGuide() }
                 LoginProfile.entries.forEach { LoginSetting(body, it) }
             }
             when {
@@ -996,6 +1034,7 @@ class MainActivity : Activity() {
                             body.action(R.string.shell_open, 14) {
                                 startActivity(Intent(this@MainActivity, TerminalActivity::class.java))
                             }
+                            body.action(R.string.setup_guide, 6, primary = false, compact = true) { setupGuide() }
                             body.action(R.string.web_enable, 10, primary = false) {
                                 LocalRuntime.startBrowser(applicationContext)
                             }

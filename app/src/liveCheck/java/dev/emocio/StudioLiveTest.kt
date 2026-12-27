@@ -96,6 +96,14 @@ class StudioLiveTest {
    check(LocalRuntime.latestBenchmark != null)
    command("PYTHON","python3 -I -B -c 'import hashlib,tomllib,difflib,unicodedata' && emocio harness --help")
    command("STARTER","emocio where | grep -qx /projects/starter && cd /projects/starter && python3 -B check.py && emocio prepare")
+   command("SUPERVISOR","emocio health | grep -q 'claude no managed transport' && ! emocio supervise codex >/run/supervisor-check 2>&1 && grep -q 'login codex' /run/supervisor-check")
+   // Synthetic transport exits once, then succeeds. Never invoke a signed-in client.
+   command("FAKECLI", "mkdir /run/probe && printf '%s\\n' '#!/bin/sh' 'test \"\$1\" = remote-control || exit 0' 'echo transport >> \"\$HOME/starts\"' 'test \"\$(wc -l < \"\$HOME/starts\")\" -eq 2' > /run/probe/claude && chmod 755 /run/probe/claude")
+   command("RECOVERCLI", "su -s /bin/sh acclaude -c 'export PATH=/run/probe:/run/emocio:/usr/bin:/bin HOME=/run/acclaude AC_AGENT=claude; python3 -I -S -B /run/emocio/supervisor.py' && test \"\$(wc -l < /run/acclaude/starts)\" -eq 2")
+   command("NODEVICE","! emocio reconnect codex >/run/reconnect-check 2>&1 && grep -q 'login codex' /run/reconnect-check")
+   command("DEVTOOLS","emocio dev verify >/run/dev-report && grep -q sample.py /run/dev-report && emocio overview | grep -q freeMiB")
+   command("WEBINIT","emocio new site && emocio dev init web --confirm && emocio dev verify && test -s /projects/site/index.html")
+   command("LIVEHTML","timeout 6 emocio preview index.html --confirm 2>/dev/null | grep -m1 -q '7717;' && emocio use starter")
    command("PRIVATE","printf syn''thetic >/run/accodex/.pair-ready && echo result")
    until("private pairing frame"){ privateOutput.get() }
    command("HISTORY","test ! -e /run/accodex/.pair-ready")
@@ -111,25 +119,32 @@ class StudioLiveTest {
    command("ISOLATED","test -x /bin/su && su -s /bin/sh accodex -c 'test -w /projects/demo && test ! -r /run/acclaude' && su -s /bin/sh acclaude -c 'test -w /projects/demo && test ! -r /run/accodex'")
    command("AGENT","emocio status codex >/run/auth-check 2>&1; grep -qi 'not logged in' /run/auth-check")
    command("BLOCKED","emocio remote codex >/run/refused 2>&1; grep -q 'emocio login codex first' /run/refused")
-   val contents = """[["src/test.txt","U3R1ZGlvCg=="]]""".toByteArray()
+   val fill = android.util.Base64.encodeToString(ByteArray(4096){65}, android.util.Base64.NO_WRAP)
+   val contents = (listOf("""["src/test.txt","U3R1ZGlvCg=="]""") +
+       (1..80).map { """["src/part$it.txt","$fill"]""" }).joinToString(",", "[", "]").toByteArray()
    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(contents)
-   val upload = java.nio.ByteBuffer.allocate(40+contents.size)
-       .put(digest).putInt(contents.size).putInt(0).put(contents).array()
+
    val mock = object : WebEndpoint {
     override fun output(bytes:ByteArray) {}
     override fun close() {}
    }
    inst.runOnMainSync {
     check(TerminalIO.enableWeb(mock))
-    check(TerminalIO.fromWeb(mock,6,upload))
+    for (offset in contents.indices step 12000) {
+     val n = minOf(12000, contents.size-offset)
+     val upload = java.nio.ByteBuffer.allocate(40+n)
+         .put(digest).putInt(contents.size).putInt(offset).put(contents,offset,n).array()
+     check(TerminalIO.fromWeb(mock,6,upload))
+    }
     TerminalIO.disableWeb()
    }
-   until("incoming"){sink.contains("Ready: 1 files")}
-   command("IMPORT","emocio inbox && emocio receive import && grep -qx Studio /projects/import/src/test.txt")
+   until("incoming"){sink.contains("Ready: 81 files")}
+   command("IMPORT","emocio inbox && emocio receive import && test -s /projects/import/src/part80.txt && grep -qx Studio /projects/import/src/test.txt")
    stopVm()
    boot()
    command("RESTORE","emocio where | grep -q /projects/import && grep -qx one /projects/demo/note && grep -qx Studio /projects/import/src/test.txt && test ! -e /run/auth-check")
    command("STAGE","echo 'Test only' >/projects/import/AGENTS.md && emocio harness stage /projects/import /run/acproject/stage")
+   command("COMPAT","emocio harness compatibility /run/acproject/stage")
    command("PREVIEW","emocio harness import /run/acproject/stage /projects/demo --diff >/run/preview && grep -q 'Test only' /run/preview")
    // Apply only our synthetic instruction file, never a real user's package.
    command("APPLY","approval=\$(python3 -c 'import json;print(json.load(open(\"/run/preview\"))[\"approval\"])') && emocio harness import /run/acproject/stage /projects/demo --apply \"\$approval\"")

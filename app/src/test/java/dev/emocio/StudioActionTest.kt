@@ -4,6 +4,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class StudioActionTest {
+    @Test fun pilotToolsAreBoundToKnownProvidersAndCommands() {
+        val actions = StudioAction.entries.associateBy { it.name }
+        for (cmd in listOf("HEALTH", "DEV", "OVERVIEW", "VERIFY", "COMPATIBILITY", "SUPERVISE", "RECONNECT")) {
+            val action = requireNotNull(actions[cmd]) { cmd }
+            assertNull(action.command("claude;id"))
+            if (cmd == "SUPERVISE" || cmd == "RECONNECT") {
+                assertEquals("emocio " + cmd.lowercase() + " codex", action.command("codex"))
+                assertNull(action.command())
+            }
+        }
+        assertEquals("emocio supervise claude", actions["SUPERVISE"]!!.command("claude"))
+        assertNull(actions["RECONNECT"]!!.command("claude"))
+        assertEquals("emocio dev verify", actions["VERIFY"]!!.command())
+        assertEquals("emocio harness compatibility /run/incoming", actions["COMPATIBILITY"]!!.command())
+    }
+
     @Test fun manualPairingIsOnlyForCodex() {
         assertEquals("emocio pair codex", StudioAction.PAIR.command("codex"))
         assertEquals("emocio unpair codex", StudioAction.UNPAIR.command("codex"))

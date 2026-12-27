@@ -39,6 +39,14 @@ class AgentRemoteAndroidTest {
                 submit.performClick()
                 submit.performClick()
                 assertEquals(listOf("emocio status claude"), writes)
+                studio.open()
+                choose(1)
+                choose(4)
+                val supervisor = requireNotNull(studio.dialog)
+                val message = supervisor.findViewById<TextView>(android.R.id.message)!!.text.toString()
+                assertTrue(message.startsWith("emocio supervise claude"))
+                supervisor.cancel()
+                assertEquals(1, writes.size)
             }
         } finally {
             inst.runOnMainSync {

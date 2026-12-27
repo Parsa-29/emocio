@@ -1,0 +1,16 @@
+<resources>
+    <string name="studio_supervise">Supervise remote control · 2 retries</string>
+    <string name="studio_reconnect">Reconnect without requesting a PIN</string>
+    <string name="studio_dev">Inspect development tools</string>
+    <string name="studio_verify">Verify project files</string>
+    <string name="studio_compatibility">Check incoming skills and MCP</string>
+    <string name="studio_overview">Show Linux resources</string>
+    <string name="studio_health">Check supervisors</string>
+    <string name="setup_guide">Set up your first agent</string>
+    <string name="setup_previous">Back</string>
+    <string name="setup_next">Next</string>
+    <string name="setup_position">Step %1$d of 3</string>
+    <string name="setup_linux">Prepare Linux\n\n%1$s available · %2$s needed. Projects stay on this device. To remember a sign-in, close this guide and enable it for that agent before starting Linux.</string>
+    <string name="setup_project">Choose a workspace\n\nOpen Terminal → Studio. Try starter first, or receive a reviewed upload. Choose Verify project files to check the project without running its code.</string>
+    <string name="setup_agent">Connect an agent\n\nIn Studio choose Claude Code or Codex. Install Claude if needed, then sign in. Pair Codex for first access. Supervise retries a failed foreground connection twice. Ctrl+C stops it.</string>
+</resources>

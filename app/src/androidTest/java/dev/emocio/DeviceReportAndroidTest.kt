@@ -1,5 +1,6 @@
 package dev.emocio
 
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
@@ -43,12 +44,30 @@ class DeviceReportAndroidTest {
                             val root = activity.window.decorView
                             find(root, activity.getString(R.string.start))?.performClick()
                             shown = find(root, heading) != null &&
-                                listOf(R.string.virtual_note, R.string.check_bench, R.string.check_power,
+                                listOf(R.string.setup_guide, R.string.virtual_note, R.string.check_bench, R.string.check_power,
                                     R.string.check_storage).all { find(root, activity.getString(it)) != null }
                         }
                         if (!shown) SystemClock.sleep(50)
                     }
                     assertTrue("Missing device readings in $locale", shown)
+                    instrumentation.runOnMainSync {
+                        val guide = activity.setupGuide()
+                        try {
+                            val next = guide.getButton(AlertDialog.BUTTON_POSITIVE)
+                            val back = guide.getButton(AlertDialog.BUTTON_NEUTRAL)
+                            val message = guide.findViewById<TextView>(android.R.id.message)!!
+                            assertTrue(message.text.startsWith(activity.getString(R.string.setup_position, 1)))
+                            next.performClick()
+                            assertTrue(message.text.contains("starter"))
+                            next.performClick()
+                            assertEquals(activity.getString(R.string.shell_start), next.text.toString())
+                            back.performClick()
+                            assertTrue(message.text.startsWith(activity.getString(R.string.setup_position, 2)))
+                            assertFalse(LocalRuntime.state.serviceActive)
+                        } finally {
+                            guide.dismiss()
+                        }
+                    }
                 } finally {
                     instrumentation.runOnMainSync { activity.finish() }
                     instrumentation.waitForIdleSync()
