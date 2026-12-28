@@ -27,3 +27,26 @@ class GuestBenchmarkTest(unittest.TestCase):
         row = terminal.benchmark()
         self.assertEqual(len(row), 3)
         self.assertTrue(all(0 <= ms < 60000 for ms in row))
+
+
+class ReleaseTest(unittest.TestCase):
+    def test_signer_must_match_pin_and_never_be_debug(self):
+        validate = runpy.run_path(str(Path(__file__).with_name("check-apk.py")))["validate_signer"]
+        pin = 'a' * 64
+        report = "Signer #1 certificate DN: CN=Emocio\nSigner #1 certificate SHA-256 digest: " + pin + "\n"
+        validate(report, pin)
+        for text in [report.replace('Emocio', 'Android Debug'), report + report, '', report.replace(pin,'f'*64)]:
+            with self.assertRaises(ValueError):
+                validate(text, pin)
+
+    def test_thin_release_has_no_debug_endpoints_or_images(self):
+        validate = runpy.run_path(str(Path(__file__).with_name("check-apk.py")))["validate_release"]
+        good = b'https://download.emocio.dev/v1/ ' + b'pin-value'
+        with self.assertRaises(ValueError):
+            validate({'classes.dex': good}, 'https://download.emocio.dev/v1/', 'pin-value')
+        good += b' https://app.emocio.dev/d/ relay.emocio.dev'
+        validate({'classes.dex': good}, 'https://download.emocio.dev/v1/', 'pin-value')
+        for bad in [{'classes.dex': good + b'10.0.2.2'}, {'res/xml/remote_lab.xml': b''},
+                    {'assets/runtime/linux.ext4.acimg': b''}, {'classes.dex': b'no pin'}]:
+            with self.assertRaises(ValueError):
+                validate({'classes.dex': good, **bad}, 'https://download.emocio.dev/v1/', 'pin-value')

@@ -2,7 +2,7 @@ import {createHash, createPublicKey, randomBytes, timingSafeEqual, verify} from 
 import {createServer as httpServer} from 'node:http';
 import {createServer as httpsServer} from 'node:https';
 
-const relayHost = 'emocio-relay.example.invalid';
+const exampleHost = 'emocio-relay.example.invalid';
 const minute = 60_000;
 const pulseTimeout = 50_000;
 const token = () => randomBytes(32).toString('base64url');
@@ -41,7 +41,7 @@ function parseOffer(data,auto) {
   return {proofs,nonce:data.toString('base64url',offset,offset+32)};
 }
 
-function registration(deviceId,publicKey,now) {
+function registration(deviceId,publicKey,now,relayHost) {
   if (!decode(deviceId,16) || typeof publicKey!=='string') throw Error('Device ID and public key required');
   const key=createPublicKey({format:'der',type:'spki',key:Buffer.from(publicKey,'base64')});
   if (key.asymmetricKeyType!=='ec' || key.asymmetricKeyDetails.namedCurve!=='prime256v1' ||
@@ -78,14 +78,22 @@ function registration(deviceId,publicKey,now) {
 // Only the trusted TLS reverse proxy may reach the hosted HTTP listener.
 // The relay has routing credentials, never terminal keys, JS or scrollback.
 export function createSealedRelay({cert,key,hosted=false,deviceId,publicKey,now=()=>performance.now()}) {
-  const auth=hosted ? registration(deviceId,publicKey,now) : null;
-  const origin=hosted?'https://emocio.example.invalid':'https://127.0.0.1:19444';
+  const channel=createChannel({hosted,deviceId,publicKey,now});
   const options={requestTimeout:10000,headersTimeout:8000,connectionsCheckingInterval:1000,maxHeaderSize:8192};
-  const handler=(req,res)=>handle(req,res).catch(()=>res.destroy());
+  const handler=(req,res)=>channel.handle(req,res).catch(()=>res.destroy());
   const server=hosted ? httpServer(options,handler) :
     httpsServer({...options,cert,key,minVersion:'TLSv1.2'},handler);
   server.maxConnections=32;
   if (hosted) server.setTimeout(45000);
+  return {server,close(){channel.close();server.close()}};
+}
+
+// Each channel owns its challenge pool, timers, browser lease and Android stream.
+export function createChannel({hosted=true,deviceId,publicKey,now=()=>performance.now(),production=false}) {
+  const relayHost=production?'relay.emocio.dev':exampleHost;
+  const origin=production?'https://app.emocio.dev':
+    hosted?'https://emocio.example.invalid':'https://127.0.0.1:19444';
+  const auth=hosted ? registration(deviceId,publicKey,now,relayHost) : null;
   let current;
   const timer=setInterval(()=>{auth?.expire();check()},1000).unref();
   const heartbeat=setInterval(()=>{
@@ -111,7 +119,6 @@ export function createSealedRelay({cert,key,hosted=false,deviceId,publicKey,now=
     clearInterval(timer);
     clearInterval(heartbeat);
     end(current);
-    server.close();
   }
   function check() {
     const s=current;
@@ -298,5 +305,5 @@ export function createSealedRelay({cert,key,hosted=false,deviceId,publicKey,now=
     if (data.length<29) return reply(400);
     forward(s,s.android,8,data,reply);
   }
-  return {server,close};
+  return {handle,close};
 }

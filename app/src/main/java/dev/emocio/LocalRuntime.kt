@@ -518,12 +518,12 @@ private class Session(private val context: android.app.Application, private val 
             if (expected != null) check(terminalDisk() == expected)
             var last = -1
             var step = ""
-            fun progress(kind: String, percent: Int) {
+            fun progress(kind: String, percent: Int, estimate: DownloadRate.Estimate? = null) {
                 checkRunning()
                 if (last != percent || kind != step) {
                     last = percent
                     step = kind
-                    report(LocalState(LocalPhase.INSTALLING, percent, kind))
+                    report(LocalState(LocalPhase.INSTALLING, percent, kind, estimate = estimate))
                 }
             }
             val prepared = if (BuildConfig.RUNTIME_BASE.isEmpty()) {

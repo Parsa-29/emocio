@@ -934,6 +934,59 @@ class MainActivity : Activity() {
         }
     }
 
+    internal inner class Registration(private val submit: (String) -> Unit) {
+        val field = EditText(this@MainActivity).apply {
+            setHint(R.string.relay_invite)
+            setSingleLine()
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            isSaveEnabled = false
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        }
+        val dialog = AlertDialog.Builder(this@MainActivity).setTitle(R.string.relay_register)
+            .setMessage(R.string.relay_explain).setView(field)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.relay_register, null).create()
+
+        fun show() {
+            dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            dialog.setOnDismissListener {
+                field.text.clear()
+                if (remoteDialog === dialog) remoteDialog = null
+            }
+            remoteDialog = dialog
+            dialog.show()
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val invite = field.text.toString().trim()
+                if (!SealedCrypto.canonical(invite, 32)) {
+                    field.error = getString(R.string.relay_invalid)
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                submit(invite)
+            }
+        }
+    }
+
+    private fun showRegistration() {
+        if (!BuildConfig.PRODUCTION_RELAY) return
+        Registration { invite ->
+            val app = applicationContext
+            worker.execute {
+                val success = runCatching {
+                    val dir = app.noBackupFilesDir
+                    val (id, _) = HostedRelay.prepare(dir)
+                    RelayEnrollment().enroll(invite, id, java.io.File(dir, "relay-public.der").readBytes())
+                }.getOrDefault(false)
+                runOnUiThread {
+                    val message = if (success) R.string.relay_registered else R.string.relay_failed
+                    android.widget.Toast.makeText(app, message, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }.show()
+    }
+
     internal inner class RemoteSetup(private val connect: (String, String) -> Unit) {
         private fun field(hintId: Int, type: Int) = EditText(this@MainActivity).apply {
             setHint(hintId)
@@ -1076,6 +1129,12 @@ class MainActivity : Activity() {
                 group.tool(id, icon, grouped = true, click = click)
             }
             connect(R.string.web_enable, R.drawable.home_web) { LocalRuntime.startBrowser(applicationContext) }
+            if (BuildConfig.PRODUCTION_RELAY) {
+                connect(R.string.web_sealed, R.drawable.home_relay) {
+                    LocalRuntime.startSealed(applicationContext)
+                }
+                connect(R.string.relay_register, R.drawable.home_relay) { showRegistration() }
+            }
             if (BuildConfig.PHONE_PILOT) return
             connect(R.string.web_sealed, R.drawable.home_relay) {
                 if (resources.getBoolean(R.bool.sealed_lab) || resources.getBoolean(R.bool.hosted_relay)) {
@@ -1216,7 +1275,9 @@ class MainActivity : Activity() {
                 percent = state.percent
                 progress.isIndeterminate = false
                 progress.progress = state.percent.coerceIn(0, 100)
-                title.text = getString(installTitle, progress.progress)
+                title.text = state.estimate?.let {
+                    getString(R.string.installer_rate, progress.progress, it.bytesPerSecond / 1048576.0, it.secondsLeft)
+                } ?: getString(installTitle, progress.progress)
             }
             // Keep the same Stop button and scroll position throughout the installation.
             if (phase == state.phase && wasInstalled == installed && phase != LocalPhase.FAILED && currentAgent == state.agent &&

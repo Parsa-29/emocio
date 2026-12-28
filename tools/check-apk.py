@@ -1,5 +1,6 @@
 """Validate a built Emocio APK offline, then print its SHA-256."""
 import argparse
+import re
 import hashlib
 from pathlib import Path
 import struct
@@ -24,7 +25,30 @@ def check_elf(data):
         raise ValueError("no PT_LOAD")
 
 
-def check(apk, phone):
+def validate_signer(report, pin):
+    digests = re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([a-fA-F0-9]+)$", report, re.M)
+    if (not re.fullmatch("[a-f0-9]{64}", pin) or [d.lower() for d in digests] != [pin]
+            or "android debug" in report.lower()):
+        raise ValueError("unapproved signer or debug certificate")
+
+
+def validate_release(entries, base, pin):
+    if not base.startswith('https://') or not pin:
+        raise ValueError("missing release configuration")
+    for name in entries:
+        if name.endswith((".acimg", ".key", ".pem", ".crt", ".der")) or "remote_lab" in name or "test_loopback" in name:
+            raise ValueError("unexpected test asset or image " + name)
+    code = b"".join(entries[n] for n in entries if n.endswith((".dex", ".arsc", ".xml", ".js")))
+    if base.encode() not in code or pin.encode() not in code:
+        raise ValueError("missing pinned runtime")
+    if b"https://app.emocio.dev/d/" not in code or b"relay.emocio.dev" not in code:
+        raise ValueError("missing production relay endpoints")
+    for address in ("10.0.2.2", "10.0.2.15", "http://127.0.0.1:18791/"):
+        if any(address.encode(enc) in code for enc in ("utf-8", "utf-16-le")):
+            raise ValueError("lab endpoint in release")
+
+
+def check(apk, phone, release=None):
     with zipfile.ZipFile(apk) as z:
         names = set(z.namelist())
         if len(names) != len(z.infolist()):
@@ -43,9 +67,13 @@ def check(apk, phone):
                 check_elf(z.read(name))
             except ValueError as exc:
                 raise ValueError(f"{name}: {exc}") from exc
+        if release:
+            validate_release({n: z.read(n) if n.endswith((".dex", ".arsc", ".xml", ".js")) else b""
+                              for n in names}, *release)
         for manifest in ("terminal.txt", "manifest.txt"):
             for line in z.read(runtime + manifest).decode().splitlines():
-                z.getinfo(runtime + line.split()[0] + ".acimg")
+                if not release:
+                    z.getinfo(runtime + line.split()[0] + ".acimg")
         if phone:
             package = "dev.emocio.phone"
             manifest = z.read("AndroidManifest.xml")
@@ -72,8 +100,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("apk", type=Path)
     parser.add_argument("--phone", action="store_true")
+    parser.add_argument("--release", nargs=2, metavar=("BASE", "PIN"))
+    parser.add_argument("--signer", nargs=2, metavar=("REPORT", "CERT_SHA256"))
     args = parser.parse_args()
     try:
-        check(args.apk, args.phone)
+        if args.signer:
+            validate_signer(Path(args.signer[0]).read_text(), args.signer[1])
+        check(args.apk, args.phone, args.release)
     except (ValueError, KeyError, IndexError, OSError, zipfile.BadZipFile) as exc:
         parser.error(str(exc))

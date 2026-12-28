@@ -162,4 +162,10 @@
     <string name="claude_forget">ავტომატური შესვლა გაითიშება და ამ მოწყობილობიდან წაიშლება Claude-ში შესვლის შენახული მონაცემები. ხელახლა შესვლა დაგჭირდება.</string>
     <string name="claude_delete">გამორთე და წაშალე</string>
     <string name="shell_storage">APK-ის დაყენების შემდეგ საჭიროა 2.7 GiB თავისუფალი ადგილი. თუ სისტემის მიმდინარე ვერსია უკვე დგას, საკმარისია 1.4 GiB. შენახული დისკები არ წაიშლება.</string>
+    <string name="relay_register">მოწყობილობის რეგისტრაცია</string>
+    <string name="relay_invite">ერთჯერადი მოწვევა</string>
+    <string name="relay_explain">შეიყვანე Emocio-ს მოწვევის კოდი ამ მოწყობილობის საჯარო გასაღების დასარეგისტრირებლად. შემდეგ აირჩიე დაშიფრული კავშირი.</string>
+    <string name="relay_invalid">შეიყვანე სწორი კოდი</string>
+    <string name="relay_registered">მოწყობილობა დარეგისტრირდა. აირჩიე დაშიფრული კავშირი.</string>
+    <string name="relay_failed">რეგისტრაცია ვერ მოხერხდა. შეამოწმე კოდი და ინტერნეტი.</string>
 </resources>
