@@ -1,55 +1,95 @@
-# Emocio
+<p align="center">
+  <a href="https://emocio.dev/"><img src="docs/images/emocio.png" width="100%" alt="Emocio — Turn your spare Android into an agent server for Claude Code and Codex"></a>
+</p>
 
-Turn a spare Android device into a personal Linux workspace for coding agents.
+<p align="center">
+  <a href="#get-started"><b>Get started</b></a> &nbsp;·&nbsp;
+  <a href="https://emocio.dev/">Website</a> &nbsp;·&nbsp;
+  <a href="https://emocio.dev/docs">Docs</a> &nbsp;·&nbsp;
+  <a href="https://emocio.dev/docs/api">API</a>
+</p>
 
-Emocio runs an ARM64 Alpine guest inside an Android debug app. Your files and installed packages live on the device. Claude Code and Codex use their own online accounts for inference. The app includes a terminal, a local Git workspace and an optional encrypted browser client.
+**Emocio runs a Linux workspace on Android.** Ask Claude Code or Codex to fix a bug, run the tests, then review the changes from a paired browser. The shell, Git repository and development tools run on the Android device. Your AI provider runs the model and receives the context you send.
 
-**Experimental pilot.** Tested on an ARM64 emulator. Physical performance, battery use and continuous availability still need validation. Use synthetic projects on a trusted test device. The hosted relay addresses in this source are examples. There is no public relay included in this build.
+> **Experimental preview** · Tested on an Android 16 ARM64 emulator. Screen-off sessions work in short tests. See the [phone pilot checklist](docs/phone-pilot.md) for battery, thermal and long-running tests.
 
-## One-tap Linux installer
+## Inside the app
 
-See [the installer guide](docs/runtime-installer.md) for the separate ARM64
-emulator package, resumable signed downloads, offline restarts and release
-configuration. The default debug build keeps its bundled images.
+<p align="center">
+  <a href="docs/images/home.png"><img src="docs/images/home.png" width="30%" alt="Agent server home with free storage, available RAM and agent sign-in settings"></a>&nbsp;
+  <a href="docs/images/report.png"><img src="docs/images/report.png" width="30%" alt="Device report showing Android version, ARM64 architecture, Linux readiness and storage requirements"></a>&nbsp;
+  <a href="docs/images/controls.png"><img src="docs/images/controls.png" width="30%" alt="Server controls for a running terminal with browser, relay and Stop actions"></a>
+</p>
+<p align="center"><sub>Android emulator · Tap any screenshot to enlarge it</sub></p>
+
+## Get started
+
+Follow the [build steps](#developer-setup) to install the bundled debug APK on a dedicated ARM64 emulator. For the smaller installer, see [one-tap Linux setup](docs/runtime-installer.md). It downloads the guest on first use and can resume an interrupted transfer.
+
+Switch between English and Georgian in **Settings**.
+
+1. **Check the device.** Tap the Linux status card to see available RAM, free storage and the space needed for this installation.
+2. **Start Linux.** Tap **Start Linux terminal**. The terminal opens when Alpine is ready. On a fresh disk, Emocio creates a local Git project called `starter`.
+3. **Try it offline.** Run these commands in the Android terminal to check the shell and selected project.
+
+   ```sh
+   tty
+   git --version
+   emocio where
+   ```
+
+4. **Choose an agent.** Open **Studio** and select **Claude Code** or **Codex**. Codex is bundled. For Claude, choose **Install Claude Code** first. Select **Sign in**, then **Start in the active project**. Review each command before sending it. Online tasks use your account allowance.
+5. **Leave the terminal running.** Tap **Back** to return to **Server controls**. Reopen the terminal to continue the same session, or tap **Stop** to close Linux and unmount the disk.
 
 ## Agent Studio
 
-Open **Start Linux terminal → Open terminal → Studio** to select a project, inspect tools, or launch Codex and Claude Code. Check each command before sending it to an empty prompt. Studio logins are temporary by default. Each has a separate opt-in Keystore record, independent of the original shell. A fresh terminal initializes the synthetic starter project. See [remote pairing, project sync, MCP and Docker](docs/remote-workflows.md). The guest can now use the bundled Git and Python without installing packages.
+Use [Studio](docs/studio.md) to choose a project and agent. To inspect local edits, open **Git and files** and choose **Show Git changes**.
 
-[Studio walkthrough and verification status](docs/studio.md) · [Project transfer](tools/migration/README.md) · [Skills and instructions](tools/harness/README.md) · [Physical pilot checklist](docs/phone-pilot.md)
+| Goal | How to do it |
+| --- | --- |
+| Work from a browser | Choose **Enable Web Terminal** in [Server controls](docs/web-terminal.md) and enter the single-use code in the browser on the same Android device. |
+| Use an agent's own client | Follow the [Claude Code and Codex pairing guide](docs/remote-workflows.md) to start a Remote Control session. |
+| Bring a project from your Mac | [Stage a copy](tools/migration/README.md), review the files and send them through a paired browser in the local relay lab. |
+| Bring your coding preferences | Preview [skills and instructions](tools/harness/README.md) before applying them. Imported MCP configurations start disabled. |
+| Review a GitHub change | Open the [GitHub workspace](#run-from-the-app), run a Codex task and inspect its proposed diff before saving a local commit. |
+| Check the result | Use [development tools](docs/devtools.md) or open a [static HTML preview](docs/guest-dashboard.md) in the local browser lab. |
 
-### Try a project
+## What stays on the device
 
-1. Start the Linux terminal. Use the starter project or [stage a reviewed copy](tools/migration/README.md) with `tools/migration/emocio migrate`. The Mac CLI only prepares a local folder. Upload the reviewed folder from a paired [local browser](docs/sealed-relay.md).
-2. Check the selected project with [development tools](docs/devtools.md). The [browser dashboard](docs/guest-dashboard.md) can display a reviewed static HTML preview.
-3. Sign in with `emocio login claude` or `emocio login codex`. Run `emocio supervise claude` or `emocio supervise codex` for a foreground Remote Control session. Stop it with Ctrl+C. Confirm connectivity in the provider's client before sending any task.
-
+- **Files and packages** persist on the Linux disk across clean restarts. The terminal and the GitHub workspace use separate disks. Clearing app data or uninstalling Emocio removes both.
+- **Agent sign-ins** are temporary by default. [Studio](docs/studio.md) offers per-profile login storage protected by Android Keystore. An interrupted shutdown can require a fresh sign-in.
+- **Remote access** requires pairing. A connected client can run commands and read files. Keep codes private, review changes before applying them and use a test project for the pilot.
 
 ## Linux terminal
 
-[Always-on](docs/sealed-relay.md#always-on) is opt-in on Emocio_API_36 with `-PremoteLab`. Approve a trusted browser, turn off Web Terminal, then select **Always-on · Off** and confirm. After Android restarts and the user first unlocks it, the foreground service starts a new Linux terminal and waits for an approved browser. Stop disables future automatic starts.
+<details>
+<summary><b>Terminal packages, browser connections and automatic startup</b></summary>
 
-The following settings are also off by default. In the local relay lab, [Trusted devices](docs/sealed-relay.md#trusted-devices) lets you approve a private browser across Linux restarts and revoke it from Android. [Remember Claude login](docs/linux-terminal.md#remember-claude-login) restores a login across clean Linux stops. [Remember browser](docs/sealed-relay.md#return-after-quitting-chrome) lets a trusted Chrome profile reconnect to a running session without another QR. This browser change is local until the trusted web UI is explicitly deployed.
+The terminal runs an ARM64 Alpine guest with an interactive PTY. Try `apk add --no-cache jq` or `setup-claude`. See the [terminal guide](docs/linux-terminal.md) for network destinations and storage limits. Stop the terminal before switching to the GitHub workspace.
 
-Use **Start Linux terminal** on the debug emulator to boot a separate persistent Alpine shell with an interactive PTY. Open the terminal and run `apk add --no-cache jq` or `setup-claude`. Run `claude` to begin interactive setup. Stop the current VM before switching to the Codex workflow. See [terminal setup, supported network destinations and shutdown](docs/linux-terminal.md).
+- **Web Terminal** serves the browser client on Android at `http://127.0.0.1:18787/`. Use the [connection and revocation guide](docs/web-terminal.md). The separate **Connect Mac via ADB** option uses the [Mac launcher](tools/web-terminal.command).
+- **Encrypted relay** uses a one-time QR code. Choose the [local lab](docs/sealed-relay.md) with `-PremoteLab` or the [hosted pilot](docs/hosted-relay.md) with `-PhostedRelay` and an enrolled device. The default build has no public relay configured.
+- **Remote HTTPS** connects to a [gateway you operate](docs/remote-https.md). Its operator has full access to the Linux terminal.
+- **Local relay lab only** — [Trusted devices](docs/sealed-relay.md#trusted-devices) can reconnect after a Linux restart. [Remember browser](docs/sealed-relay.md#return-after-quitting-chrome) lets a browser return to an active session. [Always-on](docs/sealed-relay.md#always-on) starts Linux after reboot and first unlock for approved browsers. **Stop** disables automatic startup.
 
-For the Android-hosted server tap **Enable Web Terminal**, open `http://127.0.0.1:18787/` in the Android browser and enter the one-time code. A separate Mac-only option **Connect Mac via ADB** supports the old [launcher](tools/web-terminal.command). See the [connection, screen-off and revocation guide](docs/web-terminal.md).
-
-On the enrolled emulator, use **Encrypted relay** to pair with the [hosted browser terminal](docs/hosted-relay.md) using a one-time QR. The `-PhostedRelay` build uses public HTTPS and a device key. The [local relay lab](docs/sealed-relay.md) uses `-PremoteLab` instead. Both modes require explicit initial pairing. Cross-restart browser trust is available only in the local lab.
-
-For a browser on another network, **Remote HTTPS** connects outbound to a [trusted gateway you operate](docs/remote-https.md). This mode gives the gateway operator full access to the Linux terminal. It is off by default.
+</details>
 
 ## Run from the app
 
-1. Allow 1.7 GiB of free storage after installation. Open Emocio, tap **Install and start** or **დააყენე და გაუშვი**, and allow notifications to see the running session and its Stop action. Once started you can use Home or turn the screen off. Updating an older test APK can temporarily need extra space while replacing the OS image.
-2. The app checks Linux, Git, Docker, Codex and TLS to OpenAI. Git and Docker work offline. The separate 128 MiB workspace keeps the shipping exercise and its commits. **Stop** syncs and unmounts the volume. **Start Linux** opens it again. Uninstalling or clearing app data removes it.
+<details>
+<summary><b>GitHub repositories, Docker checks and Codex tasks</b></summary>
+
+1. Stop the terminal. Under **Tools**, select **Install GitHub workspace** or **Start GitHub workspace**. In the installer build, choose **GitHub workspace · Docker &amp; Codex**. Allow 1.7 GiB of free storage after installation for this mode. Updates may require more space.
+2. The app checks Linux, Git, Docker, Codex and TLS connectivity to OpenAI. Git and the sample container can work offline. A separate 128 MiB disk holds the shipping exercise and its commits.
 3. For the online exercise, tap **Sign in with ChatGPT**. Use the code only at [OpenAI device login](https://auth.openai.com/codex/device) in a trusted browser. Never send it to another person. See the [Codex sign-in guide](https://developers.openai.com/codex/auth/) if device login is disabled. This debug build keeps credentials for the running session only.
 4. Tap **Run sample with Codex** to send the bundled shipping function and one instruction to Codex using your ChatGPT allowance. This button never submits automatically. The model provides the proposed code, the guest checks its exact contents and runs two boundary checks in an isolated Docker container, then saves and commits it. A solved workspace shows the stored correction and prevents a duplicate submission.
 5. For your own task, open **GitHub repositories**. Try **octocat/Hello-World**, enter an exact owner/repo, search by keyword or use @owner. For private repositories, choose **Connect GitHub** and supply a fine-grained, selected-repository token with Contents read-only. An empty search then lists accessible repositories. Use only projects you are allowed to share with OpenAI.
 6. Select a repository to fetch its default branch or reopen the local copy. Sign in to ChatGPT, return to the repository, enter a task, and tap **Run with Codex**. This sends the prompt and requested repository context to OpenAI. Each run uses your account allowance. Follow tool activity and streamed responses or tap **Cancel task**. Review the full proposed diff and choose **Save local commit** or **Discard proposal**. There is no automatic synchronization or push.
 7. **Sign out of ChatGPT** ends the Codex login. For GitHub use **Switch repository** then **Forget GitHub token**. Stopping Linux clears both credentials and any pending proposal, keeping local copies. A Linux restart also needs a new login. No Android root, external daemon, ADB provisioning, API key, or host project is needed.
 
-See [runtime and verification](lab/linux/APP.md) for limits, persistence, and host verification. The older offline sample below remains independent of the Codex exercise.
+See [runtime limits and verification](lab/linux/APP.md) for details about persistence and local checks.
+
+</details>
 
 ## Developer setup
 
@@ -72,14 +112,20 @@ Use host graphics on the tested Apple Silicon Mac. If the host renderer is unava
 
 ## Optional sample walkthrough
 
+<details>
+<summary><b>Check a sample code change offline without a provider account</b></summary>
+
 1. Tap **Check this device** to see Android version, ABI, total RAM and free app storage. Emulator detection uses Android build hints. It is best effort.
 2. Tap **Review sample fix**. The APK copies the bundled `lab/checkout/shipping.py` to its private files. Free shipping should start at exactly 100 GEL, or 10,000 tetri.
 3. Force-stop and reopen the app to check recovery. **Apply sample fix** changes `>` to `>=` in that copy. Reopening a finished exercise shows the saved result. The exercise has a single identity. The app refuses to replace an unrecognized file.
 4. On the Mac, run `tools/check-sample.sh emulator-5580` to extract the debug app's private sample using ADB, verify all six cases, and display a one-line Git diff. This script accepts emulators only.
 
-The initial resource check is local. The sample is a deterministic edit. Git, Docker, real AI agents, sleeping devices and remote jobs have not been validated on a physical phone. The 1 MiB free-space guard is just for this tiny exercise.
+</details>
 
 ## Separate developer lab
+
+<details>
+<summary><b>Boot the guest and run Git and Docker checks from a Mac</b></summary>
 
 Install the debug APK first. On macOS with the dedicated ARM64 AVD running, use the [offline lab](lab/linux/README.md) to boot Linux inside Android, make two Git commits, run the sample in Docker and check the local Codex protocol. The Mac prepares files and runs ADB. QEMU and the entire guest workload run on the emulator.
 
@@ -88,6 +134,8 @@ tools/linux-lab.sh emulator-5580
 ```
 
 The older lab stores a transcript in `build/linux/vm.log`. On supported emulators the live in-app card supersedes imported lab summaries. The APK never starts this developer script. The developer lab never requests a model turn. Physical phone compatibility is untested.
+
+</details>
 
 ## Verification
 
@@ -104,3 +152,19 @@ Run the following on a dedicated emulator with no other Android target connected
 ```
 
 The negative control `python3 -I -B lab/control/verify.py lab/checkout/shipping.py` must return exit 1 at 10000. A saved correction should produce `PASS 6`. The verifier rejects files outside the three exact exercise variants. Keep personal or generated code out of the exercise.
+
+<details>
+<summary><b>Additional checks for the installer and terminal</b></summary>
+
+```sh
+python3 -B -m unittest discover -s tools/runtime
+node --test app/src/test/js/terminal.test.js
+```
+
+See [the installer lab](tools/runtime/README.md) for the local catalog and download server, and [the project checks](AGENTS.md) for the browser and remote access suites.
+
+</details>
+
+---
+
+[Emocio](https://emocio.dev/) · [Agent Studio](docs/studio.md) · [Local MCP server](tools/emocio-mcp/README.md) · [Report an issue](https://github.com/Parsa-29/emocio/issues)
