@@ -19,6 +19,7 @@
   }
   const ui = location.origin;
   const relay = new Map([
+    ['https://app.emocio.dev', 'https://relay.emocio.dev'],
     ['https://127.0.0.1:19444', 'https://127.0.0.1:19443'],
     ['https://emocio.example.invalid', 'https://emocio-relay.example.invalid'],
   ]).get(ui);

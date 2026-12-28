@@ -41,9 +41,9 @@ internal class RuntimeFeed(private val root: File, private val base: String, pri
         }
     }
 
-    fun install(terminal: Boolean, update: Boolean, progress: (String, Int) -> Unit): PreparedRuntime {
+    fun install(terminal: Boolean, update: Boolean, progress: (String, Int, DownloadRate.Estimate?) -> Unit): PreparedRuntime {
         val installer = RuntimeInstaller(root, key, {
-            progress("fetch", 0)
+            progress("fetch", 0, null)
             try {
                 read("catalog.sig").trim() + "\n" + read("catalog.txt")
             } catch (e: InstallError) {
@@ -52,9 +52,11 @@ internal class RuntimeFeed(private val root: File, private val base: String, pri
                 throw InstallError("download", e)
             }
         }, { image ->
+            val rate = DownloadRate(image.packed)
             val file = try {
                 downloader.fetch(image.digest + "." + image.name + ".acimg", image.packed, image.digest) {
-                    progress("fetch", (it * 100 / image.packed).toInt())
+                    progress("fetch", (it * 100 / image.packed).toInt(),
+                        rate.sample(it, android.os.SystemClock.elapsedRealtime()))
                 }
             } catch (e: NoRuntimeSpace) {
                 throw e
@@ -71,7 +73,7 @@ internal class RuntimeFeed(private val root: File, private val base: String, pri
             }
         }, { root.usableSpace })
         return try {
-            installer.prepare(terminal, update) { progress("verify", it) }
+            installer.prepare(terminal, update) { progress("verify", it, null) }
         } catch (e: NoRuntimeSpace) {
             throw e
         } catch (e: InstallError) {

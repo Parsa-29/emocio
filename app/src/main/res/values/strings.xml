@@ -169,4 +169,10 @@
     <string name="claude_forget">This turns off automatic sign-in and deletes any saved Claude login on this device. You will need to sign in again.</string>
     <string name="claude_delete">Turn off and delete</string>
     <string name="shell_storage">Allow 2.7 GiB after installing the APK, or 1.4 GiB if the base image is already current. Existing disks are preserved.</string>
+    <string name="relay_register">Register this device</string>
+    <string name="relay_invite">One-time invitation</string>
+    <string name="relay_explain">Enter your Emocio invitation to register this device’s public key. Then select Encrypted relay to pair a browser.</string>
+    <string name="relay_invalid">Enter a valid invitation</string>
+    <string name="relay_registered">Registered. Select Encrypted relay to pair.</string>
+    <string name="relay_failed">Registration failed. Check the invitation and connection.</string>
 </resources>

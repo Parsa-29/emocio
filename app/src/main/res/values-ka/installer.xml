@@ -11,4 +11,5 @@
     <string name="installer_catalog">Emocio-მ Linux-ის ვერსიის სანდოობა ვერ დაადასტურა. ხელახლა ცდამდე შეამოწმე ინსტალერის წყარო.</string>
     <string name="installer_space">გაათავისუფლე ადგილი Linux-ის ჩამოსატვირთად და დასაყენებლად, შემდეგ ხელახლა სცადე.</string>
     <string name="installer_storage">Linux-ის სამუშაო დისკი ვერ მოიძებნა. გაშვებამდე აღადგინე სარეზერვო ასლიდან.</string>
+    <string name="installer_rate">ფაილი %1$d%% · %2$.2f MiB/წმ · დარჩა ~%3$d წმ</string>
 </resources>

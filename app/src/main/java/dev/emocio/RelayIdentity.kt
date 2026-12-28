@@ -24,5 +24,9 @@ internal object RelayIdentity {
     }
 
     fun address(id: String, hosted: Boolean = false) =
-        if (hosted) "https://emocio.example.invalid/d/$id" else "https://127.0.0.1:19444/d/$id"
+        when {
+            !hosted -> "https://127.0.0.1:19444/d/$id"
+            BuildConfig.PRODUCTION_RELAY -> "https://app.emocio.dev/d/$id"
+            else -> "https://emocio.example.invalid/d/$id"
+        }
 }

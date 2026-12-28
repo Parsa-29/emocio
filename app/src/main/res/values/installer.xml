@@ -11,4 +11,5 @@
     <string name="installer_catalog">Emocio could not validate the Linux release. Check the installer source before retrying.</string>
     <string name="installer_space">Free up storage for the Linux download and installation, then try again.</string>
     <string name="installer_storage">The existing Linux disk is missing. Restore it from a backup before starting.</string>
+    <string name="installer_rate">File %1$d%% · %2$.2f MiB/s · ~%3$d s left</string>
 </resources>

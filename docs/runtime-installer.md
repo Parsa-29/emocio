@@ -61,6 +61,9 @@ There is no automatic migration between incompatible disk layouts.
 
 ## Release configuration
 
+For the integrated runtime origin, APK signing checks and invitation-based relay,
+follow the [release candidate guide](release-candidate.md).
+
 The default release includes the guest. To build the smaller release,
 supply the production HTTPS base ending in a slash and the pinned public
 key as described in the feed guide.

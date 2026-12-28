@@ -17,9 +17,10 @@ const routes=[
 ];
 
 // Run separately from the untrusted relay, with an independent TLS identity.
-export function createSealedUI({cert,key,hosted=false}) {
-  const host=hosted?'emocio.example.invalid':'127.0.0.1:19444';
-  const relay=hosted?'https://emocio-relay.example.invalid':'https://127.0.0.1:19443';
+export function createSealedUI({cert,key,hosted=false,production=false}) {
+  if (production && !hosted) throw Error('Production UI requires a trusted proxy');
+  const host=production?'app.emocio.dev':hosted?'emocio.example.invalid':'127.0.0.1:19444';
+  const relay=production?'https://relay.emocio.dev':hosted?'https://emocio-relay.example.invalid':'https://127.0.0.1:19443';
   const files=new Map();
   for (const [path,file,type] of routes) {
     files.set(path,{type,data:readFileSync(new URL(file,import.meta.url))});

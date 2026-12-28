@@ -14,7 +14,7 @@ import java.security.spec.ECGenParameterSpec
 /** Device registration is separate from each browser session's ticket and encryption key. */
 internal class HostedRelay(private val key: PrivateKey) {
     companion object {
-        const val HOST = "emocio-relay.example.invalid"
+        val HOST = if (BuildConfig.PRODUCTION_RELAY) "relay.emocio.dev" else "emocio-relay.example.invalid"
         private const val STORE = "AndroidKeyStore"
         private const val ALIAS = "emocio-relay-v1"
 
@@ -50,9 +50,10 @@ internal class HostedRelay(private val key: PrivateKey) {
         }
     }
 
-    fun sign(id: String, challenge: String, digest: ByteArray): String {
+    fun sign(id: String, challenge: String, digest: ByteArray, host: String = HOST): String {
+        require(host == HOST || host == "relay.emocio.dev")
         require(SealedCrypto.canonical(id, 16) && SealedCrypto.canonical(challenge, 32) && digest.size == 32)
-        val message = "Emocio/open/v1\n$HOST\n$id\n$challenge\n${SealedCrypto.encode(digest)}"
+        val message = "Emocio/open/v1\n$host\n$id\n$challenge\n${SealedCrypto.encode(digest)}"
         val signer = Signature.getInstance("SHA256withECDSA")
         signer.initSign(key)
         signer.update(message.toByteArray())
