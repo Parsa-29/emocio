@@ -6,7 +6,7 @@ Use the existing isolated runtime-installer checkout. Keep the installed package
 - [x] Use the landing project's Emocio wordmark, Inter and licensed vector marks. Define EmocioStyle, theme.xml and launcher artwork. Render the layered server motif with a native View.
 - [x] Rework MainActivity, home resources and runtime controls. Keep one high-contrast action, real lifecycle state, expander rows for each agent and a tools section. Cover failure and progress states.
 - [x] Align ProjectsActivity, TerminalActivity and Studio controls with the same palette.
-- [x] Run offline builds, lint, Kotlin and JS tests, Android tests and visual checks in English and Georgian on AgentCheck_API_36. Verify user data is preserved. Keep all changes local.
+- [x] Run offline builds, lint, Kotlin and JS tests, Android tests and visual checks in English and Georgian on the dedicated API 36 emulator. Verify user data is preserved. Keep all changes local.
 
 ## Verification notes
 

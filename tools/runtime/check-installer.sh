@@ -6,7 +6,7 @@ serial=${ANDROID_SERIAL:-emulator-5580}
 case "$serial" in emulator-[0-9]*) ;; *) exit 2 ;; esac
 device() { adb -s "$serial" "$@"; }
 avd=$(device emu avd name | tr -d '\r' | head -1)
-case "$avd" in AgentCheck_API_36|Emocio_API_36) ;; *) exit 2 ;; esac
+case "$avd" in Emocio_API_36) ;; *) exit 2 ;; esac
 test "$(device shell getprop ro.kernel.qemu | tr -d '\r')" = 1
 test "$(device shell getprop sys.boot_completed | tr -d '\r')" = 1
 test -s build/runtime-feed/public.txt
