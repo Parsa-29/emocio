@@ -62,6 +62,19 @@ function open() {
   };
 }
 
+test('terminal and page share a black canvas with an orange cursor and distinct ANSI colors', () => {
+  const { theme } = open().term.options;
+  assert.equal(theme.background, '#000000');
+  assert.match(fs.readFileSync(asset('index.html'), 'utf8'), /background:\s*#000000;/);
+  assert.equal(theme.foreground, '#fafafa');
+  assert.equal(theme.cursor, '#ff820c');
+  assert.equal(theme.cursorAccent, theme.background);
+  assert.deepEqual(
+    [theme.black, theme.red, theme.green, theme.yellow, theme.blue, theme.magenta, theme.cyan, theme.white],
+    ['#26374b', '#ff887e', '#65f3ca', '#f2cf83', '#7bb8ff', '#d4a5ff', '#79deef', '#e6eef6']
+  );
+});
+
 test('split UTF-8 survives, replay is silent, live cursor report is delivered', async () => {
   const { term, send, flush, messages } = open();
   const bytes = Buffer.from('ტ');

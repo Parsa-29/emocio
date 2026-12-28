@@ -69,7 +69,9 @@ class TrustedDevicesAndroidTest {
         try {
             val manage = activity.getString(R.string.trusted_devices)
             val revoke = activity.getString(R.string.trust_revoke_device, id)
-            await { button(activity.window.decorView, activity.getString(R.string.shell_start)) != null }
+            val start = if (BuildConfig.RUNTIME_BASE.isNotEmpty() && !LocalRuntime.installed(context))
+                R.string.installer_setup else R.string.shell_start
+            await { button(activity.window.decorView, activity.getString(start)) != null }
             if (!context.resources.getBoolean(R.bool.sealed_lab)) {
                 inst.runOnMainSync { assertNull(button(activity.window.decorView, manage)) }
                 return@isolated

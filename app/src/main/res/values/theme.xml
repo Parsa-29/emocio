@@ -1,11 +1,17 @@
 <resources>
     <style name="Theme.Emocio" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:fontFamily">sans</item>
-        <item name="android:windowBackground">#0B1018</item>
-        <item name="android:colorAccent">#65F3CA</item>
-        <item name="android:statusBarColor">#0B1018</item>
-        <item name="android:navigationBarColor">#0B1018</item>
+        <item name="android:fontFamily">@font/inter</item>
+        <item name="android:alertDialogTheme">@style/EmocioDialog</item>
+        <item name="android:windowBackground">#000000</item>
+        <item name="android:colorAccent">#FF820C</item>
+        <item name="android:statusBarColor">#000000</item>
+        <item name="android:navigationBarColor">#000000</item>
     </style>
-    <color name="launcher_background">#0B1018</color>
+    <style name="EmocioDialog" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#FF943D</item>
+        <item name="android:colorBackground">#141415</item>
+        <item name="android:fontFamily">@font/inter</item>
+    </style>
+    <color name="launcher_background">#000000</color>
     <string name="app_name" translatable="false">Emocio</string>
 </resources>

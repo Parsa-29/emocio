@@ -27,4 +27,8 @@
     <string name="studio_worktree">New Git worktree</string>
     <string name="studio_pair">Start Codex and show pairing code</string>
     <string name="studio_unpair">Stop Codex background server</string>
+    <string name="studio_projects">Projects</string>
+    <string name="studio_files">Git and files</string>
+    <string name="studio_system">Linux and tools</string>
+    <string name="studio_back">Back</string>
 </resources>

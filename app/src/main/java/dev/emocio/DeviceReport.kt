@@ -19,7 +19,8 @@ data class DeviceReport(
     val ram: Long?, val free: Long?, val lab: LinuxLabReport?,
     val target: RuntimeTarget, val available: Long?, val cores: Int, val limits: GuestLimits?,
     val charging: Boolean?, val batteryTenths: Int?, val thermal: Int?, val notifications: Boolean,
-    val terminalStorage: StoragePlan?, val projectStorage: StoragePlan?
+    val terminalStorage: StoragePlan?, val projectStorage: StoragePlan?,
+    val storageTotal: Long? = null
 ) {
     companion object {
         private fun memory(context: Context) = ActivityManager.MemoryInfo().also {
@@ -40,15 +41,17 @@ data class DeviceReport(
                 Build.SUPPORTED_ABIS.firstOrNull(), Os.sysconf(OsConstants._SC_PAGESIZE),
                 listOf("liblaunch.so", "libloader.so", "libqemu.so", "libandroidhost.so").all {
                     File(native, it).isFile
-                })
+                }, BuildConfig.PRODUCTION_RUNTIME)
         }
 
         // Called on the worker before offering Linux. Check the complete packaged file list.
         fun payloadPresent(context: Context): Boolean = runCatching {
             val native = File(context.applicationInfo.nativeLibraryDir)
             val names = context.assets.list("runtime").orEmpty().toSet()
-            names.containsAll(listOf("manifest.txt", "terminal.txt", "libraries.txt", "Image.acimg",
-                "initrd.acimg", "linux.ext4.acimg", "terminal.ext4.acimg", "workspace.ext4.acimg")) &&
+            names.containsAll(listOf("manifest.txt", "terminal.txt", "libraries.txt")) &&
+                (if (BuildConfig.RUNTIME_BASE.isNotEmpty()) BuildConfig.RUNTIME_KEY.isNotEmpty()
+                 else names.containsAll(listOf("Image.acimg", "initrd.acimg", "linux.ext4.acimg",
+                     "terminal.ext4.acimg", "workspace.ext4.acimg"))) &&
                 context.assets.open("runtime/libraries.txt").bufferedReader().useLines { lines ->
                     lines.all { File(native, it.substringAfter(' ')).isFile }
                 }
@@ -56,7 +59,8 @@ data class DeviceReport(
 
         fun read(context: Context): DeviceReport {
             val info = memory(context)
-            val free = runCatching { StatFs(context.filesDir.path).availableBytes }.getOrNull()
+            val storage = runCatching { StatFs(context.filesDir.path) }.getOrNull()
+            val free = storage?.availableBytes
             val device = target(context)
             val target = device.copy(payload = device.payload && payloadPresent(context))
             val cores = Runtime.getRuntime().availableProcessors()
@@ -82,7 +86,7 @@ data class DeviceReport(
                 target, info.availMem.takeIf { it > 0 }, cores, limits(context),
                 charging, temperature, thermal,
                 context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true,
-                estimate("terminal.txt"), estimate("manifest.txt"))
+                estimate("terminal.txt"), estimate("manifest.txt"), storage?.totalBytes)
         }
     }
 }

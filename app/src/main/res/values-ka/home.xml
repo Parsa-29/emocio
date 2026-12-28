@@ -1,0 +1,24 @@
+<resources>
+    <string name="home_title">აგენტების სერვერი</string>
+    <string name="home_ready">მზადაა გასაშვებად</string>
+    <string name="home_setup">გამართე Linux ამ მოწყობილობაზე</string>
+    <string name="home_accounts">აგენტებში შესვლის პარამეტრები</string>
+    <string name="home_tools">ხელსაწყოები</string>
+    <string name="home_menu">მთავარზე დაბრუნება</string>
+    <string name="home_expanded">გაშლილია</string>
+    <string name="home_collapsed">დაკეცილია</string>
+    <string name="home_settings">პარამეტრები</string>
+    <string name="home_language">ენა</string>
+    <string name="home_manage">სერვერის მართვა</string>
+    <string name="home_connections">კავშირები</string>
+    <string name="home_storage">თავისუფალი ადგილი</string>
+    <string name="home_memory">ხელმისაწვდომი RAM</string>
+    <string name="home_guide">გზამკვლევი</string>
+    <string name="home_manage_note">უკან დაბრუნებისას Linux აგრძელებს მუშაობას. გაჩერებისას ფაილები შენარჩუნდება და Codex-ის სესია დასრულდება.</string>
+    <string name="home_active_note">შესვლის პარამეტრების შესაცვლელად ან GitHub-ის გარემოზე გადასასვლელად გააჩერე Linux.</string>
+    <string name="home_access">დისტანციური წვდომა ჩართულია. ლოკალური ტერმინალის გახსნამდე მართვის გვერდზე გათიშე კავშირი.</string>
+    <string name="home_guide_ready">Linux მუშაობს\n\nტერმინალი მზადაა. მთავარ გვერდზე დაბრუნებისას Linux მუშაობას გააგრძელებს.</string>
+    <string name="home_guide_busy">დაელოდე Linux-ის გაშვებას ან გააჩერე მიმდინარე სესია ტერმინალის გახსნამდე.</string>
+    <string name="home_guide_installed">Linux დაყენებულია\n\nგაუშვი ტერმინალი შენს დისკზე სამუშაოდ. შესვლის დასამახსოვრებლად გაშვებამდე მთავარ გვერდზე აირჩიე აგენტი.</string>
+    <string name="home_existing_disk">Linux დაყენებულია. მოწყობილობაზე თავისუფალია %1$s.</string>
+</resources>

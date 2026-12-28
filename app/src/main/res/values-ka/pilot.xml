@@ -6,11 +6,11 @@
     <string name="studio_compatibility">მიღებული Skills და MCP-ის შემოწმება</string>
     <string name="studio_overview">Linux-ის რესურსები</string>
     <string name="studio_health">აგენტების მონიტორინგი</string>
-    <string name="setup_guide">პირველი აგენტის გამართვა</string>
+    <string name="setup_guide">პირველი აგენტის გზამკვლევი</string>
     <string name="setup_previous">უკან</string>
     <string name="setup_next">შემდეგი</string>
     <string name="setup_position">ნაბიჯი %1$d / 3</string>
     <string name="setup_linux">მოამზადე Linux\n\nთავისუფალია %1$s · საჭიროა %2$s. პროექტები აქვე ინახება. შესვლის დასამახსოვრებლად დახურე ეს ფანჯარა და Linux-ის გაშვებამდე ჩართე დამახსოვრება არჩეული აგენტისთვის.</string>
-    <string name="setup_project">აირჩიე პროექტი\n\nგახსენი ტერმინალი → სტუდია. დაიწყე starter-ით ან მიიღე გადამოწმებული ფაილები. პროექტის ფაილების შემოწმება კოდს არ გაუშვებს.</string>
-    <string name="setup_agent">დააკავშირე აგენტი\n\nსტუდიაში აირჩიე Claude Code ან Codex. საჭიროების შემთხვევაში დააყენე Claude და შედი ანგარიშში. პირველად დააწყვილე Codex. ავტომატური აღდგენა პროცესს ავარიის შემდეგ ორჯერ გაუშვებს. გასაჩერებლად დააჭირე Ctrl+C.</string>
+    <string name="setup_project">აირჩიე პროექტი\n\nტერმინალში გახსენი სტუდია → პროექტები. საცდელად აირჩიე starter. კოდის გაშვების გარეშე შესამოწმებლად გახსენი Git და ფაილები → პროექტის ფაილების შემოწმება.</string>
+    <string name="setup_agent">აირჩიე აგენტი\n\nსტუდიაში გახსენი Claude Code ან Codex. საჭიროებისას დააყენე Claude Code და შედი ანგარიშში. აირჩიე აქტიურ პროექტში გაშვება და გაგზავნამდე შეამოწმე ბრძანება.</string>
 </resources>

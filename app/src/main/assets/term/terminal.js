@@ -11,8 +11,8 @@ window.addEventListener('message', event => {
     cursorBlink: true, scrollback: 3000, logLevel: 'off',
     linkHandler: { activate() {} },
     theme: {
-      background: '#0b1018', foreground: '#f1f7fc', cursor: '#65f3ca',
-      cursorAccent: '#0b1018', selectionBackground: '#32465a',
+      background: '#000000', foreground: '#fafafa', cursor: '#ff820c',
+      cursorAccent: '#000000', selectionBackground: '#414143',
       black: '#26374b', red: '#ff887e', green: '#65f3ca', yellow: '#f2cf83',
       blue: '#7bb8ff', magenta: '#d4a5ff', cyan: '#79deef', white: '#e6eef6',
     },

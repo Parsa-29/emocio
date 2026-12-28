@@ -1,0 +1,14 @@
+<resources>
+    <string name="installer_setup">Set up my server</string>
+    <string name="installer_update">Update Linux &amp; start</string>
+    <string name="installer_intro">Download Linux with Git, Python and Codex, then start your terminal. Your projects stay on this device.</string>
+    <string name="installer_disk">Your projects and installed packages stay on the Linux disk between sessions.</string>
+    <string name="installer_checks">GitHub workspace · Docker &amp; Codex</string>
+    <string name="installer_fetch">Downloading this file · %1$d%%</string>
+    <string name="installer_verify">Verifying Linux · %1$d%%</string>
+    <string name="installer_download">Download interrupted. Check your connection and try again.</string>
+    <string name="installer_integrity">A Linux file failed verification. Retry to get a verified copy.</string>
+    <string name="installer_catalog">Emocio could not validate the Linux release. Check the installer source before retrying.</string>
+    <string name="installer_space">Free up storage for the Linux download and installation, then try again.</string>
+    <string name="installer_storage">The existing Linux disk is missing. Restore it from a backup before starting.</string>
+</resources>

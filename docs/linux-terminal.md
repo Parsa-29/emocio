@@ -1,6 +1,8 @@
 # Linux terminal on Emocio_API_36
 
-The debug app has two mutually exclusive modes. **Start Linux** keeps the existing Codex, Docker and GitHub workflow. **Start Linux terminal** selects an interactive Alpine ARM64 guest. Stop one mode before starting the other. Saving pending proposals before Stop is essential. The terminal has its own Git installation and does not mount the Codex workspace, Docker socket or credentials.
+The debug app has two mutually exclusive modes. **GitHub workspace · Docker & Codex** keeps the existing Codex, Docker and GitHub workflow. **Start Linux terminal** selects an interactive Alpine ARM64 guest. Stop one mode before starting the other. Saving pending proposals before Stop is essential. The terminal has its own Git installation and does not mount the Codex workspace, Docker socket or credentials.
+
+Use **Back** in the terminal to return to **Server controls**, then **Back to home**. Linux continues running. Tap the storage and memory panel for the device report. Only **Stop** requests a shutdown from these controls.
 
 In the emulator lab, [Always-on](sealed-relay.md#always-on) starts only the terminal after the first unlock following a reboot. A network interruption keeps the current shell. A reboot ends its processes. An unclean shutdown can require a fresh Claude login because the previous checkpoint must be clean. No task is submitted at startup.
 

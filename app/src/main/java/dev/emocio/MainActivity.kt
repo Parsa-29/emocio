@@ -41,15 +41,15 @@ import kotlin.math.roundToInt
 private const val PREFS = "ui"
 private const val LOCALE = "locale"
 private const val NOTIFICATION_REQUEST = 1
-private val MINT = Color.rgb(101, 243, 202)
-private val INK = Color.rgb(10, 25, 29)
-private val WHITE = Color.rgb(241, 247, 252)
-private val GRAY = Color.rgb(161, 177, 195)
-private val EDGE = Color.rgb(41, 55, 70)
-private val CARD = Color.rgb(18, 28, 40)
+private val ACCENT = EmocioStyle.accent
+private val INK = EmocioStyle.ink
+private val WHITE = EmocioStyle.white
+private val GRAY = EmocioStyle.muted
+private val EDGE = EmocioStyle.edge
+private val CARD = EmocioStyle.surface
 private val ALERT = Color.rgb(255, 183, 143)
 
-private enum class Screen { INTRO, REPORT, SAMPLE }
+private enum class Screen { INTRO, MANAGE, REPORT, SAMPLE }
 private enum class Action { READ, PREPARE, PATCH }
 
 // Serialize check-and-write operations even while the activity is being recreated.
@@ -64,6 +64,10 @@ class MainActivity : Activity() {
     private var freeStorage: TextView? = null
     private var readings: LinearLayout? = null
     private var localAvailable = false
+    private val runtimeInstaller = BuildConfig.RUNTIME_BASE.isNotEmpty()
+    private var openWhenReady = false
+    private var reportOrigin = Screen.INTRO
+    private var overlay: AlertDialog? = null
     private var installed = false
     private var lastPhase: LocalPhase? = null
     private var localCard: RuntimeCard? = null
@@ -120,6 +124,8 @@ class MainActivity : Activity() {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, ::goBack)
         }
+        if (savedInstanceState?.getBoolean("reportFromControls") == true) reportOrigin = Screen.MANAGE
+        openWhenReady = savedInstanceState?.getBoolean("openWhenReady") == true
         val last = savedInstanceState?.getString("screen")
         load(last?.let { Screen.valueOf(it) })
     }
@@ -128,17 +134,20 @@ class MainActivity : Activity() {
         super.onStart()
         LocalRuntime.observe(::showRuntime)
         showRuntime(LocalRuntime.state)
+        if (localAvailable) refreshStorage()
     }
 
     override fun onStop() {
+        overlay?.dismiss()
         trustDialog?.dismiss()
         claudeDialog?.dismiss()
         remoteDialog?.dismiss()
+        if (!isChangingConfigurations) openWhenReady = false
         LocalRuntime.detach(::showRuntime)
         super.onStop()
     }
 
-    private fun showRuntime(state: LocalState) {
+    internal fun showRuntime(state: LocalState) {
         if (state.serviceActive) claudeDialog?.dismiss()
         if (state.phase != LocalPhase.READY || !state.terminal || state.webEnabled || state.alwaysOn) remoteDialog?.dismiss()
         refreshAlwaysButton()
@@ -157,29 +166,35 @@ class MainActivity : Activity() {
             else -> false
         }
         if (scroll.keepScreenOn != keepOn) scroll.keepScreenOn = keepOn
-        if (state.phase == LocalPhase.BOOTING || state.phase == LocalPhase.READY) installed = true
-        if (localAvailable && state.phase.refreshStorageAfter(lastPhase)) {
-            // A stop can race with installing the marker just before boot.
-            if (screen != Screen.INTRO || !installed) refreshStorage()
+        if ((!runtimeInstaller && state.phase == LocalPhase.BOOTING) || state.phase == LocalPhase.READY) installed = true
+        if (localAvailable && state.phase.refreshStorageAfter(lastPhase)) refreshStorage()
+        if (screen == Screen.MANAGE && state.phase == LocalPhase.STOPPED && localAvailable) {
+            screen = Screen.INTRO
+            render()
         }
         lastPhase = state.phase
         localCard?.show(state)
+        if (openWhenReady && (state.phase == LocalPhase.READY || !state.serviceActive)) {
+            openWhenReady = false
+            if (state.phase == LocalPhase.READY && state.terminal && !state.webEnabled &&
+                !state.alwaysOn && !isFinishing && !isDestroyed) {
+                startActivity(Intent(this, TerminalActivity::class.java))
+            }
+        }
     }
 
     // Recheck the space used by the guest without rebuilding the screen or interrupting Stop.
     private fun refreshStorage() {
         val app = applicationContext
-        val readReport = screen != Screen.INTRO
         worker.execute {
-            val snapshot = if (readReport) DeviceReport.read(app) else null
+            val snapshot = DeviceReport.read(app)
             val hasMarker = LocalRuntime.installed(app)
             runOnUiThread {
                 if (isDestroyed || isFinishing) return@runOnUiThread
-                if (snapshot != null) {
-                    report = snapshot
-                    freeStorage?.text = capacity(snapshot.free)
-                    readings?.apply { removeAllViews(); diagnostics() }
-                }
+                report = snapshot
+                freeStorage?.text = capacity(snapshot.free)
+                localCard?.refreshMetrics()
+                readings?.apply { removeAllViews(); diagnostics() }
                 if (!installed && hasMarker) {
                     installed = true
                     localCard?.show(LocalRuntime.state)
@@ -188,25 +203,44 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun track(dialog: AlertDialog): AlertDialog {
+        overlay?.dismiss()
+        overlay = dialog
+        dialog.setOnDismissListener { if (overlay === dialog) overlay = null }
+        return dialog
+    }
+
     internal fun setupGuide(): AlertDialog {
         val context = this
         val steps = listOf(R.string.setup_linux, R.string.setup_project, R.string.setup_agent)
-        val ready = LocalRuntime.state.let { it.phase == LocalPhase.READY && it.terminal }
-        var index = if (ready) 1 else 0
-        val box = AlertDialog.Builder(context).setTitle(R.string.setup_guide)
+        fun ready() = LocalRuntime.state.let {
+            it.phase == LocalPhase.READY && it.terminal && !it.webEnabled && !it.alwaysOn
+        }
+        var index = 0
+        var action = R.string.setup_next
+        val box = AlertDialog.Builder(context).setTitle(R.string.home_guide)
             .setMessage("").setNegativeButton(android.R.string.cancel, null)
             .setNeutralButton(R.string.setup_previous, null)
             .setPositiveButton(R.string.setup_next, null).show()
         fun page() {
-            val copy = if (index == 0) getString(steps[index], capacity(report.free),
-                capacity(report.terminalStorage?.needed)) else getString(steps[index])
+            val copy = when {
+                index > 0 -> getString(steps[index])
+                ready() -> getString(R.string.home_guide_ready)
+                LocalRuntime.state.serviceActive -> getString(R.string.home_guide_busy)
+                installed -> getString(R.string.home_guide_installed)
+                else -> getString(steps[index], capacity(report.free), capacity(report.terminalStorage?.needed))
+            }
             box.setMessage(getString(R.string.setup_position, index + 1) + "\n\n" + copy)
             box.getButton(AlertDialog.BUTTON_NEUTRAL).visibility = if (index == 0) View.GONE else View.VISIBLE
-            box.getButton(AlertDialog.BUTTON_POSITIVE).setText(when {
+            box.getButton(AlertDialog.BUTTON_NEGATIVE).visibility = if (index == 0) View.VISIBLE else View.GONE
+            action = when {
                 index < steps.lastIndex -> R.string.setup_next
-                ready -> R.string.shell_open
+                ready() -> R.string.shell_open
+                LocalRuntime.state.serviceActive -> android.R.string.ok
+                runtimeInstaller && !installed -> R.string.installer_setup
                 else -> R.string.shell_start
-            })
+            }
+            box.getButton(AlertDialog.BUTTON_POSITIVE).setText(action)
         }
         box.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { if (index > 0) index--; page() }
         box.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
@@ -214,23 +248,53 @@ class MainActivity : Activity() {
                 index++
                 page()
             } else {
-                box.dismiss()
-                val state = LocalRuntime.state
-                if (ready && state.phase == LocalPhase.READY && state.terminal && !state.webEnabled && !state.alwaysOn)
-                    startActivity(Intent(context, TerminalActivity::class.java))
-                else if (!ready && !state.serviceActive) startMode(true)
+                when {
+                    action == android.R.string.ok -> box.dismiss()
+                    ready() && action == R.string.shell_open -> {
+                        box.dismiss()
+                        openTerminal()
+                    }
+                    !LocalRuntime.state.serviceActive && action != R.string.shell_open -> {
+                        box.dismiss()
+                        startMode(true)
+                    }
+                    else -> page()
+                }
             }
         }
         page()
-        return box
+        return track(box)
+    }
+
+    private fun manage() {
+        screen = Screen.MANAGE
+        render()
+    }
+
+    private fun openTerminal() {
+        val state = LocalRuntime.state
+        if (state.phase != LocalPhase.READY || !state.terminal || state.webEnabled || state.alwaysOn) return
+        if (screen == Screen.REPORT) goBack()
+        startActivity(Intent(this, TerminalActivity::class.java))
+    }
+
+    private fun deviceReport() {
+        if (busy) return
+        openWhenReady = false
+        reportOrigin = screen
+        load(Screen.REPORT)
     }
 
     private fun startLinux() = startMode(false)
 
-    private fun startMode(terminal: Boolean) {
+    private fun startMode(terminal: Boolean, update: Boolean = false) {
         if (changingClaude || LocalRuntime.state.serviceActive) return
-        LocalRuntime.start(applicationContext, terminal)
-        requestNotification()
+        if (screen == Screen.REPORT) goBack()
+        scroll.scrollTo(0, 0)
+        if (terminal && screen != Screen.MANAGE) manage()
+        openWhenReady = terminal
+        LocalRuntime.start(applicationContext, terminal = terminal, update = update)
+        if (!BuildConfig.INSTALLER_LAB) requestNotification()
     }
 
     private fun requestNotification() {
@@ -243,7 +307,9 @@ class MainActivity : Activity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("openWhenReady", openWhenReady)
         outState.putString("screen", screen.name)
+        outState.putBoolean("reportFromControls", reportOrigin == Screen.MANAGE)
         super.onSaveInstanceState(outState)
     }
 
@@ -284,9 +350,11 @@ class MainActivity : Activity() {
                 screen = when {
                     error != null -> Screen.REPORT
                     target == Screen.SAMPLE && stage == Stage.EMPTY -> Screen.REPORT
+                    target == Screen.MANAGE && (!available || !LocalRuntime.state.serviceActive) -> Screen.INTRO
                     target != null -> target
+                    localAvailable && LocalRuntime.state.let { it.terminal && it.serviceActive } -> Screen.MANAGE
+                    localAvailable -> Screen.INTRO
                     BuildConfig.PHONE_PILOT -> Screen.REPORT
-                    localAvailable && LocalRuntime.state.phase != LocalPhase.IDLE -> Screen.INTRO
                     stage == Stage.PREPARED -> Screen.SAMPLE
                     stage == Stage.APPLIED -> Screen.REPORT
                     else -> Screen.INTRO
@@ -309,7 +377,7 @@ class MainActivity : Activity() {
             orientation = if (horizontal) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
             if (card) {
-                background = shape(CARD, 20, EDGE)
+                background = shape(CARD, 14, EDGE)
                 setPadding(18.dp, 17.dp, 18.dp, 17.dp)
             }
         }
@@ -325,7 +393,9 @@ class MainActivity : Activity() {
             textSize = sp.toFloat()
             setTextColor(color)
             includeFontPadding = false
-            typeface = Typeface.create(if (mono) "monospace" else "sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
+            typeface = if (mono) Typeface.create("monospace", if (bold) Typeface.BOLD else Typeface.NORMAL)
+                else EmocioStyle.font(context, if (bold) 650 else 450)
+            if (!mono && bold) letterSpacing = -.025f
             if (center) gravity = Gravity.CENTER
             setLineSpacing(3.dp.toFloat(), 1f)
         }
@@ -341,11 +411,13 @@ class MainActivity : Activity() {
             minWidth = 48.dp
             minHeight = if (compact) 48.dp else 54.dp
             setText(id)
-            setTextColor(if (primary) INK else MINT)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            setPadding(12.dp, 10.dp, 12.dp, 10.dp)
-            background = RippleDrawable(ColorStateList.valueOf(0x28329988),
-                shape(if (primary) MINT else Color.TRANSPARENT, 15), null)
+            setTextColor(if (primary) INK else WHITE)
+            typeface = EmocioStyle.font(context, if (primary) 620 else 500)
+            letterSpacing = -.012f
+            stateListAnimator = null
+            setPadding(14.dp, 10.dp, 14.dp, 10.dp)
+            background = RippleDrawable(ColorStateList.valueOf(0x33ff820c),
+                if (primary) shape(WHITE, 11) else shape(CARD, 11, EDGE), null)
             setOnClickListener { if (!busy) click() }
         }
         addView(b, LayoutParams(if (compact) WRAP_CONTENT else MATCH_PARENT, WRAP_CONTENT).apply { topMargin = top.dp })
@@ -354,20 +426,55 @@ class MainActivity : Activity() {
 
     private fun LinearLayout.brand() {
         val row = block(horizontal = true)
-        row.addView(ImageView(this@MainActivity).apply {
-            setImageResource(R.drawable.mark)
-            scaleX = 2.15f
-            scaleY = 2.15f
-        }, LayoutParams(32.dp, 32.dp).apply { marginEnd = 10.dp })
-        row.label(getString(R.string.app_name), 20, bold = true, weight = 1f)
-        row.action(R.string.language, primary = false, compact = true) {
-            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(LOCALE, if (ka) "en" else "ka").apply()
-            recreate()
+        if (screen == Screen.MANAGE || (screen == Screen.REPORT && localAvailable)) {
+            val back = if (screen == Screen.REPORT && reportOrigin == Screen.MANAGE)
+                R.string.setup_previous else R.string.home_menu
+            row.action(back, primary = false, compact = true, click = ::goBack).apply {
+                setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.home_return, 0, 0, 0)
+                compoundDrawablePadding = 9.dp
+                setPadding(2.dp, 6.dp, 6.dp, 6.dp)
+                textSize = 15f
+                background = RippleDrawable(ColorStateList.valueOf(0x33ff820c), shape(INK, 10), null)
+                layoutParams = LayoutParams(0, WRAP_CONTENT, 1f)
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            }
+        } else {
+            row.addView(ImageView(this@MainActivity).apply {
+                setImageResource(R.drawable.emocio_wordmark)
+                contentDescription = getString(R.string.app_name)
+            }, LayoutParams(137.dp, 46.dp).apply { marginStart = (-16).dp })
+            row.addView(View(context), LayoutParams(0, 1, 1f))
         }
+        row.addView(android.widget.ImageButton(context).apply {
+            setImageResource(R.drawable.home_settings)
+            contentDescription = getString(R.string.home_settings)
+            background = RippleDrawable(ColorStateList.valueOf(0x33ff820c), shape(CARD, 24, EDGE), null)
+            setOnClickListener { if (!busy) languageSettings() }
+        }, LayoutParams(48.dp, 48.dp))
     }
 
-    private fun LinearLayout.art(height: Int) {
-        addView(StackArt(this@MainActivity), LayoutParams(MATCH_PARENT, height.dp))
+    private fun languageSettings() {
+        val languages = arrayOf(getString(R.string.language_ka), getString(R.string.language_en))
+        val dialog = AlertDialog.Builder(this).setTitle(R.string.home_language)
+            .setSingleChoiceItems(languages, if (ka) 0 else 1) { box, choice ->
+                box.dismiss()
+                if ((choice == 0) != ka) {
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                        .putString(LOCALE, if (choice == 0) "ka" else "en").apply()
+                    recreate()
+                }
+            }.setNegativeButton(android.R.string.cancel, null).show()
+        track(dialog)
+    }
+
+    private fun LinearLayout.guideLink() {
+        action(R.string.setup_guide, 2, primary = false, compact = true) { setupGuide() }.apply {
+            setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.home_guide, 0, 0, 0)
+            compoundDrawablePadding = 8.dp
+            setTextColor(0xffc5c5ca.toInt())
+            background = RippleDrawable(ColorStateList.valueOf(0x33ff820c), shape(INK, 8), null)
+            (layoutParams as LayoutParams).gravity = Gravity.CENTER_HORIZONTAL
+        }
     }
 
     private fun render() {
@@ -388,7 +495,7 @@ class MainActivity : Activity() {
             refreshAlwaysButton()
         }
         when (screen) {
-            Screen.INTRO -> intro()
+            Screen.INTRO, Screen.MANAGE -> intro()
             Screen.REPORT -> summary()
             Screen.SAMPLE -> sample()
         }
@@ -403,9 +510,12 @@ class MainActivity : Activity() {
 
     private fun goBack() {
         if (busy) return
+        openWhenReady = false
         screen = when (screen) {
             Screen.INTRO -> { finish(); return }
-            Screen.REPORT -> Screen.INTRO
+            Screen.MANAGE -> Screen.INTRO
+            Screen.REPORT -> if (reportOrigin == Screen.MANAGE && LocalRuntime.state.serviceActive)
+                Screen.MANAGE else Screen.INTRO
             Screen.SAMPLE -> Screen.REPORT
         }
         render()
@@ -416,17 +526,11 @@ class MainActivity : Activity() {
     }
 
     private fun intro() = with(content) {
-        val h = resources.configuration.screenHeightDp
         if (localAvailable) {
-            spacer(0.7f)
-            if (h >= 560) art((h * 0.23f).roundToInt().coerceAtMost(220) - 48)
-            localCard = RuntimeCard(block(14, card = true))
-            action(R.string.start, 8, primary = false) { load(Screen.REPORT) }
-            spacer(1f)
+            localCard = RuntimeCard(block())
             return@with
         }
         spacer(0.7f)
-        art((h * 0.34f).roundToInt().coerceIn(148, 294))
         label(getString(R.string.title), if (ka) 27 else 33, top = 9, bold = true, center = true)
         label(getString(R.string.intro), 16, GRAY, top = 16, center = true)
         spacer(1f)
@@ -449,9 +553,11 @@ class MainActivity : Activity() {
             label(getString(R.string.device_title), if (ka) 22 else 26, bold = true, weight = 1f)
             action(R.string.again, primary = false, compact = true) { load(Screen.REPORT) }
         }
-        if (localAvailable) localCard = RuntimeCard(block(14, card = true))
+        if (localAvailable) {
+            guideLink()
+        }
         val details = block(18, card = true)
-        details.label(getString(if (report.virtual) R.string.virtual else R.string.device), 14, MINT, bold = true)
+        details.label(getString(if (report.virtual) R.string.virtual else R.string.device), 14, ACCENT, bold = true)
         details.block(top = 17, horizontal = true).apply {
             metric(R.string.android, getString(R.string.android_release, report.release))
             metric(R.string.arch, report.architecture ?: getString(R.string.unknown))
@@ -467,7 +573,7 @@ class MainActivity : Activity() {
         demo.label(getString(R.string.sample_title), 19, bold = true)
         val issue = error ?: if (!saved && !DeviceCheck.canRunSample(report.free)) R.string.low_space else null
         demo.label(getString(issue ?: if (saved) R.string.sample_saved else R.string.sample_sub),
-            14, if (issue != null) ALERT else if (saved) MINT else GRAY, top = 8)
+            14, if (issue != null) ALERT else if (saved) ACCENT else GRAY, top = 8)
         if (issue == null) {
             demo.action(when (stage) {
                 Stage.APPLIED -> R.string.result
@@ -515,7 +621,7 @@ class MainActivity : Activity() {
         else if (!LocalRuntime.state.serviceActive) {
             val limits = current.limits
             if (limits == null) label(getString(R.string.check_low), 14, ALERT, top = 8)
-            else label(getString(R.string.check_profile, limits.ramMiB, limits.cores), 14, MINT, top = 8)
+            else label(getString(R.string.check_profile, limits.ramMiB, limits.cores), 14, ACCENT, top = 8)
         }
         label(getString(if (current.notifications) R.string.check_notify_ok else R.string.check_notify),
             13, GRAY, top = 6)
@@ -530,7 +636,11 @@ class MainActivity : Activity() {
         val heat = current.thermal?.let { resources.getStringArray(R.array.thermal_levels).getOrNull(it) }
         label(getString(R.string.check_heat, heat ?: unknown), 14,
             if ((current.thermal ?: 0) >= 3) ALERT else GRAY, top = 4)
-        if (current.terminalStorage != null || current.projectStorage != null) {
+        if (runtimeInstaller && installed) {
+            // The packaged manifest describes a new install, not the active versioned image.
+            label(getString(R.string.check_storage), 16, bold = true, top = 18)
+            label(getString(R.string.home_existing_disk, capacity(current.free)), 14, GRAY, top = 8)
+        } else if (current.terminalStorage != null || current.projectStorage != null) {
             label(getString(R.string.check_storage), 16, bold = true, top = 18)
             fun disk(name: Int, plan: StoragePlan?) {
                 if (plan == null) return
@@ -550,17 +660,17 @@ class MainActivity : Activity() {
                 java.text.DateFormat.MEDIUM, resources.configuration.locales[0]).format(java.util.Date(benchmark.measuredAt))
             label(getString(R.string.check_result, getString(if (benchmark.virtual) R.string.virtual else R.string.device),
                 time, benchmark.bootMs, sample.ptyMs, sample.gitMs, sample.computeMs,
-                sample.memoryKiB / 1024, benchmark.limits.ramMiB, sample.cores), 14, MINT, top = 8)
+                sample.memoryKiB / 1024, benchmark.limits.ramMiB, sample.cores), 14, ACCENT, top = 8)
         }
         label(getString(R.string.check_short), 13, GRAY, top = 8)
     }
 
     private fun LinearLayout.labRow(name: Int, status: LabStatus, passed: Int = R.string.lab_passed) {
         val (result, color) = when (status) {
-            LabStatus.PASSED -> passed to MINT
+            LabStatus.PASSED -> passed to ACCENT
             LabStatus.FAILED -> R.string.lab_failed to ALERT
             LabStatus.UNTESTED -> R.string.unchecked to GRAY
-            LabStatus.SERVER -> R.string.lab_server to MINT
+            LabStatus.SERVER -> R.string.lab_server to ACCENT
             LabStatus.CLI_ONLY -> R.string.lab_cli_only to WHITE
         }
         statusRow(name, result, color)
@@ -725,6 +835,60 @@ class MainActivity : Activity() {
         return dialog
     }
 
+    private fun LinearLayout.divider(inset: Int = 0) {
+        addView(View(context).apply { setBackgroundColor(EDGE) },
+            LayoutParams(MATCH_PARENT, 1.dp).apply { marginStart = inset.dp })
+    }
+
+    private fun LinearLayout.tool(id: Int, icon: Int, grouped: Boolean = false, click: () -> Unit) {
+        action(id, primary = false, click = click).apply {
+            textSize = 15f
+            minHeight = 48.dp
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            background = RippleDrawable(ColorStateList.valueOf(0x33ff820c), shape(if (grouped) CARD else INK, 8), null)
+            setPadding(2.dp, 12.dp, 2.dp, 12.dp)
+            compoundDrawablePadding = 13.dp
+            setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, R.drawable.home_angle, 0)
+        }
+        if (!grouped) divider(35)
+    }
+
+    private fun LinearLayout.agentSettings() {
+        label(getString(R.string.home_accounts), 13, GRAY, top = 12)
+        block(10).apply {
+            background = shape(CARD, 14, EDGE)
+            agentRow(R.string.home_claude, R.drawable.agent_claude, LoginProfile.SHELL, LoginProfile.STUDIO_CLAUDE)
+            divider(56)
+            agentRow(R.string.home_codex, R.drawable.agent_openai, LoginProfile.STUDIO_CODEX)
+        }
+    }
+
+    private fun LinearLayout.agentRow(name: Int, icon: Int, vararg profiles: LoginProfile) {
+        val row = block(horizontal = true).apply {
+            setPadding(16.dp, 15.dp, 14.dp, 15.dp)
+            background = RippleDrawable(ColorStateList.valueOf(0x22ff820c), null, shape(WHITE, 14))
+            isFocusable = true
+        }
+        row.addView(ImageView(context).apply { setImageResource(icon) },
+            LayoutParams(26.dp, 26.dp).apply { marginEnd = 14.dp })
+        row.label(getString(name), 16, weight = 1f, bold = true)
+        val arrow = ImageView(context).apply { setImageResource(R.drawable.home_angle) }
+        row.addView(arrow, LayoutParams(20.dp, 20.dp))
+        val options = block().apply {
+            visibility = View.GONE
+            setPadding(12.dp, 0, 12.dp, 12.dp)
+        }
+        fun expand(open: Boolean) {
+            if (open && options.childCount == 0) profiles.forEach { LoginSetting(options, it) }
+            options.visibility = if (open) View.VISIBLE else View.GONE
+            arrow.rotation = if (open) 90f else 0f
+            val state = getString(if (open) R.string.home_expanded else R.string.home_collapsed)
+            row.contentDescription = getString(name) + ", " + state
+        }
+        expand(false)
+        row.setOnClickListener { expand(options.visibility != View.VISIBLE) }
+    }
+
     private inner class LoginSetting(body: LinearLayout, private val profile: LoginProfile) {
         private val shell = profile == LoginProfile.SHELL
         private val checking = if (shell) R.string.claude_pending else R.string.studio_login_pending
@@ -760,7 +924,7 @@ class MainActivity : Activity() {
                         ClaudeStatus.ERROR -> if (shell) R.string.claude_error else R.string.studio_login_error
                     }
                     button.text = if (shell) getString(label) else getString(label, profile.agentName)
-                    button.setTextColor(if (result == ClaudeStatus.ERROR) ALERT else MINT)
+                    button.setTextColor(if (result == ClaudeStatus.ERROR) ALERT else ACCENT)
                     button.isEnabled = true
                     if (!success) android.widget.Toast.makeText(this@MainActivity,
                         if (shell) R.string.claude_failed else R.string.studio_login_failed,
@@ -848,18 +1012,99 @@ class MainActivity : Activity() {
         private var agentBody: LinearLayout? = null
         private var wasInstalled = false
         private var percent = -1
+        private var installStep = ""
         private var installTitle = R.string.local_installing
 
+        private val disk: TextView
+        private val ram: TextView
+        private val diskBar = CapacityBar(this@MainActivity)
+        private val ramBar = CapacityBar(this@MainActivity)
+
         init {
-            card.label(getString(if (BuildConfig.PHONE_PILOT) R.string.phone_pilot else R.string.local_offline), 13, MINT, bold = true)
-            title = card.label("", if (ka) 21 else 24, top = 8, bold = true)
-            card.addView(progress, LayoutParams(MATCH_PARENT, 12.dp).apply { topMargin = 12.dp })
+            val heading = if (screen == Screen.MANAGE) R.string.home_manage else R.string.home_title
+            card.label(getString(heading), if (ka) 25 else 31, top = 19, bold = true)
+            val status = card.block(16, card = true).apply {
+                background = RippleDrawable(ColorStateList.valueOf(0x22ff820c), shape(CARD, 15, EDGE), null)
+                isFocusable = true
+                setOnClickListener { deviceReport() }
+            }
+            val row = status.block(horizontal = true)
+            row.addView(ImageView(this@MainActivity).apply {
+                background = shape(0xff321c0c.toInt(), 11)
+                setPadding(8.dp, 8.dp, 8.dp, 8.dp)
+                setImageResource(R.drawable.home_server)
+            }, LayoutParams(40.dp, 40.dp).apply { marginEnd = 12.dp })
+            val caption = row.block(weight = 1f)
+            caption.label(getString(R.string.local_title), 16, bold = true)
+            title = caption.label("", 13, GRAY, top = 4).apply { compoundDrawablePadding = 7.dp }
+            row.addView(ImageView(this@MainActivity).apply {
+                setImageResource(R.drawable.home_angle)
+                contentDescription = getString(R.string.start)
+            }, LayoutParams(20.dp, 20.dp))
+            progress.progressTintList = ColorStateList.valueOf(ACCENT)
+            status.addView(progress, LayoutParams(MATCH_PARENT, 10.dp).apply { topMargin = 8.dp })
+            val metrics = status.block(17, horizontal = true).apply { gravity = Gravity.BOTTOM }
+            fun reading(name: Int, bar: CapacityBar): TextView {
+                val group = metrics.block(weight = 1f)
+                group.label(getString(name), 12, GRAY)
+                val value = group.label("", 17, top = 4, bold = true)
+                group.addView(bar, LayoutParams(MATCH_PARENT, 8.dp).apply { topMargin = 7.dp })
+                return value
+            }
+            disk = reading(R.string.home_storage, diskBar)
+            metrics.addView(View(this@MainActivity), LayoutParams(20.dp, 1))
+            ram = reading(R.string.home_memory, ramBar)
+            refreshMetrics()
             body = card.block()
+        }
+
+        fun refreshMetrics() {
+            disk.text = capacity(report.free)
+            ram.text = capacity(report.available)
+            diskBar.bind(report.free, report.storageTotal)
+            ramBar.bind(report.available, report.ram)
+        }
+
+        private fun connections() {
+            body.label(getString(R.string.home_connections), 13, GRAY, top = 12)
+            val group = body.block(10).apply {
+                background = shape(CARD, 14, EDGE)
+                setPadding(12.dp, 3.dp, 12.dp, 3.dp)
+            }
+            fun connect(id: Int, icon: Int, click: () -> Unit) {
+                if (group.childCount > 0) group.divider(35)
+                group.tool(id, icon, grouped = true, click = click)
+            }
+            connect(R.string.web_enable, R.drawable.home_web) { LocalRuntime.startBrowser(applicationContext) }
+            if (BuildConfig.PHONE_PILOT) return
+            connect(R.string.web_sealed, R.drawable.home_relay) {
+                if (resources.getBoolean(R.bool.sealed_lab) || resources.getBoolean(R.bool.hosted_relay)) {
+                    LocalRuntime.startSealed(applicationContext)
+                } else {
+                    AlertDialog.Builder(this@MainActivity).setTitle(R.string.web_sealed)
+                        .setMessage(R.string.sealed_lab_required)
+                        .setPositiveButton(android.R.string.ok, null).show()
+                }
+            }
+            connect(R.string.web_remote, R.drawable.home_https) {
+                RemoteSetup { origin, enrollment ->
+                    LocalRuntime.startRemote(applicationContext, origin, enrollment)
+                }.show()
+            }
+            connect(R.string.web_legacy, R.drawable.home_adb) { LocalRuntime.setWebEnabled(applicationContext, true) }
+        }
+
+        private fun terminalButton() {
+            body.action(R.string.shell_open, 16, click = ::openTerminal).apply {
+                setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.home_shell, 0, R.drawable.home_forward, 0)
+                compoundDrawablePadding = 6.dp
+            }
+            body.guideLink()
         }
 
         private fun showAddress(address: String) {
             body.label(getString(R.string.web_sealed_address), 13, GRAY, top = 12)
-            body.label(address.substringBefore('#'), 15, MINT, top = 4, mono = true)
+            body.label(address.substringBefore('#'), 15, ACCENT, top = 4, mono = true)
         }
 
         private fun showSealed(address: String) {
@@ -917,9 +1162,9 @@ class MainActivity : Activity() {
                 BrowserStatus.EXPIRED -> R.string.web_expired
             }
             body.label(getString(hint), 14, WHITE, top = 10)
-            remoteOrigin?.let { body.label(it, 16, MINT, top = 6) }
+            remoteOrigin?.let { body.label(it, 16, ACCENT, top = 6) }
             if (browser == BrowserStatus.PAIR) {
-                if (!remote) body.label("http://" + TerminalHttp.HOST, 16, MINT, top = 6)
+                if (!remote) body.label("http://" + TerminalHttp.HOST, 16, ACCENT, top = 6)
                 LocalRuntime.pairingCode?.let { pin ->
                     body.label(pin, 24, WHITE, top = 4, bold = true).apply {
                         typeface = Typeface.MONOSPACE
@@ -939,12 +1184,34 @@ class MainActivity : Activity() {
             }
         }
 
+        private fun stoppedTools(offerUpdate: Boolean, offerChecks: Boolean) {
+            body.agentSettings()
+            body.label(getString(R.string.home_tools), 13, GRAY, top = 22)
+            if (offerUpdate && runtimeInstaller && installed) {
+                body.tool(R.string.installer_update, R.drawable.home_update) { startMode(true, update = true) }
+            }
+            if (offerChecks) {
+                val checks = when {
+                    runtimeInstaller -> R.string.installer_checks
+                    installed -> R.string.local_start
+                    else -> R.string.local_install
+                }
+                body.tool(checks, R.drawable.home_checks, click = ::startLinux)
+            }
+            body.tool(R.string.start, R.drawable.home_device, click = ::deviceReport)
+        }
+
         fun show(state: LocalState) {
             val installing = state.phase == LocalPhase.INSTALLING
-            if (installing && (phase != state.phase || percent != state.percent)) {
-                if (phase != state.phase) {
-                    installTitle = if (installed) R.string.local_verifying
-                        else R.string.local_installing
+            if (installing && (phase != state.phase || percent != state.percent || installStep != state.detail)) {
+                if (phase != state.phase || installStep != state.detail) {
+                    installStep = state.detail
+                    installTitle = when {
+                        runtimeInstaller && installStep == "fetch" -> R.string.installer_fetch
+                        runtimeInstaller && installStep == "verify" -> R.string.installer_verify
+                        installed -> R.string.local_verifying
+                        else -> R.string.local_installing
+                    }
                 }
                 percent = state.percent
                 progress.isIndeterminate = false
@@ -978,14 +1245,25 @@ class MainActivity : Activity() {
             val failed = phase == LocalPhase.FAILED || phase == LocalPhase.NO_SPACE
             val idle = phase == LocalPhase.IDLE || phase == LocalPhase.STOPPED
             val stopping = phase == LocalPhase.STOPPING
-            title.setTextColor(if (failed) ALERT else WHITE)
+            title.setTextColor(if (failed) ALERT else GRAY)
+            val dot = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(when {
+                    phase == LocalPhase.READY -> 0xff60df93.toInt()
+                    failed -> ALERT
+                    idle && installed -> GRAY
+                    else -> ACCENT
+                })
+                setSize(7.dp, 7.dp)
+            }
+            title.setCompoundDrawablesRelativeWithIntrinsicBounds(dot, null, null, null)
             title.accessibilityLiveRegion = if (installing) View.ACCESSIBILITY_LIVE_REGION_NONE
                 else View.ACCESSIBILITY_LIVE_REGION_POLITE
             // The live check rows convey boot progress without a continuous render loop.
             progress.visibility = if (installing) View.VISIBLE else View.GONE
 
             when (state.phase) {
-                LocalPhase.IDLE -> title.setText(R.string.local_title)
+                LocalPhase.IDLE -> title.setText(if (installed) R.string.home_ready else R.string.home_setup)
                 LocalPhase.INSTALLING -> Unit
                 LocalPhase.BOOTING -> title.setText(R.string.local_booting)
                 LocalPhase.GIT -> title.setText(R.string.local_git)
@@ -997,75 +1275,81 @@ class MainActivity : Activity() {
                 LocalPhase.FAILED -> title.setText(R.string.local_failed)
                 LocalPhase.NO_SPACE -> title.setText(R.string.local_no_space)
             }
-            if (idle || (failed && !state.terminal)) {
-                body.label(getString(R.string.shell_details), 14, GRAY, top = 12)
-                body.action(R.string.shell_start, 12) { startMode(true) }
-                body.action(R.string.setup_guide, 6, primary = false, compact = true) { setupGuide() }
-                LoginProfile.entries.forEach { LoginSetting(body, it) }
-            }
+            val shellDetails = if (runtimeInstaller) R.string.installer_disk else R.string.shell_details
             when {
                 idle -> {
-                    body.label(getString(R.string.local_summary), 15, GRAY, top = 12)
-                    if (!installed) body.label(getString(R.string.local_storage), 14, WHITE, top = 12)
-                    body.action(if (installed) R.string.local_start else R.string.local_install, 18, click = ::startLinux)
+                    val setup = runtimeInstaller && !installed
+                    if (setup) body.label(getString(R.string.installer_intro), 14, GRAY, top = 14, center = true)
+                    body.action(if (setup) R.string.installer_setup else R.string.shell_start, 22) {
+                        startMode(true)
+                    }.apply {
+                        setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.home_shell, 0, R.drawable.home_forward, 0)
+                        compoundDrawablePadding = 6.dp
+                    }
+                    body.guideLink()
+                    stoppedTools(offerUpdate = true, offerChecks = true)
                 }
                 failed -> {
                     val reason = if (phase == LocalPhase.NO_SPACE) {
                         getString(when {
+                            runtimeInstaller -> R.string.installer_space
                             state.terminal -> R.string.shell_storage
                             installed -> R.string.local_reclaim
                             else -> R.string.local_storage
                         })
-                    } else if (state.detail == "memory") getString(R.string.check_low)
+                    } else if (runtimeInstaller && state.detail == "download") getString(R.string.installer_download)
+                    else if (runtimeInstaller && state.detail == "catalog") getString(R.string.installer_catalog)
+                    else if (runtimeInstaller && state.detail == "storage") getString(R.string.installer_storage)
+                    else if (runtimeInstaller && state.detail == "integrity") getString(R.string.installer_integrity)
+                    else if (state.detail == "memory") getString(R.string.check_low)
                     else if (state.detail == "payload") getString(R.string.check_files)
                     else state.detail.take(160).replace(Regex("[\\p{C}\\s]+"), " ").trim()
                     if (reason.isNotEmpty()) body.label(reason, 14, GRAY, top = 12)
-                    body.action(R.string.local_retry, 18) { startMode(state.terminal) }
-                    if (state.terminal) {
-                        LoginProfile.entries.forEach { LoginSetting(body, it) }
-                        body.action(R.string.local_start, 10, primary = false, click = ::startLinux)
+                    body.action(R.string.local_retry, 18) { startMode(state.terminal, state.retryUpdate) }
+                    if (!state.terminal || (installed && state.retryUpdate)) {
+                        val start = if (runtimeInstaller && !installed) R.string.installer_setup else R.string.shell_start
+                        body.action(start, 10, primary = false) { startMode(true) }
                     }
+                    stoppedTools(offerUpdate = !state.retryUpdate, offerChecks = state.terminal)
                 }
                 state.terminal && !stopping -> {
-                    if (phase == LocalPhase.READY) {
-                        if (alwaysOn) {
-                            body.action(R.string.web_disable, 10) { changeAlways(false) }
-                        } else if (!webEnabled) {
-                            body.action(R.string.shell_open, 14) {
-                                startActivity(Intent(this@MainActivity, TerminalActivity::class.java))
-                            }
-                            body.action(R.string.setup_guide, 6, primary = false, compact = true) { setupGuide() }
-                            body.action(R.string.web_enable, 10, primary = false) {
-                                LocalRuntime.startBrowser(applicationContext)
-                            }
-                            if (!BuildConfig.PHONE_PILOT) {
-                                body.action(R.string.web_sealed, 8, primary = false) {
-                                    if (resources.getBoolean(R.bool.sealed_lab) || resources.getBoolean(R.bool.hosted_relay)) {
-                                        LocalRuntime.startSealed(applicationContext)
-                                    } else {
-                                        AlertDialog.Builder(this@MainActivity).setTitle(R.string.web_sealed)
-                                            .setMessage(R.string.sealed_lab_required)
-                                            .setPositiveButton(android.R.string.ok, null).show()
-                                    }
-                                }
-                                body.action(R.string.web_remote, 8, primary = false) {
-                                    RemoteSetup { origin, enrollment ->
-                                        LocalRuntime.startRemote(applicationContext, origin, enrollment)
-                                    }.show()
-                                }
-                                body.action(R.string.web_legacy, 8, primary = false) {
-                                    LocalRuntime.setWebEnabled(applicationContext, true)
-                                }
-                            }
+                    if (phase == LocalPhase.READY && screen == Screen.INTRO) {
+                        if (!webEnabled && !alwaysOn) {
+                            terminalButton()
+                            body.tool(R.string.home_manage, R.drawable.home_manage, click = ::manage)
                         } else {
-                            body.action(R.string.web_disable, 10) {
+                            body.action(R.string.home_manage, 16, click = ::manage)
+                            body.label(getString(R.string.home_access), 14, GRAY, top = 12)
+                        }
+                        body.tool(R.string.start, R.drawable.home_device, click = ::deviceReport)
+                        body.label(getString(R.string.home_active_note), 13, GRAY, top = 15)
+                        return
+                    }
+                    if (phase == LocalPhase.READY) {
+                        when {
+                            alwaysOn -> body.action(R.string.web_disable, 16) { changeAlways(false) }
+                            webEnabled -> body.action(R.string.web_disable, 16) {
                                 LocalRuntime.setWebEnabled(applicationContext, false)
+                            }
+                            else -> {
+                                terminalButton()
+                                connections()
                             }
                         }
                         showBrowser()
                     }
-                    body.label(getString(R.string.shell_details), 14, GRAY, top = 12)
-                    body.action(R.string.local_stop, 10, primary = false) { LocalRuntime.stop(applicationContext) }
+                    body.action(R.string.local_stop, 18, primary = false) { LocalRuntime.stop(applicationContext) }.apply {
+                        setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.home_power, 0, 0, 0)
+                        setPadding(16.dp, 10.dp, 36.dp, 10.dp)
+                        setTextColor(0xffffa488.toInt())
+                    }
+                    if (phase == LocalPhase.READY && !webEnabled && !alwaysOn) {
+                        body.label(getString(R.string.home_manage_note), 13, GRAY, top = 14, center = true)
+                        if (runtimeInstaller) return
+                    }
+                    if (!runtimeInstaller || phase == LocalPhase.READY) {
+                        body.label(getString(shellDetails), 13, GRAY, top = 10, center = true)
+                    }
                 }
                 !stopping -> {
                     if (!installing) checks(state.phase)
@@ -1074,7 +1358,7 @@ class MainActivity : Activity() {
                     body.action(R.string.local_stop, 10, primary = phase != LocalPhase.READY) { LocalRuntime.stop(applicationContext) }
                 }
             }
-            if (!failed && !alwaysOn && remoteOrigin == null && sealedAddress == null) {
+            if (!idle && !failed && !alwaysOn && remoteOrigin == null && sealedAddress == null) {
                 body.label(getString(R.string.local_caution), 13, GRAY, top = 14)
             }
         }
@@ -1084,7 +1368,7 @@ class MainActivity : Activity() {
                 LocalPhase.CODEX, LocalPhase.READY).indexOf(current)
             fun check(index: Int, name: Int, passed: Int) {
                 when {
-                    index < active -> body.statusRow(name, passed, MINT)
+                    index < active -> body.statusRow(name, passed, ACCENT)
                     index == active -> body.statusRow(name, R.string.local_checking, WHITE)
                     else -> body.statusRow(name, R.string.local_waiting, GRAY)
                 }
@@ -1098,15 +1382,17 @@ class MainActivity : Activity() {
         private fun LinearLayout.showAgent(agent: AgentState) {
             val signedIn = agent.allows("LOGOUT") || agent.status in setOf(AgentPhase.RUNNING, AgentPhase.LOGOUT)
             statusRow(R.string.lab_codex, if (signedIn) R.string.agent_signed_in else R.string.local_signed_out,
-                if (signedIn) MINT else GRAY)
+                if (signedIn) ACCENT else GRAY)
             val net = when (agent.status) {
                 AgentPhase.CHECKING -> R.string.local_checking
                 AgentPhase.OFFLINE -> R.string.agent_offline
                 else -> R.string.agent_online
             }
-            statusRow(R.string.agent_network, net, if (net == R.string.agent_online) MINT else GRAY)
+            statusRow(R.string.agent_network, net, if (net == R.string.agent_online) ACCENT else GRAY)
             if (agent.canBrowse) {
-                action(if (projectBusy) R.string.project_live else R.string.project_github, 16) {
+                val prompt = agent.allows("LOGIN") || agent.allows("RUN") || agent.status == AgentPhase.OFFLINE
+                action(if (projectBusy) R.string.project_live else R.string.project_github, 16,
+                    primary = projectBusy || !prompt) {
                     startActivity(Intent(this@MainActivity, ProjectsActivity::class.java))
                 }
             }
@@ -1114,7 +1400,7 @@ class MainActivity : Activity() {
             if (agent.commit.isNotEmpty()) label("shipping.py  ·  " + agent.commit.take(10), 13, GRAY, top = 14, mono = true)
             if (agent.fixed) {
                 label(getString(if (agent.status == AgentPhase.SAVED) R.string.agent_saved else R.string.agent_file),
-                    14, MINT, top = 9, bold = true)
+                    14, ACCENT, top = 9, bold = true)
                 label("total > 10000  →  total >= 10000", 13, WHITE, top = 6, mono = true)
             }
             val message = when (agent.status) {
@@ -1129,7 +1415,7 @@ class MainActivity : Activity() {
             }
             if (message != null) label(getString(message), 14, WHITE, top = 14)
             agent.code?.let {
-                label(it, 25, MINT, top = 13, mono = true, center = true, bold = true).apply {
+                label(it, 25, ACCENT, top = 13, mono = true, center = true, bold = true).apply {
                     isSaveEnabled = false
                     importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
                 }
@@ -1163,7 +1449,7 @@ class MainActivity : Activity() {
         preview.label(getString(R.string.original), 13, GRAY, top = 22)
         preview.label("−  total > 10000", 17, ALERT, top = 6, mono = true)
         preview.label(getString(if (saved) R.string.changed else R.string.suggested), 13, GRAY, top = 20)
-        preview.label("+  total >= 10000", 17, MINT, top = 6, mono = true)
+        preview.label("+  total >= 10000", 17, ACCENT, top = 6, mono = true)
         label(getString(if (saved) R.string.done_note else R.string.pending_note), 14, GRAY, top = 19)
         if (!saved) action(R.string.patch, top = 24) { load(Screen.SAMPLE, Action.PATCH) }
         action(R.string.back, if (saved) 24 else 6, primary = saved) { goBack() }
