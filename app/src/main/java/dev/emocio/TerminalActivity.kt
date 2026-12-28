@@ -5,15 +5,18 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.res.ColorStateList
 import android.content.res.Configuration
-import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
-import android.text.TextUtils
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.TypefaceSpan
 import android.util.Base64
 import android.view.Gravity
 import android.view.View
@@ -34,6 +37,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -43,14 +47,49 @@ import android.widget.LinearLayout.LayoutParams
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import dev.emocio.EmocioStyle.accent
+import dev.emocio.EmocioStyle.black
+import dev.emocio.EmocioStyle.edge
+import dev.emocio.EmocioStyle.ink
+import dev.emocio.EmocioStyle.muted
+import dev.emocio.EmocioStyle.surface
+import dev.emocio.EmocioStyle.white
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.roundToInt
 
 private const val ORIGIN = "https://terminal.invalid/"
-private val mint = Color.rgb(101, 243, 202)
-private val panel = Color.rgb(18, 28, 40)
-private val ink = Color.rgb(11, 16, 24)
+
+private fun Button.styleControl(primary: Boolean = false, key: Boolean = false) {
+    val density = resources.displayMetrics.density
+    val states = arrayOf(intArrayOf(android.R.attr.state_selected), intArrayOf(android.R.attr.state_pressed),
+        intArrayOf(android.R.attr.state_focused), intArrayOf())
+    val fill = if (primary) white else if (key) surface else black
+    val label = if (primary) ink else if (key) white else muted
+    isAllCaps = false
+    typeface = EmocioStyle.font(context, if (primary) 600 else 500)
+    letterSpacing = -0.015f
+    stateListAnimator = null
+    setTextColor(ColorStateList(states, intArrayOf(ink, ink, if (primary) ink else white, label)))
+    background = GradientDrawable().apply {
+        cornerRadius = 10 * density
+        color = ColorStateList(states, intArrayOf(accent, accent, fill, fill))
+        setStroke(density.roundToInt(), ColorStateList(states,
+            intArrayOf(accent, accent, accent, if (key) edge else fill)))
+    }
+}
+
+private fun AlertDialog.showSecure() {
+    window?.addFlags(FLAG_SECURE)
+    show()
+    getButton(AlertDialog.BUTTON_POSITIVE)?.styleControl(primary = true)
+    getButton(AlertDialog.BUTTON_NEGATIVE)?.apply {
+        typeface = EmocioStyle.font(context, 500)
+        isAllCaps = false
+        setTextColor(muted)
+    }
+    findViewById<TextView>(android.R.id.message)?.typeface = EmocioStyle.font(context)
+}
 
 internal enum class StudioAction {
     STATUS, LOGIN, LOGOUT, RUN, REMOTE, PAIR, UNPAIR, SETUP, LIST, WHERE, NEW, USE, WORKTREE, CLONE, RECEIVE, PLAN, TOOLS, SPACE, DIFF, SUPERVISE, RECONNECT, DEV, VERIFY, COMPATIBILITY, OVERVIEW, HEALTH;
@@ -89,8 +128,7 @@ internal class StudioPalette(private val host: Activity, private val send: (Stri
         dismiss()
         val next = builder.setNegativeButton(android.R.string.cancel, null).create()
         dialog = next
-        next.window?.addFlags(FLAG_SECURE)
-        next.show()
+        next.showSecure()
         return next
     }
 
@@ -123,35 +161,75 @@ internal class StudioPalette(private val host: Activity, private val send: (Stri
         StudioAction.REMOTE -> R.string.studio_remote
     }
 
+    private fun menu(title: Int, items: List<Int>, root: Boolean = false, select: (Int) -> Unit) {
+        val adapter = object : ArrayAdapter<String>(host, android.R.layout.simple_list_item_1,
+            items.map { host.getString(it) }) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val row = super.getView(position, convertView, parent) as TextView
+                val density = host.resources.displayMetrics.density
+                val icon = when (items[position]) {
+                    R.string.home_codex -> R.drawable.agent_openai
+                    R.string.home_claude -> R.drawable.agent_claude
+                    R.string.studio_projects -> R.drawable.home_guide
+                    R.string.studio_files -> R.drawable.home_update
+                    R.string.studio_system -> R.drawable.home_checks
+                    else -> 0
+                }
+                row.setSingleLine(false)
+                row.typeface = EmocioStyle.font(host, if (root) 580 else 450)
+                row.textSize = 16f
+                row.setTextColor(white)
+                row.compoundDrawablePadding = (12 * density).roundToInt()
+                row.setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, R.drawable.home_angle, 0)
+                val x = (20 * density).roundToInt()
+                val y = (14 * density).roundToInt()
+                row.setPadding(x, y, x, y)
+                return row
+            }
+        }
+        val builder = AlertDialog.Builder(host).setTitle(title).setAdapter(adapter) { _, index -> select(index) }
+        if (!root) builder.setNeutralButton(R.string.studio_back) { _, _ -> open() }
+        show(builder)
+    }
+
     fun open() {
-        val actions = listOf(StudioAction.LIST, StudioAction.WHERE, StudioAction.NEW, StudioAction.USE,
-            StudioAction.CLONE, StudioAction.RECEIVE, StudioAction.PLAN, StudioAction.TOOLS,
-            StudioAction.SPACE, StudioAction.DIFF, StudioAction.WORKTREE,
-            StudioAction.HEALTH, StudioAction.OVERVIEW, StudioAction.DEV, StudioAction.VERIFY, StudioAction.COMPATIBILITY)
-        val options = listOf("Codex", "Claude Code") + actions.map { host.getString(label(it)) }
-        show(AlertDialog.Builder(host).setTitle(R.string.studio_title).setItems(options.toTypedArray()) { _, index ->
+        val sections = listOf(
+            R.string.studio_projects to listOf(StudioAction.LIST, StudioAction.WHERE, StudioAction.NEW,
+                StudioAction.USE, StudioAction.CLONE, StudioAction.RECEIVE),
+            R.string.studio_files to listOf(StudioAction.DIFF, StudioAction.WORKTREE, StudioAction.VERIFY,
+                StudioAction.PLAN, StudioAction.COMPATIBILITY),
+            R.string.studio_system to listOf(StudioAction.HEALTH, StudioAction.OVERVIEW, StudioAction.DEV,
+                StudioAction.TOOLS, StudioAction.SPACE)
+        )
+        val items = listOf(R.string.home_codex, R.string.home_claude) + sections.map { it.first }
+        menu(R.string.studio_title, items, root = true) { index ->
             if (index < 2) agent(index == 0)
             else {
-                val action = actions[index - 2]
-                val command = action.command()
-                if (command == null) prompt(action) else confirm(command, false)
+                val (title, actions) = sections[index - 2]
+                menu(title, actions.map(::label)) { selected ->
+                    val action = actions[selected]
+                    val command = action.command()
+                    if (command == null) prompt(action) else confirm(command, false)
+                }
             }
-        })
+        }
     }
 
     private fun agent(codex: Boolean) {
         val actions = listOf(StudioAction.STATUS, StudioAction.LOGIN, StudioAction.RUN, StudioAction.REMOTE, StudioAction.SUPERVISE, StudioAction.LOGOUT) +
             if (codex) listOf(StudioAction.RECONNECT, StudioAction.PAIR, StudioAction.UNPAIR) else listOf(StudioAction.SETUP)
-        val options = actions.map { host.getString(label(it)) }.toTypedArray()
-        show(AlertDialog.Builder(host).setTitle(if (codex) "Codex" else "Claude Code").setItems(options) { _, index ->
+        menu(if (codex) R.string.home_codex else R.string.home_claude, actions.map(::label)) { index ->
             val action = actions[index]
             val argument = if (action == StudioAction.SETUP) "" else if (codex) "codex" else "claude"
             confirm(requireNotNull(action.command(argument)), argument.isNotEmpty())
-        })
+        }
     }
 
     private fun prompt(action: StudioAction) {
         val input = EditText(host).apply {
+            typeface = EmocioStyle.font(host)
+            setTextColor(white)
+            setHintTextColor(muted)
             setHint(if (action == StudioAction.CLONE) R.string.studio_repo else R.string.studio_name)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
@@ -170,8 +248,15 @@ internal class StudioPalette(private val host: Activity, private val send: (Stri
     private fun confirm(command: String, agent: Boolean) {
         val warning = host.getString(R.string.studio_warning, command) +
             if (agent) "\n\n" + host.getString(R.string.studio_agent) else ""
+        val preview = SpannableString(warning).apply {
+            val start = warning.indexOf(command)
+            if (start >= 0) {
+                setSpan(TypefaceSpan("monospace"), start, start + command.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(ForegroundColorSpan(accent), start, start + command.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
         val box = show(AlertDialog.Builder(host).setTitle(R.string.studio_preview)
-            .setMessage(warning).setPositiveButton(R.string.studio_send, null))
+            .setMessage(preview).setPositiveButton(R.string.studio_send, null))
         box.getButton(AlertDialog.BUTTON_POSITIVE).apply {
             filterTouchesWhenObscured = true
             setOnClickListener {
@@ -210,7 +295,6 @@ class TerminalActivity : Activity() {
             .setMessage(message)
             .setPositiveButton(android.R.string.ok, null)
             .create()
-        box.window?.addFlags(FLAG_SECURE)
         dialog?.dismiss()
         dialog = box
         val expire = Runnable { box.dismiss() }
@@ -218,7 +302,7 @@ class TerminalActivity : Activity() {
             holder.removeCallbacks(expire)
             if (dialog === box) dialog = null
         }
-        box.show()
+        box.showSecure()
         holder.postDelayed(expire, 90_000)
     }
 
@@ -234,7 +318,7 @@ class TerminalActivity : Activity() {
         window.addFlags(FLAG_SECURE)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(ink)
+            setBackgroundColor(black)
             if (Build.VERSION.SDK_INT >= 30) {
                 if (Build.VERSION.SDK_INT < 35) {
                     @Suppress("DEPRECATION")
@@ -250,40 +334,59 @@ class TerminalActivity : Activity() {
         }
         val header = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(panel)
-            addView(button("‹", R.string.terminal_return) { finish() }.apply { textSize = 30f })
-            addView(TextView(context).apply {
-                setText(R.string.terminal_title)
-                textSize = 16f
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(Color.WHITE)
+            setPadding(8.dp, 4.dp, 4.dp, 4.dp)
+            addView(button(getString(R.string.terminal_back), R.string.terminal_return, key = true) { finish() }.apply {
+                setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.terminal_back, 0, 0, 0)
+                compoundDrawablePadding = 4.dp
+                compoundDrawableTintList = textColors
                 setSingleLine(true)
-                ellipsize = TextUtils.TruncateAt.END
-            }, LayoutParams(0, -2, 1f))
-            addView(button(getString(R.string.terminal_copy)) { screen?.send("T") })
-            addView(button(getString(R.string.terminal_paste)) { paste() })
-            addView(button("⌨", R.string.terminal_keyboard) { keyboard() }.apply { textSize = 20f })
-            addView(button("?", R.string.terminal_help) {
-                show(AlertDialog.Builder(context).setTitle(R.string.terminal_help)
-                    .setMessage(R.string.terminal_guide).setPositiveButton(android.R.string.ok, null))
             })
+            // Reserve Back first. At large font sizes only the action strip needs to scroll.
+            val tools = LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(TextView(context).apply {
+                    setText(R.string.terminal_title)
+                    textSize = 17f
+                    typeface = EmocioStyle.font(context, 600)
+                    letterSpacing = -0.025f
+                    setTextColor(white)
+                    gravity = Gravity.CENTER
+                    setSingleLine(true)
+                    addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                        visibility = if (paint.measureText(text.toString()) <= width) View.VISIBLE else View.INVISIBLE
+                    }
+                }, LayoutParams(0, -2, 1f))
+                val actions = LinearLayout(context).apply {
+                    addView(toolbarIcon(R.drawable.terminal_copy, R.string.terminal_copy) { screen?.send("T") })
+                    addView(toolbarIcon(R.drawable.terminal_paste, R.string.terminal_paste) { paste() })
+                    addView(toolbarIcon(R.drawable.terminal_keyboard, R.string.terminal_keyboard) { keyboard() })
+                    addView(toolbarIcon(R.drawable.terminal_help, R.string.terminal_help) {
+                        show(AlertDialog.Builder(context).setTitle(R.string.terminal_help)
+                            .setMessage(R.string.terminal_guide).setPositiveButton(android.R.string.ok, null))
+                    })
+                }
+                addView(HorizontalScrollView(context).apply { addView(actions) }, LayoutParams(-2, -2))
+            }
+            addView(tools, LayoutParams(0, -2, 1f))
         }
         holder = FrameLayout(this)
         val keys = LinearLayout(this).apply {
             gravity = Gravity.CENTER
-            setPadding(2.dp, 4.dp, 2.dp, 4.dp)
-            addView(button(getString(R.string.studio)) { studio.open() }, LayoutParams(-2, 48.dp))
+            setPadding(10.dp, 8.dp, 10.dp, 8.dp)
+            addView(button(getString(R.string.studio), primary = true) { studio.open() })
             for ((label, name) in listOf("Esc" to "esc", "Tab" to "tab", "Ctrl" to "ctrl",
                 "Ctrl+C" to "interrupt", "←" to "left", "↑" to "up", "↓" to "down",
                 "→" to "right", "↵" to "enter")) {
-                val key = button(label) { screen?.send("K$name") }
+                val key = button(label, key = true) { screen?.send("K$name") }
                 if (name == "ctrl") ctrl = key
                 if (label.length == 1) key.textSize = 20f
-                addView(key, LayoutParams(-2, 48.dp).apply { marginStart = 3.dp })
+                addView(key, LayoutParams(-2, -2).apply { marginStart = 6.dp })
             }
         }
         root.addView(header, LayoutParams(-1, -2))
+        root.addView(View(this).apply { setBackgroundColor(edge) }, LayoutParams(-1, 1.dp))
         root.addView(holder, LayoutParams(-1, 0, 1f))
+        root.addView(View(this).apply { setBackgroundColor(edge) }, LayoutParams(-1, 1.dp))
         root.addView(HorizontalScrollView(this).apply {
             isFillViewport = true
             addView(keys)
@@ -291,19 +394,29 @@ class TerminalActivity : Activity() {
         setContentView(root)
     }
 
-    private fun button(label: String, description: Int? = null, action: () -> Unit) = Button(this).apply {
+    private fun button(
+        label: String, description: Int? = null, primary: Boolean = false, key: Boolean = false,
+        action: () -> Unit
+    ) = Button(this).apply {
         text = label
         if (description != null) contentDescription = getString(description)
-        isAllCaps = false
-        textSize = 13f
-        setTextColor(mint)
-        minimumWidth = 44.dp
-        minWidth = 44.dp
+        styleControl(primary, key)
+        textSize = if (key || primary) 14f else 13f
+        minimumWidth = 48.dp
+        minWidth = 48.dp
         minHeight = 48.dp
-        setPadding(8.dp, 0, 8.dp, 0)
-        background = GradientDrawable().apply { setColor(panel); cornerRadius = 9.dp.toFloat() }
+        val inset = if (primary) 16.dp else if (key) 10.dp else 6.dp
+        setPadding(inset, 0, inset, 0)
         setOnClickListener { action() }
     }
+
+    private fun toolbarIcon(icon: Int, description: Int, action: () -> Unit) =
+        button("", description, action = action).apply {
+            setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, 0, 0)
+            compoundDrawableTintList = textColors
+            setPadding(12.dp, 0, 12.dp, 0)
+            tooltipText = contentDescription
+        }
 
     private fun keyboard() {
         val view = screen ?: return
@@ -313,10 +426,7 @@ class TerminalActivity : Activity() {
     }
 
     private fun show(builder: AlertDialog.Builder) {
-        dialog = builder.create().apply {
-            window?.addFlags(FLAG_SECURE)
-            show()
-        }
+        dialog = builder.create().apply { showSecure() }
     }
 
     private fun select(text: String) {
@@ -361,17 +471,11 @@ class TerminalActivity : Activity() {
         LocalRuntime.observe(::check)
         check(LocalRuntime.state)
         if (isFinishing) return
-        toggleCtrl(false)
+        ctrl.isSelected = false
         val view = TerminalView(this, ::receive)
         screen = view
         holder.addView(view)
         view.requestFocus()
-    }
-
-    private fun toggleCtrl(active: Boolean) {
-        ctrl.isSelected = active
-        ctrl.background.setTint(if (active) mint else panel)
-        ctrl.setTextColor(if (active) ink else mint)
     }
 
     private fun receive(data: String) {
@@ -392,7 +496,7 @@ class TerminalActivity : Activity() {
             }
             'I' -> if (attached) TerminalIO.write(Base64.decode(body, Base64.NO_WRAP))
             'T' -> select(String(Base64.decode(body, Base64.NO_WRAP), Charsets.UTF_8))
-            'C' -> toggleCtrl(body == "1")
+            'C' -> ctrl.isSelected = body == "1"
             '!' -> {
                 toast(R.string.terminal_error)
                 finish()
@@ -423,7 +527,7 @@ internal class TerminalView(context: Context, private val receive: (String) -> U
 
     init {
         setWebContentsDebuggingEnabled(false)
-        setBackgroundColor(ink)
+        setBackgroundColor(black)
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         if (Build.VERSION.SDK_INT >= 30) importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
         isSaveEnabled = false

@@ -1,0 +1,14 @@
+<resources>
+    <string name="installer_setup">გამართე ჩემი სერვერი</string>
+    <string name="installer_update">განაახლე და გაუშვი Linux</string>
+    <string name="installer_intro">Emocio ჩამოტვირთავს Linux-ს Git-თან, Python-თან და Codex-თან ერთად და გაუშვებს ტერმინალს. პროექტები ამ მოწყობილობაზე დარჩება.</string>
+    <string name="installer_disk">სესიის დასრულების შემდეგ პროექტები და დაყენებული პაკეტები Linux-ის დისკზე ინახება.</string>
+    <string name="installer_checks">GitHub-ის გარემო · Docker და Codex</string>
+    <string name="installer_fetch">მიმდინარე ფაილი იტვირთება · %1$d%%</string>
+    <string name="installer_verify">Linux მოწმდება · %1$d%%</string>
+    <string name="installer_download">ჩამოტვირთვა შეწყდა. შეამოწმე ინტერნეტკავშირი და ხელახლა სცადე.</string>
+    <string name="installer_integrity">Linux-ის ფაილმა შემოწმება ვერ გაიარა. სანდო ასლის მისაღებად ხელახლა სცადე.</string>
+    <string name="installer_catalog">Emocio-მ Linux-ის ვერსიის სანდოობა ვერ დაადასტურა. ხელახლა ცდამდე შეამოწმე ინსტალერის წყარო.</string>
+    <string name="installer_space">გაათავისუფლე ადგილი Linux-ის ჩამოსატვირთად და დასაყენებლად, შემდეგ ხელახლა სცადე.</string>
+    <string name="installer_storage">Linux-ის სამუშაო დისკი ვერ მოიძებნა. გაშვებამდე აღადგინე სარეზერვო ასლიდან.</string>
+</resources>

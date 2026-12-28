@@ -27,4 +27,8 @@
     <string name="studio_worktree">Git-ის ახალი სამუშაო ასლი</string>
     <string name="studio_pair">Codex-ის გაშვება და დაწყვილების კოდის ჩვენება</string>
     <string name="studio_unpair">Codex-ის ფონური სერვერის გაჩერება</string>
+    <string name="studio_projects">პროექტები</string>
+    <string name="studio_files">Git და ფაილები</string>
+    <string name="studio_system">Linux და ხელსაწყოები</string>
+    <string name="studio_back">უკან</string>
 </resources>

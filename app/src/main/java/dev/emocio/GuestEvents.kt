@@ -9,7 +9,7 @@ data class LocalState(val phase: LocalPhase, val percent: Int = 0, val detail: S
                     val terminal: Boolean = false, val webEnabled: Boolean = false,
                     val browser: BrowserStatus = BrowserStatus.OFF, val remoteOrigin: String? = null,
                     val sealedAddress: String? = null, val alwaysOn: Boolean = false,
-                    val waitingNetwork: Boolean = false)
+                    val waitingNetwork: Boolean = false, val retryUpdate: Boolean = false)
 
 /** Only ordered markers from the live child process can advance the runtime card. */
 class GuestEvents(private val terminal: Boolean = false, private val limits: GuestLimits? = null) {

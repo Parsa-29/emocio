@@ -6,6 +6,12 @@ Emocio runs an ARM64 Alpine guest inside an Android debug app. Your files and in
 
 **Experimental pilot.** Tested on an ARM64 emulator. Physical performance, battery use and continuous availability still need validation. Use synthetic projects on a trusted test device. The hosted relay addresses in this source are examples. There is no public relay included in this build.
 
+## One-tap Linux installer
+
+See [the installer guide](docs/runtime-installer.md) for the separate ARM64
+emulator package, resumable signed downloads, offline restarts and release
+configuration. The default debug build keeps its bundled images.
+
 ## Agent Studio
 
 Open **Start Linux terminal → Open terminal → Studio** to select a project, inspect tools, or launch Codex and Claude Code. Check each command before sending it to an empty prompt. Studio logins are temporary by default. Each has a separate opt-in Keystore record, independent of the original shell. A fresh terminal initializes the synthetic starter project. See [remote pairing, project sync, MCP and Docker](docs/remote-workflows.md). The guest can now use the bundled Git and Python without installing packages.

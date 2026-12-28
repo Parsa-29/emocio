@@ -43,7 +43,8 @@ class RuntimeService : Service() {
                 update(LocalState(LocalPhase.INSTALLING))
                 observing = true
                 LocalRuntime.observe(::update)
-                LocalRuntime.startSession(applicationContext, intent.action == TERMINAL)
+                LocalRuntime.startSession(applicationContext, intent.action == TERMINAL,
+                    intent.getBooleanExtra("update", false))
                 update(LocalRuntime.state)
             }
         } else if (observing && intent?.action == STOP) {

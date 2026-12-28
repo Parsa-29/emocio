@@ -1,5 +1,4 @@
 <resources>
-    <string name="phone_pilot">ტელეფონის საცდელი ვერსია · პირადი საცავი</string>
     <string name="check_linux">Linux-ის გასაშვებად</string>
     <string name="check_platform">API %1$d · გვერდი %2$s · %3$d ბირთვი</string>
     <string name="check_ram">ხელმისაწვდომი RAM · %1$s</string>

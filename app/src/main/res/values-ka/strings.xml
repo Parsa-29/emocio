@@ -1,15 +1,12 @@
 <resources>
-    <string name="language">English</string>
     <string name="title">იმუშავებს AI აგენტი\nჩემს ტელეფონზე?</string>
     <string name="intro">შეამოწმე მოწყობილობა და სცადე კოდის შესწორება. მონაცემები შენთან რჩება.</string>
     <string name="start">შეამოწმე მოწყობილობა</string>
     <string name="offline">ინტერნეტი და ანგარიში არ გჭირდება</string>
-    <string name="local_offline">ARM64 ემულატორი · პირადი საცავი</string>
     <string name="local_title">Linux Android-ზე</string>
-    <string name="local_summary">გაუშვი Linux, Git და Docker. აპი შეამოწმებს OpenAI-სთან კავშირს. დავალებისთვის შედი ChatGPT-ის ანგარიშში.</string>
     <string name="local_storage">დასაყენებლად საჭიროა 1.7 GiB თავისუფალი ადგილი.</string>
-    <string name="local_install">დააყენე და გაუშვი</string>
-    <string name="local_start">გაუშვი Linux</string>
+    <string name="local_install">დააყენე GitHub-ის გარემო</string>
+    <string name="local_start">გაუშვი GitHub-ის გარემო</string>
     <string name="local_stop">შეაჩერე</string>
     <string name="local_retry">სცადე ხელახლა</string>
     <string name="local_installing">Linux-ის დაყენება · %1$d%%</string>
@@ -150,7 +147,7 @@
     <string name="web_disable">გამორთე ვებტერმინალი</string>
     <string name="web_active">ADB-ით ავტორიზებულ კომპიუტერს შეუძლია მართოს ტერმინალი, სანამ წვდომას არ გამორთავ ან Linux-ს არ შეაჩერებ.</string>
     <string name="shell_open">გახსენი ტერმინალი</string>
-    <string name="shell_ready">Alpine-ის ტერმინალი მზადაა</string>
+    <string name="shell_ready">Linux-ის ტერმინალი მზადაა</string>
     <string name="shell_details">ფაილები და პაკეტები ინახება ცალკე 1.1 GiB დისკზე. Claude Code-ის დასაყენებლად გაუშვი setup-claude. რეჟიმის შესაცვლელად შეაჩერე Linux.</string>
     <string name="claude_off">Claude-ის დამახსოვრება · გამორთულია</string>
     <string name="claude_empty">Claude-ის დამახსოვრება · ჩართულია</string>

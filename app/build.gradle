@@ -13,6 +13,26 @@ if (pilot && (['hostedRelay', 'remoteLab', 'isolatedChecks', 'liveBrowserCheck']
     throw new GradleException('Build -PphonePilot separately from relay builds and connected tests.')
 }
 
+// A lab feed is trusted only by its own non-debuggable emulator application.
+def installerLabTests = project.hasProperty('installerLabTests')
+def releaseBase = providers.gradleProperty('runtimeBase').orElse('').get()
+def releaseKey = providers.gradleProperty('runtimeKey').orElse('').get()
+if (releaseBase || releaseKey) {
+    if (!(releaseBase ==~ 'https://[A-Za-z0-9.-]+(:[0-9]+)?/([a-zA-Z0-9_-]+/)*') ||
+        !(releaseKey ==~ '[A-Za-z0-9+/]{120,128}={0,2}')) {
+        throw new GradleException('Supply an HTTPS runtimeBase ending in / and a base64 P-256 public runtimeKey.')
+    }
+}
+def labPublic = rootProject.file('build/runtime-feed/public.txt')
+def labKey = labPublic.isFile() ? labPublic.text.trim() : ''
+if (labKey && !(labKey ==~ '[A-Za-z0-9+/]{120,128}={0,2}')) throw new GradleException('Bad lab public key')
+
+def smallAssets = tasks.register('smallAssets', Sync) {
+    from(rootProject.file('build/one-tap/assets')) { exclude '**/*.acimg' }
+    into(layout.buildDirectory.dir('installerAssets'))
+    dependsOn 'packageRuntime'
+}
+
 def browserAssets = tasks.register('browserAssets', Sync) {
     from(rootProject.file('tools/web')) { include 'index.html', 'style.css', 'client.js' }
     into(layout.buildDirectory.dir('browserAssets/browser'))
@@ -32,6 +52,10 @@ android {
         targetSdk = 36
         resValue 'bool', 'hosted_relay', project.hasProperty('hostedRelay') ? 'true' : 'false'
         resValue 'bool', 'sealed_lab', project.hasProperty('remoteLab') ? 'true' : 'false'
+        buildConfigField 'String', 'RUNTIME_BASE', '""'
+        buildConfigField 'String', 'RUNTIME_KEY', '""'
+        buildConfigField 'boolean', 'INSTALLER_LAB', 'false'
+        buildConfigField 'boolean', 'PRODUCTION_RUNTIME', 'false'
         versionCode = 1
         versionName = '0.1'
         testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
@@ -53,12 +77,44 @@ android {
         }
         buildTypes.debug.manifestPlaceholders.testNetworkPolicy = '@xml/test_loopback'
     }
+    buildTypes {
+        release {
+            debuggable false
+            buildConfigField 'boolean', 'PRODUCTION_RUNTIME', 'true'
+            buildConfigField 'boolean', 'PHONE_PILOT', 'true'
+            buildConfigField 'String', 'RUNTIME_BASE', '"' + releaseBase + '"'
+            buildConfigField 'String', 'RUNTIME_KEY', '"' + releaseKey + '"'
+            buildConfigField 'String', 'AVD_HOST', '""'
+            buildConfigField 'String', 'AVD_ADDRESS', '""'
+            resValue 'bool', 'hosted_relay', 'false'
+            resValue 'bool', 'sealed_lab', 'false'
+            manifestPlaceholders.testNetworkPolicy = '@null'
+        }
+        installerLab {
+            initWith release
+            applicationIdSuffix '.installerlab'
+            signingConfig signingConfigs.debug
+            matchingFallbacks = ['release']
+            buildConfigField 'boolean', 'PHONE_PILOT', 'false'
+            buildConfigField 'boolean', 'INSTALLER_LAB', 'true'
+            buildConfigField 'String', 'RUNTIME_BASE', '"http://127.0.0.1:18791/"'
+            buildConfigField 'String', 'RUNTIME_KEY', '"' + labKey + '"'
+            manifestPlaceholders.testNetworkPolicy = '@xml/test_loopback'
+        }
+    }
+    if (installerLabTests) {
+        testBuildType 'installerLab'
+        sourceSets.androidTest.java.srcDir('src/liveCheck/java')
+    }
+    sourceSets.installerLab.res.srcDir('src/isolated/res')
+    sourceSets.installerLab.assets.srcDir(layout.buildDirectory.dir('installerAssets'))
+    sourceSets.release.assets.srcDir(releaseBase ? file("$buildDir/installerAssets") : rootProject.file('build/one-tap/assets'))
     bundle { language { enableSplit = false } }
     sourceSets.main.assets.srcDir('../lab/checkout')
     sourceSets.debug.assets.srcDir(rootProject.file('build/one-tap/assets'))
-    sourceSets.debug.assets.srcDir(layout.buildDirectory.dir('browserAssets'))
-    sourceSets.debug.jniLibs.srcDir(rootProject.file('build/one-tap/jniLibs'))
-    sourceSets.debug.jniLibs.srcDir(rootProject.file('build/android-host'))
+    sourceSets.main.assets.srcDir(layout.buildDirectory.dir('browserAssets'))
+    sourceSets.main.jniLibs.srcDir(rootProject.file('build/one-tap/jniLibs'))
+    sourceSets.main.jniLibs.srcDir(rootProject.file('build/android-host'))
     androidResources { noCompress += 'acimg' }
     packaging {
         jniLibs {
@@ -108,5 +164,18 @@ def androidHost = tasks.register('androidHost', Exec) {
 }
 
 tasks.configureEach {
-    if (name == 'preDebugBuild') dependsOn packageRuntime, androidHost, browserAssets
+    if (name in ['preDebugBuild', 'preReleaseBuild', 'preInstallerLabBuild']) {
+        dependsOn packageRuntime, androidHost, browserAssets
+        if (name == 'preInstallerLabBuild' || (name == 'preReleaseBuild' && releaseBase)) dependsOn smallAssets
+        if (name == 'preInstallerLabBuild') doFirst {
+            if (!labKey) throw new GradleException('Generate build/runtime-feed with tools/runtime/Catalog.java --lab first.')
+        }
+    }
+}
+
+// Normal builds never require a local test feed.
+androidComponents {
+    beforeVariants(selector().withBuildType("installerLab")) { variant ->
+        variant.enable = !labKey.isEmpty() || installerLabTests
+    }
 }

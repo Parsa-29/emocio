@@ -1,15 +1,12 @@
 <resources>
-    <string name="language">ქართული</string>
     <string name="title">Can my phone run\nAI agents?</string>
     <string name="intro">Check your hardware and try a sample code fix. Everything stays on this device.</string>
     <string name="start">Check this device</string>
     <string name="offline">Offline · No account or API key needed</string>
-    <string name="local_offline">ARM64 emulator · Private workspace</string>
     <string name="local_title">Linux on Android</string>
-    <string name="local_summary">Start Linux, Git and Docker. Check the connection to OpenAI, then sign in to run a Codex task.</string>
     <string name="local_storage">Allow 1.7 GiB of free space for installation.</string>
-    <string name="local_install">Install and start</string>
-    <string name="local_start">Start Linux</string>
+    <string name="local_install">Install GitHub workspace</string>
+    <string name="local_start">Start GitHub workspace</string>
     <string name="local_stop">Stop</string>
     <string name="local_retry">Try again</string>
     <string name="local_installing">Installing Linux · %1$d%%</string>
@@ -157,7 +154,7 @@
     <string name="web_disable">Disable Web Terminal</string>
     <string name="web_active">An authorized ADB computer can control this shell until you disable access or stop Linux.</string>
     <string name="shell_open">Open terminal</string>
-    <string name="shell_ready">Alpine terminal is ready</string>
+    <string name="shell_ready">Linux terminal ready</string>
     <string name="shell_details">Separate Linux disk · 1.1 GiB. Packages and files persist. Run setup-claude to install Claude Code. Stop Linux to switch modes.</string>
     <string name="claude_off">Remember Claude login · Off</string>
     <string name="claude_empty">Remember Claude login · On</string>

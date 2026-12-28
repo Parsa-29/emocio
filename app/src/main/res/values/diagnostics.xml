@@ -1,5 +1,4 @@
 <resources>
-    <string name="phone_pilot">Phone pilot · Private workspace</string>
     <string name="check_linux">Linux readiness</string>
     <string name="check_platform">API %1$d · %2$s pages · CPU cores · %3$d</string>
     <string name="check_ram">%1$s RAM available</string>

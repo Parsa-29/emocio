@@ -31,7 +31,8 @@ object LocalRuntime {
     @Volatile var latestBenchmark: BootBenchmark? = null
         private set
 
-    fun installed(context: Context) = File(context.noBackupFilesDir, "runtime/installed").isFile
+    fun installed(context: Context) = File(context.noBackupFilesDir,
+        if (BuildConfig.RUNTIME_BASE.isEmpty()) "runtime/installed" else "runtime/active").isFile
 
     fun observe(callback: (LocalState) -> Unit) { listeners.add(callback) }
     fun detach(callback: (LocalState) -> Unit) { listeners.remove(callback) }
@@ -42,33 +43,34 @@ object LocalRuntime {
         listeners.toList().forEach { it(snapshot) }
     }
 
-    fun start(context: Context, terminal: Boolean = false) {
+    fun start(context: Context, terminal: Boolean = false, update: Boolean = false) {
         if (current != null || state.serviceActive || !available(context)) return
         pendingAuto = null
         publish(LocalState(LocalPhase.INSTALLING, terminal = terminal))
         try {
             context.startForegroundService(Intent(context, RuntimeService::class.java)
+                .putExtra("update", update)
                 .setAction(if (terminal) RuntimeService.TERMINAL else RuntimeService.START))
         } catch (_: IllegalStateException) {
-            publish(LocalState(LocalPhase.FAILED, detail = "Foreground start unavailable"))
+            publish(LocalState(LocalPhase.FAILED, detail = "Foreground start unavailable", terminal = terminal, retryUpdate = update))
         } catch (_: SecurityException) {
-            publish(LocalState(LocalPhase.FAILED, detail = "Foreground start denied"))
+            publish(LocalState(LocalPhase.FAILED, detail = "Foreground start denied", terminal = terminal, retryUpdate = update))
         }
     }
 
-    internal fun startSession(context: Context, terminal: Boolean = false) {
+    internal fun startSession(context: Context, terminal: Boolean = false, update: Boolean = false) {
         if (current != null || pendingRecovery != null || !available(context)) return
-        launchSession(context, terminal, TerminalRecovery(), null)
+        launchSession(context, terminal, TerminalRecovery(), null, update)
     }
 
     private fun launchSession(context: Context, terminal: Boolean, recovery: TerminalRecovery,
-                              disk: TerminalDisk?) {
+                              disk: TerminalDisk?, update: Boolean = false) {
         if (state.phase == LocalPhase.STOPPING) {
             publish(LocalState(LocalPhase.STOPPED, terminal = terminal))
             return
         }
         if (terminal) latestBenchmark = null
-        val session = Session(context.applicationContext as android.app.Application, terminal, disk)
+        val session = Session(context.applicationContext as android.app.Application, terminal, disk, update)
         TerminalIO.bind(session.pty)
         current = session
         publish(LocalState(LocalPhase.INSTALLING, terminal = terminal))
@@ -93,7 +95,7 @@ object LocalRuntime {
                 val delay = recovery.nextDelay(terminal, session.ready,
                     state.phase == LocalPhase.STOPPING || session.acknowledged || saved == null, result.phase)
                 if (delay == null || saved == null) {
-                    publish(result.copy(terminal = terminal))
+                    publish(result.copy(terminal = terminal, retryUpdate = update && !session.ready))
                     return@post
                 }
 
@@ -420,7 +422,7 @@ data class BootBenchmark(val sample: GuestSample, val limits: GuestLimits, val b
 private data class TerminalDisk(val device: Long, val inode: Long, val size: Long)
 
 private class Session(private val context: android.app.Application, private val terminal: Boolean,
-                      private val expected: TerminalDisk?) {
+                      private val expected: TerminalDisk?, private val update: Boolean) {
     var disk: TerminalDisk? = null
         private set
     var acknowledged = false
@@ -515,10 +517,23 @@ private class Session(private val context: android.app.Application, private val 
             // Never let recovery create a fresh seed in place of a lost workspace.
             if (expected != null) check(terminalDisk() == expected)
             var last = -1
-            RuntimeFiles(root) { android.os.StatFs(root.path).availableBytes }.install(text(if (terminal) "terminal.txt" else "manifest.txt"), ::asset) { percent ->
+            var step = ""
+            fun progress(kind: String, percent: Int) {
                 checkRunning()
-                if (percent != last) report(LocalState(LocalPhase.INSTALLING, percent))
-                last = percent
+                if (last != percent || kind != step) {
+                    last = percent
+                    step = kind
+                    report(LocalState(LocalPhase.INSTALLING, percent, kind))
+                }
+            }
+            val prepared = if (BuildConfig.RUNTIME_BASE.isEmpty()) {
+                RuntimeFiles(root) { android.os.StatFs(root.path).availableBytes }.install(
+                    text(if (terminal) "terminal.txt" else "manifest.txt"), ::asset
+                ) { progress("", it) }
+                PreparedRuntime(root) {}
+            } else {
+                val feed = RuntimeFeed(root, BuildConfig.RUNTIME_BASE, BuildConfig.RUNTIME_KEY, ::checkRunning)
+                feed.install(terminal, update, ::progress)
             }
             checkRunning()
             Log.i(TAG, "Runtime files ready in " + (SystemClock.uptimeMillis() - started) + "ms")
@@ -535,7 +550,7 @@ private class Session(private val context: android.app.Application, private val 
                 disk = terminalDisk()
                 if (expected != null) check(disk == expected)
             }
-            val process = launch(limits)
+            val process = launch(limits, prepared.images)
             child = process
             tunnel.start()
             logins.forEach { it.start() }
@@ -564,6 +579,7 @@ private class Session(private val context: android.app.Application, private val 
                             if (line.matches(Regex("AC FAILED [a-z-]{1,24}")))
                                 reason = line.removePrefix("AC FAILED ")
                             val phase = events.accept(line)
+                            if (phase == LocalPhase.READY && !cancelled) prepared.activate()
                             if (terminal && phase == LocalPhase.READY) {
                                 benchmark = BootBenchmark(checkNotNull(events.sample), limits,
                                     SystemClock.elapsedRealtime() - boot, System.currentTimeMillis(),
@@ -588,6 +604,8 @@ private class Session(private val context: android.app.Application, private val 
             if (shutdown.cleanExit(acknowledged) || (terminal && acknowledged && exit == 0)) return LocalState(LocalPhase.STOPPED)
             Log.e(TAG, "VM exit $exit at $reason")
             return LocalState(LocalPhase.FAILED, detail = if (timedOut) "Timeout" else reason)
+        } catch (e: InstallError) {
+            return if (cancelled) LocalState(LocalPhase.STOPPED) else LocalState(LocalPhase.FAILED, detail = e.kind)
         } catch (e: NoRuntimeSpace) {
             return LocalState(LocalPhase.NO_SPACE)
         } catch (e: Exception) {
@@ -609,7 +627,7 @@ private class Session(private val context: android.app.Application, private val 
         }
     }
 
-    private fun launch(limits: GuestLimits): Process {
+    private fun launch(limits: GuestLimits, images: File): Process {
         // Resolve musl sonames through links to read-only APK libraries after every APK update.
         val links = File(root, "libs")
         if (!links.isDirectory && !links.mkdir()) throw IOException("Library directory")
@@ -631,9 +649,9 @@ private class Session(private val context: android.app.Application, private val 
             "--preload", File(native, "libandroidhost.so").path, File(native, "libqemu.so").path,
             "-nodefaults", "-display", "none", "-monitor", "none", "-serial", "stdio", "-no-reboot",
             "-machine", "virt,gic-version=3", "-accel", "tcg,thread=multi", "-cpu", "cortex-a72",
-            "-smp", limits.cores.toString(), "-m", limits.ramMiB.toString(), "-nic", "none", "-kernel", "Image", "-initrd", "initrd",
+            "-smp", limits.cores.toString(), "-m", limits.ramMiB.toString(), "-nic", "none", "-kernel", images.resolve("Image").path, "-initrd", images.resolve("initrd").path,
             "-append", "console=ttyAMA0 earlycon panic=1 loglevel=4$boot",
-            "-device", "virtio-rng-device", "-drive", "file=linux.ext4,if=none,id=os,format=raw,snapshot=on",
+            "-device", "virtio-rng-device", "-drive", "file=${images.resolve("linux.ext4").path},if=none,id=os,format=raw,snapshot=on",
             "-device", "virtio-blk-device,drive=os,serial=emocio-os",
             "-drive", "file=$disk,if=none,id=work,format=raw,cache=writethrough",
             "-device", "virtio-blk-device,drive=work,serial=emocio-work",

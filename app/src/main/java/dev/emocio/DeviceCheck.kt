@@ -24,9 +24,10 @@ object DeviceCheck {
 enum class RuntimeBlock { BUILD, SDK, ABI, PAGES, FILES }
 
 data class RuntimeTarget(val debug: Boolean, val pilot: Boolean, val virtual: Boolean,
-                         val sdk: Int, val abi: String?, val pageBytes: Long, val payload: Boolean) {
+                         val sdk: Int, val abi: String?, val pageBytes: Long, val payload: Boolean,
+                         val production: Boolean = false) {
     fun blocker(): RuntimeBlock? = when {
-        !debug || pilot == virtual -> RuntimeBlock.BUILD
+        (!debug && !production) || pilot == virtual -> RuntimeBlock.BUILD
         if (pilot) sdk !in 34..36 else sdk != 36 -> RuntimeBlock.SDK
         abi != "arm64-v8a" -> RuntimeBlock.ABI
         pageBytes != 4096L && pageBytes != 16384L -> RuntimeBlock.PAGES

@@ -20,8 +20,22 @@ class AgentRemoteAndroidTest {
             list.performItemClick(null, index, list.adapter.getItemId(index))
         }
         try {
+            inst.runOnMainSync { studio.open() }
+            for ((index, first) in listOf(2 to R.string.studio_list, 3 to R.string.studio_diff,
+                4 to R.string.studio_health)) {
+                inst.runOnMainSync {
+                    assertEquals(5, requireNotNull(studio.dialog).listView.count)
+                    choose(index)
+                    val menu = requireNotNull(studio.dialog)
+                    assertEquals(host.getString(first), menu.listView.adapter.getItem(0))
+                    menu.getButton(AlertDialog.BUTTON_NEUTRAL).performClick()
+                }
+                // AlertDialog posts button callbacks to the main event queue.
+                inst.waitForIdleSync()
+            }
             inst.runOnMainSync {
-                studio.open()
+                assertEquals(5, requireNotNull(studio.dialog).listView.count)
+                assertTrue(writes.isEmpty())
                 choose(0)
                 choose(3)
                 val preview = requireNotNull(studio.dialog)

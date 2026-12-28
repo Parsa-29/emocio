@@ -42,7 +42,13 @@ class DeviceReportAndroidTest {
                     while (!shown && SystemClock.elapsedRealtime() < end) {
                         instrumentation.runOnMainSync {
                             val root = activity.window.decorView
-                            find(root, activity.getString(R.string.start))?.performClick()
+                            val title = find(root, activity.getString(R.string.local_title))
+                            if (title != null) {
+                                // The status tile is independent of the device report shortcut below.
+                                var tile: View = title
+                                while (!tile.isClickable && tile.parent is View) tile = tile.parent as View
+                                assertTrue(tile.performClick())
+                            }
                             shown = find(root, heading) != null &&
                                 listOf(R.string.setup_guide, R.string.virtual_note, R.string.check_bench, R.string.check_power,
                                     R.string.check_storage).all { find(root, activity.getString(it)) != null }
@@ -60,13 +66,18 @@ class DeviceReportAndroidTest {
                             next.performClick()
                             assertTrue(message.text.contains("starter"))
                             next.performClick()
-                            assertEquals(activity.getString(R.string.shell_start), next.text.toString())
+                            val launch = if (BuildConfig.RUNTIME_BASE.isNotEmpty() && !LocalRuntime.installed(context))
+                                R.string.installer_setup else R.string.shell_start
+                            assertEquals(activity.getString(launch), next.text.toString())
                             back.performClick()
                             assertTrue(message.text.startsWith(activity.getString(R.string.setup_position, 2)))
                             assertFalse(LocalRuntime.state.serviceActive)
                         } finally {
                             guide.dismiss()
                         }
+                        val root = activity.window.decorView
+                        assertTrue(requireNotNull(find(root, activity.getString(R.string.home_menu))).performClick())
+                        assertNotNull(find(root, activity.getString(R.string.home_title)))
                     }
                 } finally {
                     instrumentation.runOnMainSync { activity.finish() }

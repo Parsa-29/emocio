@@ -73,7 +73,9 @@ class AlwaysOnAndroidTest {
         try {
             val view = activity.window.decorView
             val off = activity.getString(R.string.always_off)
-            await { button(view, activity.getString(R.string.shell_start)) != null }
+            val start = if (BuildConfig.RUNTIME_BASE.isNotEmpty() && !LocalRuntime.installed(context))
+                R.string.installer_setup else R.string.shell_start
+            await { button(view, activity.getString(start)) != null }
             if (!context.resources.getBoolean(R.bool.sealed_lab)) {
                 inst.runOnMainSync { assertNull(button(view, off)) }
                 return
