@@ -78,7 +78,7 @@ distribution. No signing credentials are stored in the repository.
 
 ## Local validation on 2026-12-28
 
-On AgentCheck_API_36 the final isolated test passed all five cases. The
+On the dedicated API 36 emulator the final isolated test passed all five cases. The
 signed test APK was 16,596,348 bytes. The unsigned HTTPS packaging check
 produced a 16,591,240-byte APK with an intentionally nonresolving example
 origin and test public key. Neither small APK included any guest images.
