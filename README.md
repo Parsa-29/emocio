@@ -11,8 +11,6 @@
 
 **Emocio runs a Linux workspace on Android.** Ask Claude Code or Codex to fix a bug, run the tests, then review the changes from a paired browser. The shell, Git repository and development tools run on the Android device. Your AI provider runs the model and receives the context you send.
 
-> **Experimental preview** · Tested on an Android 16 ARM64 emulator. Screen-off sessions work in short tests. See the [phone pilot checklist](docs/phone-pilot.md) for battery, thermal and long-running tests.
-
 ## Inside the app
 
 <p align="center">
@@ -58,7 +56,7 @@ Use [Studio](docs/studio.md) to choose a project and agent. To inspect local edi
 
 - **Files and packages** persist on the Linux disk across clean restarts. The terminal and the GitHub workspace use separate disks. Clearing app data or uninstalling Emocio removes both.
 - **Agent sign-ins** are temporary by default. [Studio](docs/studio.md) offers per-profile login storage protected by Android Keystore. An interrupted shutdown can require a fresh sign-in.
-- **Remote access** requires pairing. A connected client can run commands and read files. Keep codes private, review changes before applying them and use a test project for the pilot.
+- **Remote access** requires pairing. A connected client can run commands and read files. Keep pairing codes private, start with a test project and review changes before applying them.
 
 ## Linux terminal
 
@@ -68,7 +66,7 @@ Use [Studio](docs/studio.md) to choose a project and agent. To inspect local edi
 The terminal runs an ARM64 Alpine guest with an interactive PTY. Try `apk add --no-cache jq` or `setup-claude`. See the [terminal guide](docs/linux-terminal.md) for network destinations and storage limits. Stop the terminal before switching to the GitHub workspace.
 
 - **Web Terminal** serves the browser client on Android at `http://127.0.0.1:18787/`. Use the [connection and revocation guide](docs/web-terminal.md). The separate **Connect Mac via ADB** option uses the [Mac launcher](tools/web-terminal.command).
-- **Encrypted relay** uses a one-time QR code. Choose the [local lab](docs/sealed-relay.md) with `-PremoteLab` or the [hosted pilot](docs/hosted-relay.md) with `-PhostedRelay` and an enrolled device. The default build has no public relay configured.
+- **Encrypted relay** uses a one-time QR code. Choose the [local lab](docs/sealed-relay.md) with `-PremoteLab` or the [hosted relay](docs/hosted-relay.md) with `-PhostedRelay` and an enrolled device. The default build has no public relay configured.
 - **Remote HTTPS** connects to a [gateway you operate](docs/remote-https.md). Its operator has full access to the Linux terminal.
 - **Local relay lab only** — [Trusted devices](docs/sealed-relay.md#trusted-devices) can reconnect after a Linux restart. [Remember browser](docs/sealed-relay.md#return-after-quitting-chrome) lets a browser return to an active session. [Always-on](docs/sealed-relay.md#always-on) starts Linux after reboot and first unlock for approved browsers. **Stop** disables automatic startup.
 
