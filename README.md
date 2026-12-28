@@ -6,7 +6,9 @@
   <a href="#get-started"><b>Get started</b></a> &nbsp;·&nbsp;
   <a href="https://emocio.dev/">Website</a> &nbsp;·&nbsp;
   <a href="https://emocio.dev/docs">Docs</a> &nbsp;·&nbsp;
-  <a href="https://emocio.dev/docs/api">API</a>
+  <a href="https://emocio.dev/docs/api">API</a> &nbsp;·&nbsp;
+  <a href="docs/guides/index.md">Markdown guides</a> &nbsp;·&nbsp;
+  <a href="skills/emocio/SKILL.md">Agent skill</a>
 </p>
 
 **Emocio runs a Linux workspace on Android.** Ask Claude Code or Codex to fix a bug, run the tests, then review the changes from a paired browser. The shell, Git repository and development tools run on the Android device. Your AI provider runs the model and receives the context you send.

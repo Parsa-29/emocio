@@ -60,7 +60,7 @@ emocio diff | branch NAME | commit FILE MESSAGE | rollback
 emocio login|logout|status|run|remote codex|claude
 emocio supervise codex|claude | health
 emocio pair codex | reconnect codex | unpair codex
-emocio mcp status | enable [--demo] --confirm | probe | disable
+emocio mcp status | enable [--demo] [--confirm] | probe | serve | disable
 emocio snapshot FILE ... [--confirm] | container --confirm
 emocio worktree NAME | network [only HOST ... | off | default]
 emocio restore MANAGER --confirm | harness --help
