@@ -12,7 +12,7 @@ In the emulator lab, [Always-on](sealed-relay.md#always-on) starts only the term
 
 ## First run
 
-1. From the report tap **Start Linux terminal** or **გაუშვი Linux-ის ტერმინალი**. After the first boot tap **Open terminal**. Allow about 2.7 GiB free after APK installation for a clean setup. The new data image has a capacity of 1152 MiB.
+1. From the report tap **Start Linux terminal**. After the first boot tap **Open terminal**. Allow about 2.7 GiB free after APK installation for a clean setup. The new data image has a capacity of 1152 MiB.
 2. In the shell try `uname -m`, `tty`, `stty size`, `df -h /` and `apk add --no-cache jq`. The initial interactive shell is BusyBox ash. Use `apk add bash` and `bash` to change it.
 3. Run `setup-claude` to add Anthropic's stable Alpine repository, install Bash, Git, curl and Claude Code, and print the installed version. Run `claude` inside a trusted project. Use your own account in the official sign-in flow. Never paste credentials into chat. The default Claude configuration directory is on a temporary filesystem and disappears when this VM stops.
 4. **Copy** displays selectable text, including wrapped links. **Paste** asks before submitting control characters. Use the lower keyboard row for arrows, Tab, Esc and Ctrl+C. Back leaves the session running. **Stop** ends shell jobs and unmounts the terminal disk. Use it after commands finish. An Android force-stop, storage exhaustion or emulator crash may lose unsynced writes.
