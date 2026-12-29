@@ -31,6 +31,8 @@ object LocalRuntime {
     @Volatile var latestBenchmark: BootBenchmark? = null
         private set
 
+    internal fun guestLoad() = current?.load?.fresh(SystemClock.elapsedRealtime())
+
     fun installed(context: Context) = File(context.noBackupFilesDir,
         if (BuildConfig.RUNTIME_BASE.isEmpty()) "runtime/installed" else "runtime/active").isFile
 
@@ -452,6 +454,8 @@ private class Session(private val context: android.app.Application, private val 
         send("STOP")
     }
     val cancelled get() = shutdown.cancelled
+    @Volatile var load: GuestLoad? = null
+        private set
     @Volatile private var child: Process? = null
     @Volatile private var deadline = Long.MAX_VALUE
     @Volatile private var timedOut = false
@@ -587,7 +591,10 @@ private class Session(private val context: android.app.Application, private val 
             var reason = "Startup"
             process.inputStream.bufferedReader().useLines { lines ->
                 lines.forEach { line ->
-                    if (line == "AC STOPPED" && (cancelled || terminal)) {
+                    // Optional numeric side channel. Never log it or treat it as proof of liveness.
+                    if (terminal && ready && line.startsWith("EMOCIO_PERF ")) {
+                        load = GuestLoad.parse(line, SystemClock.elapsedRealtime())
+                    } else if (line == "AC STOPPED" && (cancelled || terminal)) {
                         acknowledged = true
                         Log.i(TAG, "Workspace unmounted")
                     } else if ((!cancelled || !ready) && line.startsWith("AC ")) {

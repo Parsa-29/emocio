@@ -49,7 +49,7 @@ private val EDGE = EmocioStyle.edge
 private val CARD = EmocioStyle.surface
 private val ALERT = Color.rgb(255, 183, 143)
 
-private enum class Screen { INTRO, MANAGE, REPORT, SAMPLE }
+private enum class Screen { INTRO, MANAGE, REPORT, SAMPLE, HISTORY }
 private enum class Action { READ, PREPARE, PATCH }
 
 // Serialize check-and-write operations even while the activity is being recreated.
@@ -72,6 +72,13 @@ class MainActivity : Activity() {
     private var pendingSetup: RestartSetup? = null
     private var lastPhase: LocalPhase? = null
     private var localCard: RuntimeCard? = null
+    private var history: PerformanceHistory? = null
+    private var rangeMinutes = 60
+
+    private fun powerChanged(row: Reading) {
+        localCard?.bindPower(row)
+        history?.update(row)
+    }
     internal var registration: Registration? = null
         private set
     private var registering = false
@@ -131,12 +138,14 @@ class MainActivity : Activity() {
         }
         if (savedInstanceState?.getBoolean("reportFromControls") == true) reportOrigin = Screen.MANAGE
         openWhenReady = savedInstanceState?.getBoolean("openWhenReady") == true
+        rangeMinutes = savedInstanceState?.getInt("rangeMinutes", 60) ?: 60
         val last = savedInstanceState?.getString("screen")
         load(last?.let { Screen.valueOf(it) })
     }
 
     override fun onStart() {
         super.onStart()
+        PerformanceMonitor.watch(application, ::powerChanged)
         LocalRuntime.observe(::showRuntime)
         showRuntime(LocalRuntime.state)
         if (localAvailable) refreshStorage()
@@ -150,6 +159,7 @@ class MainActivity : Activity() {
         claudeDialog?.dismiss()
         remoteDialog?.dismiss()
         if (!isChangingConfigurations) openWhenReady = false
+        PerformanceMonitor.unwatch(::powerChanged)
         LocalRuntime.detach(::showRuntime)
         super.onStop()
     }
@@ -334,6 +344,7 @@ class MainActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("openWhenReady", openWhenReady)
         outState.putString("screen", screen.name)
+        outState.putInt("rangeMinutes", rangeMinutes)
         outState.putBoolean("reportFromControls", reportOrigin == Screen.MANAGE)
         super.onSaveInstanceState(outState)
     }
@@ -453,8 +464,8 @@ class MainActivity : Activity() {
 
     private fun LinearLayout.brand() {
         val row = block(horizontal = true)
-        if (screen == Screen.MANAGE || (screen == Screen.REPORT && localAvailable)) {
-            val back = if (screen == Screen.REPORT && reportOrigin == Screen.MANAGE)
+        if (screen == Screen.MANAGE || screen == Screen.HISTORY || (screen == Screen.REPORT && localAvailable)) {
+            val back = if (screen != Screen.MANAGE && reportOrigin == Screen.MANAGE)
                 R.string.setup_previous else R.string.home_menu
             row.action(back, primary = false, compact = true, click = ::goBack).apply {
                 setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.home_return, 0, 0, 0)
@@ -508,6 +519,7 @@ class MainActivity : Activity() {
 
     private fun render() {
         localCard = null
+        history = null
         freeStorage = null
         readings = null
         content.removeAllViews()
@@ -527,6 +539,9 @@ class MainActivity : Activity() {
             Screen.INTRO, Screen.MANAGE -> intro()
             Screen.REPORT -> summary()
             Screen.SAMPLE -> sample()
+            Screen.HISTORY -> {
+                history = PerformanceHistory(content, rangeMinutes) { rangeMinutes = it }
+            }
         }
         localCard?.show(LocalRuntime.state)
         scroll.scrollTo(0, 0)
@@ -543,7 +558,7 @@ class MainActivity : Activity() {
         screen = when (screen) {
             Screen.INTRO -> { finish(); return }
             Screen.MANAGE -> Screen.INTRO
-            Screen.REPORT -> if (reportOrigin == Screen.MANAGE && LocalRuntime.state.serviceActive)
+            Screen.HISTORY, Screen.REPORT -> if (reportOrigin == Screen.MANAGE && LocalRuntime.state.serviceActive)
                 Screen.MANAGE else Screen.INTRO
             Screen.SAMPLE -> Screen.REPORT
         }
@@ -1127,6 +1142,11 @@ class MainActivity : Activity() {
         private val ram: TextView
         private val diskBar = CapacityBar(this@MainActivity)
         private val ramBar = CapacityBar(this@MainActivity)
+        private val temperature: TextView
+        private val thermal: TextView
+        private val level: TextView
+        private val charge: TextView
+        private val warning: TextView
 
         init {
             val heading = if (screen == Screen.MANAGE) R.string.home_manage else R.string.home_title
@@ -1162,6 +1182,37 @@ class MainActivity : Activity() {
             disk = reading(R.string.home_storage, diskBar)
             metrics.addView(View(this@MainActivity), LayoutParams(20.dp, 1))
             ram = reading(R.string.home_memory, ramBar)
+            val power = status.block(14, horizontal = true).apply { gravity = Gravity.TOP }
+            val heat = power.block(weight = 1f)
+            heat.label(getString(R.string.perf_temp), 12, GRAY)
+            temperature = heat.label("", 17, top = 4, bold = true)
+            thermal = heat.label("", 12, GRAY, top = 2)
+            power.addView(View(this@MainActivity), LayoutParams(20.dp, 1))
+            val battery = power.block(weight = 1f)
+            battery.label(getString(R.string.perf_battery), 12, GRAY)
+            level = battery.label("", 17, top = 4, bold = true)
+            charge = battery.label("", 12, GRAY, top = 2)
+            warning = status.label(getString(R.string.perf_warning), 13, ALERT, top = 6).apply {
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            }
+            fun openHistory() {
+                if (busy) return
+                reportOrigin = screen
+                screen = Screen.HISTORY
+                render()
+            }
+            power.isFocusable = true
+            power.contentDescription = getString(R.string.perf_open)
+            power.setOnClickListener { openHistory() }
+            status.action(R.string.perf_title, 6, primary = false, compact = true, click = ::openHistory).apply {
+                gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                setTextColor(ACCENT)
+                setPadding(0, 0, 0, 0)
+                layoutParams = LayoutParams(MATCH_PARENT, 48.dp)
+                background = RippleDrawable(ColorStateList.valueOf(0x33ff820c), shape(CARD, 8), null)
+                setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.home_angle, 0)
+            }
+            status.setPadding(18.dp, 17.dp, 18.dp, 4.dp)
             refreshMetrics()
             body = card.block()
         }
@@ -1171,6 +1222,30 @@ class MainActivity : Activity() {
             ram.text = availableRam(report.available)
             diskBar.bind(report.free, report.storageTotal)
             ramBar.bind(report.available, report.ram)
+            bindPower(PerformanceMonitor.latest)
+        }
+
+        fun bindPower(row: Reading?) {
+            val unknown = getString(R.string.unknown)
+            val heat = if (row == null) report.thermal else row.thermal
+            val temp = if (row == null) report.batteryTenths else row.temperature
+            val charging = if (row == null) report.charging else row.charging
+            temperature.text = temp?.let { getString(R.string.check_temperature, it / 10.0) } ?: unknown
+            thermal.text = heat?.let { resources.getStringArray(R.array.thermal_levels).getOrNull(it) } ?: unknown
+            thermal.setTextColor(thermalColor(heat))
+            warning.visibility = if ((heat ?: 0) >= 3) View.VISIBLE else View.GONE
+            level.text = row?.level?.let { getString(R.string.perf_percent, it) } ?: unknown
+            charge.setText(when {
+                charging == false -> R.string.perf_power
+                charging == null -> R.string.unknown
+                row?.level == 100 -> R.string.perf_full
+                else -> R.string.perf_charging
+            })
+            row?.availableMiB?.let {
+                val bytes = it * 1048576L
+                ram.text = capacity(bytes)
+                ramBar.bind(bytes, report.ram)
+            }
         }
 
         private fun connections() {

@@ -1,12 +1,12 @@
-# Agent Studio · გამოყენება და შემოწმება
+# Agent Studio · Usage and verification
 
-[ხუთი ფაზის საწყისი გეგმა](superpowers/plans/2026-12-27-agent-studio.md) აღწერს მიზნებს. ქვემოთ ცალ-ცალკე წერია განხორციელებული და დარჩენილი სამუშაო. შემოწმების გარემოა Emocio_API_36, ARM64, ლოკალური HTTPS Relay და დროებითი Chrome პროფილი.
+The [original five-phase plan](superpowers/plans/2026-12-27-agent-studio.md) describes the goals. This report separates verified behavior from open questions. Tests used Emocio_API_36 on ARM64, a local HTTPS relay and a temporary Chrome profile.
 
-უახლესი ცვლილებები აღწერილია [დაწყვილების, სინქრონიზაციისა და Docker-ის გვერდზე](remote-workflows.md). ქვემოთ მოცემული ანგარიში აღწერს საწყის Studio ვერსიას (65f61ab).
+See [pairing, sync and Docker](remote-workflows.md) for later changes. This report covers the initial Studio version (65f61ab).
 
-## პირველი პროექტი
+## Your first project
 
-გაუშვი Linux-ის ტერმინალი, გახსენი ტერმინალი და აირჩიე **სტუდია**. ბრძანებას წინასწარ ნახავ. დაადასტურე მხოლოდ მაშინ, როცა shell ცარიელ სტრიქონზე ელოდება ბრძანებას. აქტიური პროექტი აგენტის სამუშაო საქაღალდეს განსაზღვრავს. ტერმინალში გადასასვლელად ცალკე გამოიყენე `cd`.
+Start the Linux terminal, open it and select **Studio**. Review the command and confirm it only when the shell is waiting at an empty prompt. The active project sets the agent's working directory. Use `cd` separately to change the terminal's working directory.
 
 ```sh
 emocio new demo
@@ -16,13 +16,13 @@ emocio plan
 emocio status codex
 ```
 
-შესვლისთვის გამოიყენე `emocio login codex` ან `emocio login claude`. Claude-ის დაუყენებლობისას სტუდია გთავაზობს `setup-claude`-ს. `emocio run codex` და `emocio remote claude` ორივე აგენტთან მუშაობის ორ რეჟიმს აჩვენებს. შეცვალე აგენტის სახელი საჭიროებისამებრ. გაჩერება შეგიძლია **Ctrl+C**-ით. ანგარიშიდან გასასვლელად აირჩიე სტუდიაში შესაბამისი აგენტი და **ანგარიშიდან გასვლა**. Linux-ის გაჩერება ორივე დროებით პროფილს შლის. პროექტები და დაყენებული პაკეტები დისკზე რჩება.
+Use `emocio login codex` or `emocio login claude` to sign in. Studio offers `setup-claude` if Claude is missing. Try `emocio run codex` for a local session or `emocio remote claude` for remote control. Substitute the other agent's name as needed. Press **Ctrl+C** to stop. To sign out, select the agent in Studio and choose **Sign out**. Stopping Linux clears both temporary profiles. Projects and installed packages stay on disk.
 
-ორივე აგენტს შეუძლია საერთო ჯგუფის პროექტების შეცვლა. ეს დაყოფა ერთმანეთისგან აცალკევებს შესვლის საქაღალდეებს. მავნე კოდის იზოლაციისთვის საკმარისი არ არის. გამოიყენე მხოლოდ სანდო პროექტები. არსებული Claude Vault მხოლოდ თავდაპირველი shell-ის პროფილს ემსახურება. არ გადააკოპირო ავტორიზაციის კოდები, პროფილები ან ქუქიები.
+Both agents can edit projects in the shared group. Their sign-in directories are separate, but this offers insufficient protection against malicious code. Use only trusted projects. The original Claude Vault serves only the initial shell profile. Never copy authorization codes, profiles or cookies.
 
-## Mac-იდან გადატანა
+## Transfer a project from a Mac
 
-რეპოს ძირიდან შექმენი საცდელი ექსპორტი. ფაილები გაგზავნამდე შეამოწმე. საქაღალდის ამრჩევი ვერ ამოწმებს სიმბოლურ ბმულებს და საიდუმლო მონაცემების ყველა ფორმას.
+Create a test export from the repository root. Review the files before sending them. The folder picker cannot reliably detect symlinks or every type of secret.
 
 ```sh
 lab=$(mktemp -d)
@@ -31,7 +31,7 @@ python3 -I -B tools/migration/cli.py plan "$lab/shop"
 python3 -I -B tools/migration/cli.py export "$lab/shop" "$lab/reviewed" --plain --file sample.py --file check.py
 ```
 
-ლოკალურ [დაშიფრულ ტერმინალში](sealed-relay.md) დაწყვილების შემდეგ აირჩიე **Upload reviewed folder**, მიუთითე მხოლოდ `reviewed` და გადაამოწმე სია. მაქსიმუმ 2 048 UTF-8 ფაილი, თითოეული 1 MiB-მდე და ჯამში 8 MiB-მდე. უკუმიმართულებით ლიმიტია 64 ფაილი და 256 KiB. დაელოდე `Ready` პასუხს. პროექტი ავტომატურად არ იქმნება. გაუქმებისთვის გამოიყენე `emocio discard --confirm`. მიღებული ფაილები დროებითია Linux-ის გაჩერებამდე.
+After pairing through the [local encrypted terminal](sealed-relay.md), choose **Upload reviewed folder**, select only `reviewed` and check the list. Uploads allow up to 2,048 UTF-8 files, each up to 1 MiB, with an 8 MiB total limit. Transfers in the other direction allow 64 files and 256 KiB total. Wait for `Ready`. You must create the project explicitly. To cancel, run `emocio discard --confirm`. Incoming files expire when Linux stops.
 
 ```sh
 emocio inbox
@@ -43,9 +43,9 @@ emocio commit sample.py baseline
 emocio worktree verify
 ```
 
-ეს ბრძანებები განკუთვნილია მხოლოდ ზემოთ შექმნილი დემოსთვის. სხვა პროექტზე ჯერ ნახე `emocio plan`. მაგალითად, `emocio restore npm --confirm` ითხოვს შესაბამის lockfile-ს და უკვე დაყენებულ ხელსაწყოს. პაკეტების ინსტალაცია და კონფიგურაცია კოდის შესრულების რისკს შეიცავს. პროექტის მიღება თავისით არაფერს აყენებს.
+Use these commands only for the demo above. For other projects, review `emocio plan` first. For example, `emocio restore npm --confirm` requires a matching lockfile and an installed package manager. Package installation and configuration may execute code. Receiving a project alone installs nothing.
 
-[ინსტრუქციების პაკეტი](../tools/harness/README.md) ცალკე მოამზადე `stage` და `export --harness --plain` ბრძანებებით. ანალოგიურად გააგზავნე საქაღალდე, შემდეგ ტერმინალში ნახე ცვლილებები. ხელახლა გადაამოწმე ინსტრუქციები და თითოეული Skill. მხოლოდ თანხმობისას ჩაანაცვლე APPROVAL შემოწმების შედეგში მოცემული მნიშვნელობით.
+Prepare the [instruction bundle](../tools/harness/README.md) separately with `stage` and `export --harness --plain`. Transfer the folder the same way, then inspect the diff in the terminal. Review the instructions and each skill. Only if you approve the changes, replace APPROVAL with the value from the review.
 
 ```sh
 emocio harness import /run/incoming /projects/shop --diff
@@ -53,26 +53,26 @@ emocio harness import /run/incoming /projects/shop --apply APPROVAL
 emocio discard --confirm
 ```
 
-## შემოწმების შედეგები
+## Verification results
 
-| გეგმა | რა შემოწმდა | დარჩენილი საზღვარი |
+| Plan items | What we verified | Limitations |
 | --- | --- | --- |
-| 01–02 | ARM64 Linux-ში Codex 0.180.0, Claude Code, ორივე CLI-ის Remote Control პარამეტრები, იზოლირებული Codex-ის შესვლის არქონა | CLI-ის ხელმისაწვდომობა ანგარიშთან კავშირს არ ადასტურებს |
-| 03–04 | ორივე პროვაიდერის ბრძანების გაშვება ხელმისაწვდომია სტუდიიდან | ChatGPT-ში ჰოსტის გამოჩენა, Claude-ით მართვა და რეალური დავალებები ცალკე ცოცხალ ცდას საჭიროებს |
-| 05–08 | ორი არაპრივილეგირებული მომხმარებელი, საერთო პროექტი, ცალკე Git worktree, ბრძანების გადახედვა, Ctrl+C, CLI-ის სტატუსი | ავტომატური აღდგენა ეხება ჩვენს Relay-ს. პროვაიდერის დაკავშირების მდგომარეობას და აღდგენას ცალკე არ ვმართავთ |
-| 09–10 | შექმნა, სია, არჩევა, გადატვირთვის შემდეგ აღდგენა, ლოკალური მიღება, HTTPS clone-ის შეზღუდული ფორმატი | ამ ცდაში კერძო ანგარიშს და რეალურ clone-ს არ დავკავშირებივართ |
-| 11–14 | Git და Python ჩაშენებულია. ინსტრუმენტებისა და lockfile-ების აღმოჩენა, Compose რისკების ტექსტური შემოწმება, ინსტალაციის გეგმა | ყველა toolchain-ის ვერსია არ დატესტილა. Docker-ის სოკეტი ტერმინალში არ არის. Compose პროექტი არ გაშვებულა |
-| 15–17 | `emocio network only github.com`, `off` და `default`, საცავი, Git commit, branch, diff, revert და worktree | აქტიური პროექტის რეჟიმი მთელ ტერმინალში ახალ კავშირებზე ვრცელდება. სხვა პროექტზე გადასვლამდე გააჩერე აგენტები. უკვე გახსნილი კავშირების დასახურად გადატვირთე Linux. პაკეტების ზუსტი წინასწარი ზომა უცნობია |
-| 18–22 | [Mac CLI](../tools/migration/README.md), QR, ბრაუზერიდან გადაცემა, SHA-256, დროებითი საცავი და ახალი პროექტის ცალკე დადასტურება | ბრაუზერი იღებს მხოლოდ შემოწმებულ plain ექსპორტს. მექანიზმი ლოკალურ ლაბორატორიაშია |
-| 23–24 | Git-ის შერჩეული ფენები ლოკალურ ZIP-ში, ცვლადების სახელები და სინთეზური დაშიფრული საცავის ცდა | ბრაუზერი გზავნის სამუშაო ფაილებს. ისტორია, რეალური საიდუმლოებები და ბრაუზერის სესიები არ გადადის |
-| 25–27 | სინთეზური Python პროექტის კომპილაცია და ტესტი ემულატორზე, ლოკალური არქივის გაგრძელება, ფრაგმენტების განმეორების ტესტი | npm, pnpm, Bun და uv აღდგენა მოითხოვს ცალკე დასტურს და ხელმისაწვდომ პაკეტებს. ბრაუზერში ხელახლა არჩევა თავიდან გზავნის ნაწილებს, ემულატორი ადარებს უკვე მიღებულს იმავე VM-ში |
-| 28–30 | გამორთულ ეკრანზე AGENTS.md და SKILL.md მიღება, განსხვავება და დადასტურება. MCP კლასიფიკაცია და გამორთული შაბლონები | აქტიური MCP-ის დაყენება ცალკე განიხილება |
-| 31–35 | შესვლა და გაუქმება სიმულაციით, ინსტრუქციები, გამორთული hooks, შერჩეული აღწერები, კონფლიქტები, ორმხრივი შედარება ორ ლოკალურ საქაღალდეზე | ფაილები იცვლება სათითაოდ. შეწყვეტისას გადაამოწმე განსხვავებები. ცოცხალი OAuth და ტელეფონიდან Mac-ზე ავტომატური სინქრონიზაცია დარჩენილია |
-| 36–43 | [სადიაგნოსტიკო APK](phone-pilot.md), ABI და SDK შეზღუდვები, ELF შემოწმება, RAM, CPU, დისკი, ჩატვირთვის გაზომვები და სენსორების ჩვენება | ფიზიკური ტელეფონი, 16 KiB გარემოში გაშვება და ხანგრძლივი დატვირთვა ცალკე შემოწმდება |
+| 01–02 | Codex 0.180.0 and Claude Code on ARM64 Linux, Remote Control options for both CLIs and the absence of a signed-in account in the isolated Codex profile | CLI availability alone leaves account connectivity unverified |
+| 03–04 | Studio can launch both providers' commands | Host visibility in ChatGPT, control from Claude and real tasks require separate live tests |
+| 05–08 | Two unprivileged users, a shared project, separate Git worktree, command preview, Ctrl+C and CLI status | Automatic recovery covers the Emocio relay. Studio does not manage provider connection state or recovery |
+| 09–10 | Create, list and select projects, restore the selection after restart, receive local files and restrict HTTPS clone URLs | This test used neither a private account nor a live clone |
+| 11–14 | Bundled Git and Python, tool and lockfile detection, static checks for Compose risks and an installation plan | Some toolchain versions remain untested. The terminal has no Docker socket. No Compose project ran |
+| 15–17 | `emocio network only github.com`, `off` and `default`, storage, Git commit, branch, diff, revert and worktree | The active project's policy applies to all new terminal connections. Stop agents before switching projects. Restart Linux to close existing connections. Exact package sizes are unknown in advance |
+| 18–22 | [Mac CLI](../tools/migration/README.md), QR pairing, browser transfer, SHA-256, temporary storage and separate confirmation for new projects | The browser accepts only reviewed plain exports. This workflow runs in the local lab |
+| 23–24 | Selected Git state in a local ZIP, environment variable names and an encrypted vault test with synthetic data | The browser sends working files only. History, real secrets and browser sessions stay behind |
+| 25–27 | Compilation and testing of a sample Python project on the emulator, local archive resumption and repeated chunks | Restoring with npm, pnpm, Bun or uv requires separate confirmation and available packages. Reselecting a folder in the browser resends chunks. The emulator compares them with chunks already received in the same VM |
+| 28–30 | Receiving, comparing and approving AGENTS.md and SKILL.md with the screen off, MCP classification and disabled templates | Enabling MCP servers requires separate review |
+| 31–35 | Simulated sign-in and revocation, instructions, disabled hooks, selected descriptions, conflicts and two-way comparison of two local folders | Files change one at a time. Review the diff after interruptions. Live OAuth and automatic phone-to-Mac sync remain unverified |
+| 36–43 | [Diagnostic APK](phone-pilot.md), ABI and SDK limits, ELF checks, RAM, CPU, disk, startup timings and sensor readings | Physical phones, launches with 16 KiB pages and sustained load require separate tests |
 
-## ტესტების გამეორება
+## Repeat the tests
 
-პროექტის [სტანდარტული შემოწმებების](../AGENTS.md) გარდა გამოიყენე შემდეგი ბრძანებები.
+Run these commands in addition to the [standard project checks](../AGENTS.md).
 
 ```sh
 python3 -B -m unittest discover -s lab/linux
@@ -81,4 +81,4 @@ python3 -B -m unittest discover -s tools/harness
 python3 -B -m unittest discover -s tools -p test_check_apk.py
 ```
 
-`StudioLiveTest` განკუთვნილია მხოლოდ სუფთა `dev.emocio.uitest` ასლისთვის Emocio_API_36-ზე. ააწყვე `-PisolatedChecks -PliveBrowserCheck` პარამეტრებით და მიუთითე runner-ს `-e studio yes -e class dev.emocio.StudioLiveTest`. Claude-ის დამატებითი ინსტალაცია ცალკე არჩევანია. ნამდვილი ბრაუზერის ცდისას გამოიყენე დროებითი პროფილი, QR და ზემოთ აღწერილი დემო. არ შეინახო დაწყვილების ბმული ან ტერმინალის პირადი შიგთავსი.
+Run `StudioLiveTest` only on a clean `dev.emocio.uitest` installation on Emocio_API_36. Build with `-PisolatedChecks -PliveBrowserCheck` and pass `-e studio yes -e class dev.emocio.StudioLiveTest` to the runner. Installing Claude is optional. For a live browser test, use a disposable profile, a QR code and the demo above. Never save the pairing link or private terminal contents.

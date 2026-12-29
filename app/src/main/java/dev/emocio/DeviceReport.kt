@@ -59,13 +59,7 @@ data class DeviceReport(
                 }
         }.getOrDefault(false)
 
-        fun read(context: Context): DeviceReport {
-            val info = memory(context)
-            val storage = runCatching { StatFs(context.filesDir.path) }.getOrNull()
-            val free = storage?.availableBytes
-            val device = target(context)
-            val target = device.copy(payload = device.payload && payloadPresent(context))
-            val cores = Runtime.getRuntime().availableProcessors()
+        internal fun reading(context: Context, guest: GuestLoad?, available: Long = memory(context).availMem): Reading {
             val battery = runCatching {
                 context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
             }.getOrNull()
@@ -75,10 +69,24 @@ data class DeviceReport(
                 else -> null
             }
             val temperature = battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
-                ?.takeIf { it != Int.MIN_VALUE }
+                ?.takeIf { it in -1000..1500 }
             val thermal = if (Build.VERSION.SDK_INT >= 29) runCatching {
                 context.getSystemService(PowerManager::class.java)?.currentThermalStatus
             }.getOrNull() else null
+            val level = battery?.let { batteryPercent(it.getIntExtra(BatteryManager.EXTRA_LEVEL, -1),
+                it.getIntExtra(BatteryManager.EXTRA_SCALE, -1)) }
+            return Reading(System.currentTimeMillis(), temperature, level, charging, thermal,
+                (available / 1048576).toInt().takeIf { available > 0 }, guest?.cpu, guest?.agents)
+        }
+
+        fun read(context: Context): DeviceReport {
+            val info = memory(context)
+            val storage = runCatching { StatFs(context.filesDir.path) }.getOrNull()
+            val free = storage?.availableBytes
+            val device = target(context)
+            val target = device.copy(payload = device.payload && payloadPresent(context))
+            val cores = Runtime.getRuntime().availableProcessors()
+            val power = reading(context, null, info.availMem)
             val root = File(context.noBackupFilesDir, "runtime")
             val files = RuntimeFiles(root) { free ?: 0L }
             fun estimate(name: String) = if (!target.payload) null else runCatching {
@@ -88,7 +96,7 @@ data class DeviceReport(
                 info.totalMem.takeIf { it > 0 }, free, LinuxLabReport.read(context.filesDir, target.debug, target.virtual),
                 target, info.availMem.takeIf { it > 0 }, cores,
                 if (BuildConfig.PHONE_PILOT) GuestLimits.choose(info.availMem, cores, info.lowMemory) else limits(context),
-                charging, temperature, thermal,
+                power.charging, power.temperature, power.thermal,
                 context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true,
                 estimate("terminal.txt"), estimate("manifest.txt"), storage?.totalBytes,
                 stagedInstall = BuildConfig.RUNTIME_BASE.isNotEmpty() && SetupReadiness.hasStagedInstall(root))

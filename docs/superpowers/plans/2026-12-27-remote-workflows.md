@@ -1,29 +1,29 @@
-# Emocio • სამუშაო გეგმა P0–P2
+# Emocio · P0–P2 work plan
 
-**მიზანი** — Mac-ის გათიშვის შემდეგ Android-ზე პროექტი ხელმისაწვდომია. მომხმარებელი Claude-იდან ან ChatGPT-იდან მართავს სამუშაოს და ცვლილებების დაბრუნება შეუძლია. ქვემოთ მოცემული სია მიღების კრიტერიუმებია. საწყისი ვერსიაა 65f61ab.
+**Goal** — Keep a project available on Android after disconnecting the Mac. Let the user control work from Claude or ChatGPT and bring changes back. The checklist below defines acceptance criteria against the baseline at 65f61ab.
 
-**გარემო** — Emocio_API_36, ცალკე საცდელი აპი და გამოგონილი shop პროექტი. პირადი დისკი, Claude-ის საცავი, Relay-ის იდენტობა და სხვა მოწყობილობები უცვლელი რჩება. Android კოდი მითითებულია app/src/main/java/dev/emocio-თან მიმართებაში. თითოეული ეტაპი იწყება ახალი ჩავარდნილი ტესტით და მთავრდება იმავე ტესტისა და მეზობელი ფუნქციების ხელახალი შემოწმებით.
+**Environment** — Use Emocio_API_36, an isolated test app and a synthetic shop project. Leave the private disk, Claude vault, relay identity and other devices untouched. Android paths are relative to `app/src/main/java/dev/emocio`. Start each step with a failing test. Finish by rerunning it and checking related behavior.
 
-## P0 • პირველი გაშვება და ოფიციალური კლიენტები
+## P0 · First launch and official clients
 
-- [ ] **1. ერთი ღილაკი.** MainActivity.kt, LocalRuntime.kt, RuntimeFiles.kt, lab/linux/terminal.sh. ცარიელ ინსტალაციაზე მოამზადე დისკები, შეამოწმე CLI-ები და მიიყვანე მომხმარებელი პირველი პროექტის არჩევამდე. განმეორებული დაჭერა და კავშირის გაწყვეტა მონაცემებს არ შლის. შეამოწმე ადგილის დეფიციტი, Stop და ხელახალი გაშვება. ავტორიზაცია დამოუკიდებელი მოქმედებაა.
-- [ ] **2. Claude Code.** TerminalActivity.kt, lab/linux/agent-session, lab/linux/test_remote.py. შეამოწმე დაყენება, შესვლა და ინტერაქტიული remote-control იმავე პროექტში. გამორთულ ეკრანზე გახსენი სესია Claude-ის კლიენტიდან. ცოცხალი ცდის თანხმობის შემთხვევაში დაავალე მხოლოდ CLAUDE-TEST.txt-ის შექმნა გამოგონილი მარკერით. შეადარე ფაილი Android-ზე და გადაამოწმე Stop.
-- [ ] **3. Codex.** იმავე ფაილებს დაუმატე გაშვების, დაწყვილებისა და გაჩერების ცალკე მოქმედებები. ჯერ შეამოწმე შეფუთული CLI-ის მხარდაჭერა. foreground რეჟიმი და ხელით დაწყვილება ცალ-ცალკე დატესტე. დროებითი კოდი არ მოხვდეს ისტორიაში, ჟურნალში ან სურათში. ცოცხალი ცდისას ChatGPT-ში ზუსტად ამ ჰოსტზე შექმენი CODEX-TEST.txt და დაადასტურე ცვლილება ემულატორზე. წარუმატებელი დავალება ავტომატურად არ გაიმეორო.
-- [ ] **4. მიგრაცია.** tools/migration/cli.py, tools/sealed/client.js, lab/linux/terminal.py. ერთ პროცესში გააერთიანე შერჩეული პროექტის სია, გამორიცხული ფაილების ანგარიში, შემოწმება და ახალი ასლის შექმნა. შეადარე SHA-256, subdirectory და მიმდინარე Git ცვლილებები. გაწყვეტის შემდეგ დაზიანებული ფრაგმენტი ხელახლა მოითხოვე. უცნობ პროექტზე არაფერი გაუშვა.
-- [ ] **5. Skills და MCP.** tools/harness/migrate.py, lab/linux/emocio. გამოაჩინე გადასატანი ტექსტები და შეუთავსებელი სერვერები. ჯერ შეამოწმე ცვლილებების სია, შემდეგ ორივე Linux ანგარიშის უფლებები. მხოლოდ აშკარად შერჩეულ საცდელ MCP-ზე დაადასტურე tools/list, ერთი წაკითხვის ოპერაცია და გათიშვა. რეალურ სერვისებზე შესვლა ცალ-ცალკე. არ გადაიტანო ქუქიები, ტოკენები ან .env მნიშვნელობები.
-- [ ] **6. უწყვეტი მუშაობა.** RuntimeService.kt, AlwaysOnPolicy.kt, AutoRelay.kt. დატესტე ეკრანის გამორთვა, ქსელის დაკარგვა და დაბრუნება, პირველი განბლოკვა და Stop. დავალება არ უნდა გამეორდეს. გამიჯნე უკვე გაშვებული shell, ახალი VM და პროვაიდერის სესია. ხანგრძლივი ცდისას გაზომე ხელმისაწვდომობა, გაწყვეტები და RAM. მოკლე ცდა 24-საათიან შედეგს ვერ ჩაანაცვლებს.
+- [ ] **1. One-tap setup.** In `MainActivity.kt`, `LocalRuntime.kt`, `RuntimeFiles.kt` and `lab/linux/terminal.sh`, prepare disks on a clean install, check the CLIs and guide users to their first project. Preserve data across repeated taps and disconnections. Test low storage, Stop and restart. Keep sign-in separate.
+- [ ] **2. Claude Code.** In `TerminalActivity.kt`, `lab/linux/agent-session` and `lab/linux/test_remote.py`, verify installation, sign-in and interactive `remote-control` in the same project. Open the session from the Claude client while the emulator display is off. With approval for a live test, request only the creation of `CLAUDE-TEST.txt` with a synthetic marker. Compare the file on Android and verify Stop.
+- [ ] **3. Codex.** In the same files, add separate start, pair and stop actions. Check bundled CLI support first. Test foreground mode and manual pairing separately. Keep temporary codes out of history, logs and screenshots. For a live test, use ChatGPT to create `CODEX-TEST.txt` on this exact host and verify it on the emulator. Never retry a failed task automatically.
+- [ ] **4. Migration.** In `tools/migration/cli.py`, `tools/sealed/client.js` and `lab/linux/terminal.py`, combine a project inventory, an exclusions report, verification and creation of a fresh copy. Compare SHA-256 digests, subdirectories and current Git changes. Request damaged chunks again after interruption. Never run unknown project code.
+- [ ] **5. Skills and MCP.** In `tools/harness/migrate.py` and `lab/linux/emocio`, list transferable text and incompatible servers. Review changes first, then check both Linux users' permissions. Verify `tools/list`, one read operation and disconnection only on an explicitly selected test MCP server. Sign in to each live service separately. Exclude cookies, tokens and `.env` values.
+- [ ] **6. Continuous operation.** In `RuntimeService.kt`, `AlwaysOnPolicy.kt` and `AutoRelay.kt`, test screen off, network loss and recovery, first unlock and Stop. Prevent duplicate tasks. Distinguish an existing shell, a new VM and a provider session. Measure availability, disconnects and RAM during a sustained run. A short test cannot establish 24-hour reliability.
 
-## P1 • სამუშაო გარემო
+## P1 · Development environment
 
-- [ ] **7. ორმხრივი სინქრონიზაცია.** tools/migration/cli.py, tools/sealed/client.js, lab/linux/terminal.py. პროექტის დამტკიცებული ფაილების საერთო საწყისი ჰეშები გამოიყენე. ცვლილება შეამოწმე ორივე მიმართულებით. კონფლიქტი, წაშლა, გათიშვა და განმეორებული sync შეამოწმე ცალ-ცალკე. კონფლიქტისას ორივე ვერსია უნდა დარჩეს.
-- [ ] **8. Docker.** lab/linux/session.sh, lab/linux/emocio, lab/linux/test_toolchain.py. არსებული იზოლირებული engine გამოიყენე შერჩეული საცდელი პროექტის შესამოწმებლად. შეამოწმე ARM64, არსებული image, დროისა და მეხსიერების ზღვარი. ტერმინალს არ გაუზიარო Docker-ის პრივილეგირებული სოკეტი. წარმატებული run და Compose ცალ-ცალკე შეაფასე. Compose პაკეტი საწყის packages.lock-ში არ არის.
-- [ ] **9. ავტორიზაციის შენარჩუნება.** ClaudeVault.kt, ClaudeChannel.kt, lab/linux/claude_sync.py. დამახსოვრება ნაგულისხმევად გამორთული დარჩეს. შეამოწმე იზოლირებული პროფილები სინთეზური მონაცემებით, სუფთა restart, შეწყვეტილი ჩაწერა, დაზიანებული ჩანაწერი და logout. პროვაიდერის ნებართვის გაუქმება და ლოკალური წაშლა დამოუკიდებელი შედეგებია.
+- [ ] **7. Two-way sync.** In `tools/migration/cli.py`, `tools/sealed/client.js` and `lab/linux/terminal.py`, use shared baseline hashes for approved project files. Test changes in both directions. Check conflicts, deletion, disconnection and repeated sync separately. Keep both versions when conflicts occur.
+- [ ] **8. Docker.** In `lab/linux/session.sh`, `lab/linux/emocio` and `lab/linux/test_toolchain.py`, use the existing isolated engine to check the selected test project. Verify ARM64 support, the available image, time limits and memory limits. Keep the privileged Docker socket out of the terminal. Evaluate a successful container run and Compose separately. The baseline `packages.lock` excludes Compose.
+- [ ] **9. Sign-in persistence.** In `ClaudeVault.kt`, `ClaudeChannel.kt` and `lab/linux/claude_sync.py`, keep persistence off by default. Use synthetic data to test isolated profiles, clean restart, interrupted writes, damaged records and logout. Verify provider revocation and local deletion independently.
 
 ## P2 • Emocio MCP
 
-- [ ] **10. ადგილობრივი MCP.** tools/emocio-mcp/ და მისი ტესტები. დაიწყე stdio კლიენტით, ერთი დაწყვილებული სატესტო მოწყობილობით და device_status, list_projects, task_status, git_diff ოპერაციებით. გასაშვები დავალება შემოიფარგლოს შერჩეული პროექტითა და ავტორიზებული მოქმედებით. სესიის გაუქმების შემდეგ წვდომა შეწყდეს. არ გახსნა საჯარო პორტი და არ დაუშვა შეუზღუდავი shell. ოფიციალური Remote Control მისგან დამოუკიდებლად უნდა მუშაობდეს.
+- [ ] **10. Local MCP.** In `tools/emocio-mcp/` and its tests, start with a stdio client, one paired test device and the `device_status`, `list_projects`, `task_status` and `git_diff` operations. Restrict each task to the selected project and authorized action. End access when the session is revoked. Never expose a public port or an unrestricted shell. Official Remote Control must work independently.
 
-## შემოწმება
+## Verification
 
 ```sh
 ./gradlew --offline -PremoteLab :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
@@ -36,8 +36,8 @@ node --test tools/*.test.mjs tools/web/client.test.mjs tools/sealed/*.test.mjs a
 tools/sealed-browser.command --check
 ```
 
-UI ცდის წინ გადაამოწმე AVD-ის სახელი და ცალკე .uitest პაკეტი. მხოლოდ Emocio_API_36-ზე გაუშვი Gradle-ის connectedDebugAndroidTest იზოლირებულ რეჟიმში. ერთჯერადი ანგარიშის ცდამდე უნდა გავიდეს ყველა ლოკალური ტესტი.
+Before UI tests, check the AVD name and the separate `.uitest` package. Run Gradle's `connectedDebugAndroidTest` in isolated mode only on Emocio_API_36. All local tests must pass before the single account-backed test.
 
-საწყისი შემოწმება • 128 JVM, 185 Python და 104 JavaScript ტესტი წარმატებულია. Lint-ზე 0 შეცდომა და 1 არსებული გაფრთხილება. ამ შედეგში არ შედის ახალი UI ან ცოცხალი დავალება.
+**Baseline results** — 128 JVM, 185 Python and 104 JavaScript tests passed. Lint reported zero errors and one existing warning. These results exclude the new UI and any live task.
 
-ოფიციალური მითითებები — [Codex CLI](https://developers.openai.com/codex/cli/reference) და [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control).
+**Official references** — [Codex CLI](https://developers.openai.com/codex/cli/reference) and [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control).
