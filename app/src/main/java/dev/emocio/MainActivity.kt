@@ -69,6 +69,7 @@ class MainActivity : Activity() {
     private var reportOrigin = Screen.INTRO
     private var overlay: AlertDialog? = null
     private var installed = false
+    private var pendingSetup: RestartSetup? = null
     private var lastPhase: LocalPhase? = null
     private var localCard: RuntimeCard? = null
     internal var registration: Registration? = null
@@ -176,6 +177,7 @@ class MainActivity : Activity() {
         }
         if (scroll.keepScreenOn != keepOn) scroll.keepScreenOn = keepOn
         if ((!runtimeInstaller && state.phase == LocalPhase.BOOTING) || state.phase == LocalPhase.READY) installed = true
+        if (state.phase == LocalPhase.READY || state.phase == LocalPhase.STOPPED) pendingSetup = null
         if (localAvailable && state.phase.refreshStorageAfter(lastPhase)) refreshStorage()
         if (screen == Screen.MANAGE && state.phase == LocalPhase.STOPPED && localAvailable) {
             screen = Screen.INTRO
@@ -204,10 +206,9 @@ class MainActivity : Activity() {
                 freeStorage?.text = capacity(snapshot.free)
                 localCard?.refreshMetrics()
                 readings?.apply { removeAllViews(); diagnostics() }
-                if (!installed && hasMarker) {
-                    installed = true
-                    localCard?.show(LocalRuntime.state)
-                }
+                val newInstall = !installed && hasMarker
+                if (newInstall) installed = true
+                if (newInstall || (!installed && BuildConfig.SELF_SERVICE)) localCard?.show(LocalRuntime.state)
             }
         }
     }
@@ -280,10 +281,11 @@ class MainActivity : Activity() {
         render()
     }
 
-    private fun previewLogin(agent: String) {
+    private fun previewLogin(agent: String, status: Boolean = false, setup: Boolean = false) {
         val state = LocalRuntime.state
         if (!state.terminal || state.phase != LocalPhase.READY || state.webEnabled || state.alwaysOn) return
-        startActivity(Intent(this, TerminalActivity::class.java).putExtra("previewLogin", agent))
+        startActivity(Intent(this, TerminalActivity::class.java).putExtra("previewLogin", agent)
+            .putExtra("status", status).putExtra("setup", setup))
     }
 
     private fun openTerminal() {
@@ -304,6 +306,10 @@ class MainActivity : Activity() {
 
     private fun startMode(terminal: Boolean, update: Boolean = false) {
         if (changingClaude || LocalRuntime.state.serviceActive || registering) return
+        if (BuildConfig.SELF_SERVICE && terminal && !installed && !SetupReadiness.check(report).ready) {
+            deviceReport()
+            return
+        }
         if (BuildConfig.DEVICE_ENROLLMENT && !installed && !RelayEnrollment.registered(noBackupFilesDir)) {
             showRegistration { startMode(terminal, update) }
             return
@@ -341,6 +347,7 @@ class MainActivity : Activity() {
             val snapshot = DeviceReport.read(app)
             val available = snapshot.target.blocker() == null
             val hasMarker = available && LocalRuntime.installed(app)
+            val pending = if (runtimeInstaller) SetupJournal(app.noBackupFilesDir.resolve("runtime")).pending() else null
             var message: Int? = null
             val next = try {
                 val source = app.assets.open("shipping.py").bufferedReader().use { it.readText() }
@@ -362,6 +369,7 @@ class MainActivity : Activity() {
                 if (isDestroyed || isFinishing) return@runOnUiThread
                 busy = false
                 report = snapshot
+                pendingSetup = pending
                 localAvailable = available
                 installed = installed || hasMarker
                 stage = next
@@ -482,6 +490,8 @@ class MainActivity : Activity() {
                         .putString(LOCALE, if (choice == 0) "ka" else "en").apply()
                     recreate()
                 }
+            }.setNeutralButton(R.string.app_update_check) { _, _ ->
+                track(AppUpdates.show(this@MainActivity))
             }.setNegativeButton(android.R.string.cancel, null).show()
         track(dialog)
     }
@@ -564,6 +574,9 @@ class MainActivity : Activity() {
         return col.label(value, if (value.length > 12) 16 else 19, top = 5, bold = true)
     }
 
+    private fun availableRam(bytes: Long?) = bytes?.let { DeviceCheck.availableRam(it, resources.configuration.locales[0]) }
+        ?: getString(R.string.unknown)
+
     private fun capacity(bytes: Long?) = bytes?.let { DeviceCheck.displayBytes(it, resources.configuration.locales[0]) }
         ?: getString(R.string.unknown)
 
@@ -571,6 +584,9 @@ class MainActivity : Activity() {
         block(top = 16, horizontal = true).apply {
             label(getString(R.string.device_title), if (ka) 22 else 26, bold = true, weight = 1f)
             action(R.string.again, primary = false, compact = true) { load(Screen.REPORT) }
+        }
+        action(R.string.support_preview, 12, primary = false) {
+            track(SupportReport.preview(this@MainActivity, report, LocalRuntime.state, installed))
         }
         if (localAvailable) {
             guideLink()
@@ -627,13 +643,13 @@ class MainActivity : Activity() {
         label(getString(R.string.check_linux), 17, bold = true)
         label(getString(R.string.check_platform, target.sdk, capacity(target.pageBytes.takeIf { it > 0 }), current.cores),
             14, GRAY, top = 8)
-        label(getString(R.string.check_ram, capacity(current.available)), 14, GRAY, top = 4)
+        label(getString(R.string.check_ram, availableRam(current.available)), 14, GRAY, top = 4)
         val blocker = when (target.blocker()) {
-            RuntimeBlock.BUILD -> R.string.check_build
+            RuntimeBlock.BUILD -> R.string.setup_wrong_build
             RuntimeBlock.SDK -> R.string.check_sdk
             RuntimeBlock.ABI -> R.string.check_abi
             RuntimeBlock.PAGES -> R.string.check_pages
-            RuntimeBlock.FILES -> R.string.check_files
+            RuntimeBlock.FILES -> R.string.setup_missing_files
             null -> null
         }
         if (blocker != null) label(getString(blocker), 14, ALERT, top = 8)
@@ -659,6 +675,8 @@ class MainActivity : Activity() {
             // The packaged manifest describes a new install, not the active versioned image.
             label(getString(R.string.check_storage), 16, bold = true, top = 18)
             label(getString(R.string.home_existing_disk, capacity(current.free)), 14, GRAY, top = 8)
+        } else if (runtimeInstaller && current.stagedInstall) {
+            label(getString(R.string.setup_resume), 14, GRAY, top = 8)
         } else if (current.terminalStorage != null || current.projectStorage != null) {
             label(getString(R.string.check_storage), 16, bold = true, top = 18)
             fun disk(name: Int, plan: StoragePlan?) {
@@ -1089,6 +1107,7 @@ class MainActivity : Activity() {
         private val title: TextView
         private val progress = ProgressBar(this@MainActivity, null, android.R.attr.progressBarStyleHorizontal)
         private val body: LinearLayout
+        private var readinessLabel: String? = null
         private var phase: LocalPhase? = null
         private var webEnabled = false
         private var alwaysOn = false
@@ -1149,7 +1168,7 @@ class MainActivity : Activity() {
 
         fun refreshMetrics() {
             disk.text = capacity(report.free)
-            ram.text = capacity(report.available)
+            ram.text = availableRam(report.available)
             diskBar.bind(report.free, report.storageTotal)
             ramBar.bind(report.available, report.ram)
         }
@@ -1169,7 +1188,7 @@ class MainActivity : Activity() {
                 connect(R.string.web_sealed, R.drawable.home_relay) {
                     LocalRuntime.startSealed(applicationContext)
                 }
-                if (!BuildConfig.INSTALLER_LAB) connect(R.string.relay_register, R.drawable.home_relay) { showRegistration() }
+                if (BuildConfig.DEVICE_ENROLLMENT) connect(R.string.relay_register, R.drawable.home_relay) { showRegistration() }
             }
             if (BuildConfig.PHONE_PILOT || BuildConfig.PRODUCTION_RELAY) return
             connect(R.string.web_sealed, R.drawable.home_relay) {
@@ -1189,10 +1208,37 @@ class MainActivity : Activity() {
             connect(R.string.web_legacy, R.drawable.home_adb) { LocalRuntime.setWebEnabled(applicationContext, true) }
         }
 
+        private var dashboard: AgentDashboard? = null
+
         private fun terminalButton() {
-            if (BuildConfig.SELF_SERVICE) {
-                body.tool(R.string.onboard_login_claude, R.drawable.agent_claude) { previewLogin("claude") }
-                body.tool(R.string.onboard_login_codex, R.drawable.agent_openai) { previewLogin("codex") }
+            val snapshot = dashboard
+            if (BuildConfig.SELF_SERVICE || snapshot != null) {
+                body.label(getString(R.string.dashboard_title), 16, bold = true, top = 16)
+                fun row(name: String, agent: AgentHint?, login: Int, icon: Int) {
+                    val card = body.block(top = 8, card = true)
+                    card.label(if (name == "codex") "Codex" else "Claude Code", 15, bold = true)
+                    val details = if (agent == null) getString(R.string.dashboard_unavailable)
+                    else listOf(
+                        if (agent.installed) R.string.dashboard_installed else R.string.dashboard_missing,
+                        if (agent.credentials) R.string.dashboard_credentials else R.string.dashboard_anonymous,
+                        when (agent.remote) {
+                            RemoteHint.IDLE -> R.string.dashboard_idle
+                            RemoteHint.ACTIVE -> R.string.dashboard_active
+                            RemoteHint.REQUESTED -> R.string.dashboard_managed
+                        }
+                    ).joinToString(" · ") { getString(it) }
+                    card.label(details, 13, GRAY, top = 5)
+                    when {
+                        agent?.installed == false && name == "claude" ->
+                            card.tool(R.string.dashboard_setup, icon, true) { previewLogin(name, setup = true) }
+                        agent?.credentials == true ->
+                            card.tool(R.string.dashboard_check, icon, true) { previewLogin(name, status = true) }
+                        else -> card.tool(login, icon, true) { previewLogin(name) }
+                    }
+                }
+                row("claude", snapshot?.claude, R.string.onboard_login_claude, R.drawable.agent_claude)
+                row("codex", snapshot?.codex, R.string.onboard_login_codex, R.drawable.agent_openai)
+                if (snapshot != null) body.label(getString(R.string.dashboard_note), 12, GRAY, top = 8)
             }
             body.action(R.string.shell_open, 16, click = ::openTerminal).apply {
                 setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.home_shell, 0, R.drawable.home_forward, 0)
@@ -1314,10 +1360,12 @@ class MainActivity : Activity() {
 
         fun show(state: LocalState) {
             val installing = state.phase == LocalPhase.INSTALLING
-            if (installing && (phase != state.phase || percent != state.percent || installStep != state.detail)) {
+            if (installing) {
                 if (phase != state.phase || installStep != state.detail) {
                     installStep = state.detail
                     installTitle = when {
+                        runtimeInstaller && installStep == "retry" -> R.string.install_retrying
+                        runtimeInstaller && installStep == "catalog" -> R.string.install_catalog
                         runtimeInstaller && installStep == "fetch" -> R.string.installer_fetch
                         runtimeInstaller && installStep == "verify" -> R.string.installer_verify
                         installed -> R.string.local_verifying
@@ -1331,14 +1379,21 @@ class MainActivity : Activity() {
                     getString(R.string.installer_rate, progress.progress, it.bytesPerSecond / 1048576.0, it.secondsLeft)
                 } ?: getString(installTitle, progress.progress)
             }
+            if (runtimeInstaller && state.phase == LocalPhase.BOOTING) {
+                progress.progress = InstallMeter.boot(state.detail)
+            }
             // Keep the same Stop button and scroll position throughout the installation.
             if (state.phase == LocalPhase.BOOTING && phase == state.phase) {
                 title.setText(bootLabel(state.detail))
             }
-            if (phase == state.phase && wasInstalled == installed && phase != LocalPhase.FAILED && currentAgent == state.agent &&
+            val readiness = if (!installed && runtimeInstaller && BuildConfig.SELF_SERVICE &&
+                state.phase in listOf(LocalPhase.IDLE, LocalPhase.STOPPED)) SetupReadiness.check(report) else null
+            val advice = readiness?.message(this@MainActivity, report)
+            if (readinessLabel == advice && dashboard == state.dashboard && phase == state.phase && wasInstalled == installed && phase != LocalPhase.FAILED && currentAgent == state.agent &&
                 projectBusy == state.project.busy && webEnabled == state.webEnabled && browser == state.browser &&
                 remoteOrigin == state.remoteOrigin && sealedAddress == state.sealedAddress &&
                 alwaysOn == state.alwaysOn && waitingNetwork == state.waitingNetwork) return
+            readinessLabel = advice
             alwaysOn = state.alwaysOn
             waitingNetwork = state.waitingNetwork
             sealedAddress = state.sealedAddress
@@ -1347,6 +1402,7 @@ class MainActivity : Activity() {
             webEnabled = state.webEnabled
             projectBusy = state.project.busy
             currentAgent = state.agent
+            dashboard = state.dashboard
             wasInstalled = installed
             if (!state.terminal && phase == LocalPhase.READY && state.phase == LocalPhase.READY) {
                 agentBody?.apply {
@@ -1376,7 +1432,14 @@ class MainActivity : Activity() {
             title.accessibilityLiveRegion = if (installing) View.ACCESSIBILITY_LIVE_REGION_NONE
                 else View.ACCESSIBILITY_LIVE_REGION_POLITE
             // The live check rows convey boot progress without a continuous render loop.
-            progress.visibility = if (installing) View.VISIBLE else View.GONE
+            val justFinished = runtimeInstaller && state.phase == LocalPhase.READY && state.detail == "ok"
+            progress.visibility = if (installing || justFinished || (runtimeInstaller && phase == LocalPhase.BOOTING))
+                View.VISIBLE else View.GONE
+            if (justFinished) {
+                progress.isIndeterminate = false
+                progress.progress = InstallMeter.boot("ok")
+                progress.postDelayed({ if (phase == LocalPhase.READY) progress.visibility = View.GONE }, 1200)
+            }
 
             when (state.phase) {
                 LocalPhase.IDLE -> title.setText(if (installed) R.string.home_ready else R.string.home_setup)
@@ -1401,9 +1464,22 @@ class MainActivity : Activity() {
             when {
                 idle -> {
                     val setup = runtimeInstaller && !installed
+                    val resume = pendingSetup
+                    if (resume == RestartSetup.UPDATE && installed) {
+                        body.action(R.string.resume_update, 12, primary = false) { startMode(true, update = true) }
+                    }
+                    if (readiness != null && advice != null) {
+                        body.label(advice, 14, if (readiness.ready) GRAY else ALERT, top = 12)
+                        if (!readiness.ready) {
+                            body.action(R.string.start, 14, click = ::deviceReport)
+                            body.action(R.string.again, 12, primary = false) { load(Screen.INTRO) }
+                            return
+                        }
+                    }
                     if (setup) body.label(getString(if (BuildConfig.SELF_SERVICE) R.string.onboard_detail else R.string.installer_intro), 14, GRAY, top = 14, center = true)
                     body.action(when {
                         setup && BuildConfig.SELF_SERVICE && !RelayEnrollment.registered(noBackupFilesDir) -> R.string.onboard_enter
+                        resume == RestartSetup.INSTALL -> R.string.resume_install
                         setup && BuildConfig.SELF_SERVICE -> R.string.onboard_install
                         setup -> R.string.installer_setup
                         else -> R.string.shell_start
@@ -1416,6 +1492,8 @@ class MainActivity : Activity() {
                     if (!setup || !BuildConfig.SELF_SERVICE) {
                         body.guideLink()
                         stoppedTools(offerUpdate = true, offerChecks = true)
+                    } else if (BuildConfig.DEVICE_ENROLLMENT && RelayEnrollment.registered(noBackupFilesDir)) {
+                        body.tool(R.string.relay_register, R.drawable.home_relay) { showRegistration() }
                     }
                 }
                 failed -> {
@@ -1426,16 +1504,14 @@ class MainActivity : Activity() {
                             installed -> R.string.local_reclaim
                             else -> R.string.local_storage
                         })
-                    } else if (runtimeInstaller && state.detail == "download") getString(R.string.installer_download)
-                    else if (runtimeInstaller && state.detail == "catalog") getString(R.string.installer_catalog)
-                    else if (runtimeInstaller && state.detail == "storage") getString(R.string.installer_storage)
-                    else if (runtimeInstaller && state.detail == "integrity") getString(R.string.installer_integrity)
-                    else if (state.detail == "memory") getString(R.string.check_low)
-                    else if (state.detail == "payload") getString(R.string.check_files)
-                    else if (state.detail == "setup") getString(R.string.onboard_error)
-                    else state.detail.take(160).replace(Regex("[\\p{C}\\s]+"), " ").trim()
-                    if (reason.isNotEmpty()) body.label(reason, 14, GRAY, top = 12)
-                    body.action(R.string.local_retry, 18) { startMode(state.terminal, state.retryUpdate) }
+                    } else getString(SupportReport.failureMessage(state))
+                    body.label(reason, 14, GRAY, top = 12)
+                    if (state.detail != "access") {
+                        body.action(R.string.local_retry, 18) { startMode(state.terminal, state.retryUpdate) }
+                    }
+                    body.action(R.string.support_preview, 12, primary = false) {
+                        track(SupportReport.preview(this@MainActivity, report, state, installed))
+                    }
                     if (!state.terminal || (installed && state.retryUpdate)) {
                         val start = if (runtimeInstaller && !installed) R.string.installer_setup else R.string.shell_start
                         body.action(start, 10, primary = false) { startMode(true) }

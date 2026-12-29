@@ -1,0 +1,49 @@
+name: Android checks
+"on":
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    # The guest image builder expects BSD tar and the macOS NDK host tools.
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare Android SDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'platforms;android-36' 'build-tools;35.0.0' 'ndk;27.1.12297006'
+          test -x "$ANDROID_HOME/platform-tools/mke2fs"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - name: Check host tools, guest code and loopback services
+        run: |
+          python3 -I -B lab/test_verify.py -v
+          python3 -B -m unittest discover -s tools -p test_check_apk.py
+          python3 -B -m unittest discover -s tools/runtime
+          python3 -B -m unittest discover -s lab/linux
+          node --test tools/*.test.mjs tools/runtime/*.test.mjs tools/admin/*.test.mjs tools/web/client.test.mjs tools/sealed/*.test.mjs app/src/test/js/terminal.test.js
+      - name: Build the debug APK and check both Android variants
+        run: |
+          ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest :app:lintDebug \
+            :app:compileReleaseKotlin :app:testReleaseUnitTest :app:lintRelease
+          python3 -B tools/check-apk.py app/build/outputs/apk/debug/app-debug.apk
+      - name: Prepare release notes for review
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          sh tools/release.sh prepare
+          cat build/release-candidate/draft.md >> "$GITHUB_STEP_SUMMARY"

@@ -18,6 +18,10 @@ object DeviceCheck {
             else -> String.format(locale, "%.1f GiB", bytes / 1_073_741_824.0)
         }
 
+    // Display whole available MiB near the setup threshold. 1535 MiB is still insufficient.
+    fun availableRam(bytes: Long, locale: java.util.Locale): String =
+        if (bytes < 2048L * 1048576L) "${bytes / 1048576L} MiB" else displayBytes(bytes, locale)
+
     fun canRunSample(bytes: Long?): Boolean = bytes != null && bytes >= 1024L * 1024
 }
 

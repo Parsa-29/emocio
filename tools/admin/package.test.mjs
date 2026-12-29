@@ -29,11 +29,11 @@ function feed(dir,version,privateKey){
   writeFileSync(join(dir,'catalog.sig'),sign('sha256',Buffer.from(body),privateKey).toString('base64'));
   return file;
 }
-test('packaging emits production entrypoints only after checking both signed feeds',t=>{
+test('packaging emits production entrypoints only after checking all four signed feeds',t=>{
   const root=mkdtempSync(join(tmpdir(),'emocio-pack-'));
   t.after(()=>rmSync(root,{recursive:true,force:true}));
   const home='Library/Application Support/Emocio/';
-  for(const path of ['build/admin-check','build/emocio-pilot',home+'Admin',home+'Signing/v1','v1','v2'])
+  for(const path of ['build/admin-check','build/emocio-pilot',home+'Admin',home+'Signing/v1','v1','v2','v3','v4'])
     mkdirSync(join(root,path),{recursive:true});
   symlinkSync(new URL('../',import.meta.url),join(root,'tools'),'dir');
   const pin=key();
@@ -41,10 +41,10 @@ test('packaging emits production entrypoints only after checking both signed fee
   writeFileSync(join(root,home+'Signing/v1/catalog.spki'),pin.publicKey);
   for(const path of ['build/emocio-pilot/identity.json','build/admin-check/device.json'])
     writeFileSync(join(root,path),JSON.stringify({deviceId:randomBytes(16).toString('base64url'),publicKey:key().publicKey}));
-  const v1=join(root,'v1'),v2=join(root,'v2');
-  const files=[feed(v1,1,pin.privateKey),feed(v2,2,pin.privateKey)];
+  const v1=join(root,'v1'),v2=join(root,'v2'),v3=join(root,'v3'),v4=join(root,'v4');
+  const files=[feed(v1,1,pin.privateKey),feed(v2,2,pin.privateKey),feed(v3,3,pin.privateKey),feed(v4,4,pin.privateKey)];
   const run=()=>spawnSync(process.execPath,['tools/admin/package.mjs'],{
-    cwd:root,env:{HOME:root,RUNTIME_FEED:v1,RUNTIME_FEED_V2:v2},encoding:'utf8'
+    cwd:root,env:{HOME:root,RUNTIME_FEED:v1,RUNTIME_FEED_V2:v2,RUNTIME_FEED_V3:v3,RUNTIME_FEED_V4:v4},encoding:'utf8'
   });
   const relay=join(root,'build/admin-check/relay.Dockerfile');
   const download=join(root,'build/admin-check/download.Dockerfile');
@@ -63,14 +63,28 @@ test('packaging emits production entrypoints only after checking both signed fee
   assert.match(entry(relay),/"selfService":true/);
   assert.match(entry(relay),/"production":true/);
   assert.match(entry(download),/productionInstaller/);
-  assert.match(entry(download),/"roots":\["\/srv\/data\/v1","\/srv\/data\/v2"\]/);
+  assert.match(entry(download),/"roots":\["\/srv\/data\/v1","\/srv\/data\/v2","\/srv\/data\/v3","\/srv\/data\/v4"\]/);
   assert(!entry(download).includes('publicKey'));
+  // Exercise the emitted imports from the container's working directory.
+  const image=join(root,'image');
+  for(const [,payload,name] of readFileSync(download,'utf8').matchAll(/^RUN echo (\S+) .* > (\S+)$/gm)){
+    const file=join(image,name);
+    mkdirSync(join(file,'..'),{recursive:true});
+    const bytes=gunzipSync(Buffer.from(payload,'base64'));
+    if(name==='start.mjs'){
+      writeFileSync(file,bytes.toString().replaceAll('/srv/data',root)
+        .replace('.listen(3000);',".listen(0,'127.0.0.1',function(){this.close()});"));
+    }else writeFileSync(file,bytes);
+  }
+  const boot=spawnSync(process.execPath,['start.mjs'],{cwd:image,encoding:'utf8',timeout:10000});
+  assert.equal(boot.status,0,boot.stderr);
+
 });
 
-test('loopback relay and installer serve v2 catalog plus signed object ranges from both feeds',async t=>{
+test('loopback relay and installer serve v4 catalog plus signed object ranges from all four feeds',async t=>{
   const directory=mkdtempSync(join(tmpdir(),'emocio-download-'));
   t.after(()=>rmSync(directory,{recursive:true,force:true}));
-  const roots=['v1','v2'].map(v=>join(directory,v));
+  const roots=['v1','v2','v3','v4'].map(v=>join(directory,v));
   const pin=key();
   const files=roots.map((root,i)=>{
     mkdirSync(root);
@@ -112,11 +126,62 @@ test('loopback relay and installer serve v2 catalog plus signed object ranges fr
   for(const name of ['catalog.txt','catalog.sig']){
     const response=await read('/'+name);
     assert.equal(response.status,200);
-    assert.deepEqual(response.data,readFileSync(join(roots[1],name)));
+    assert.deepEqual(response.data,readFileSync(join(roots.at(-1),name)));
   }
   for(const file of files){
     const response=await read('/'+basename(file),'bytes=3-');
     assert.equal(response.status,206);
     assert.deepEqual(response.data,readFileSync(file).subarray(3));
+  }
+});
+
+test('installer requires exactly catalogs 1, 2, 3 and 4 in that order',async t=>{
+  const directory=mkdtempSync(join(tmpdir(),'emocio-versions-'));
+  t.after(()=>rmSync(directory,{recursive:true,force:true}));
+  const pin=key(),pilotId=randomBytes(16).toString('base64url');
+  const [v1,v2,v3,v4,v5]=[1,2,3,4,5].map(version=>{
+    const dir=join(directory,'v'+version);
+    mkdirSync(dir);
+    feed(dir,version,pin.privateKey);
+    return dir;
+  });
+  for(const roots of [[v1,v2],[v1,v3],[v1,v2,v4],[v1,v3,v2],[v2,v3,v4],[v1,v2,v3],[v1,v3,v2,v4],[v1,v2,v3,v5],[v1,v2,v3,v4,v5]]){
+    await assert.rejects(productionInstaller({roots,pin:pin.publicKey,pilotId}),/catalog|version/i);
+  }
+});
+
+test('release preflight accepts only catalog 4 and rejects lab inputs without a build',t=>{
+  const root=mkdtempSync(join(tmpdir(),'emocio-preflight-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  symlinkSync(new URL('../',import.meta.url),join(root,'tools'),'dir');
+  const pin=key();
+  const run=dir=>spawnSync('sh',['tools/release.sh','check-feed'],{
+    cwd:root,env:{HOME:root,PATH:process.env.PATH,RUNTIME_FEED:dir,RUNTIME_PUBLIC_KEY:pin.publicKey},encoding:'utf8'
+  });
+  for(const version of [1,2,3,4,5]){
+    const dir=join(root,'v'+version);
+    mkdirSync(dir);
+    const image=feed(dir,version,pin.privateKey);
+    const result=run(dir);
+    if(version===4){
+      assert.equal(result.status,0,result.stderr);
+      const original=readFileSync(image);
+      writeFileSync(image,Buffer.alloc(original.length));
+      assert.notEqual(run(dir).status,0);
+      writeFileSync(image,original);
+      writeFileSync(join(dir,'public.txt'),pin.publicKey);
+      assert.notEqual(run(dir).status,0);
+    } else {
+      assert.notEqual(result.status,0);
+      assert.match(result.stderr,/catalog version/i);
+      if(version===1){
+        // Rehearsal deliberately allows a disposable older lab catalog.
+        writeFileSync(join(dir,'public.txt'),pin.publicKey);
+        const lab=spawnSync(process.execPath,['tools/runtime/origin.mjs','--check',dir],{
+          cwd:root,env:{HOME:root,RUNTIME_PUBLIC_KEY:pin.publicKey},encoding:'utf8'
+        });
+        assert.equal(lab.status,0,lab.stderr);
+      }
+    }
   }
 });

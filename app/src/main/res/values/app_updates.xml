@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_update_check">Check for updates</string>
+    <string name="app_update_title">Emocio updates</string>
+    <string name="app_update_prompt">Installed version %1$s. Check GitHub for new releases, including betas? Nothing downloads or installs automatically.</string>
+    <string name="app_update_searching">Checking GitHub releases…</string>
+    <string name="app_update_current">Emocio %1$s is up to date.</string>
+    <string name="app_update_available">Emocio %1$s is available (%2$s). Download and verify the APK before opening the Android installer.</string>
+    <string name="app_update_download">Download</string>
+    <string name="app_update_downloading">Downloading and verifying Emocio %1$s…</string>
+    <string name="app_update_ready">Emocio %1$s matches the published checksum and your installed signing certificate. Android will ask you to confirm the update.</string>
+    <string name="app_update_install">Open installer</string>
+    <string name="app_update_allow">To update, allow Emocio to install apps in Android settings. Then return to Emocio and check for updates again.</string>
+    <string name="app_update_settings">Open settings</string>
+    <string name="app_update_stop">Stop Linux before updating to protect your workspace.</string>
+    <string name="app_update_unavailable">In-app installation requires an official Emocio release on Android 14–16 with ARM64.</string>
+    <string name="app_update_failed">Could not check or verify the update. Check your connection and try again. Nothing was installed.</string>
+    <string name="app_update_retry">Try again</string>
+</resources>

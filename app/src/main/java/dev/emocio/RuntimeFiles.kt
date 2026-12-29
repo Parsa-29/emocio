@@ -19,6 +19,7 @@ class NoRuntimeSpace : IOException()
 class RuntimeFiles(private val root: File, private val images: File = root,
                    private val allocated: Map<String, Long> = emptyMap(),
                    private val available: () -> Long) {
+    internal var verified: ((Int, Long) -> Unit)? = null
     private data class Asset(val name: String, val bytes: Long, val digest: String)
 
     private val reserve = 192L * 1024 * 1024
@@ -68,7 +69,7 @@ class RuntimeFiles(private val root: File, private val images: File = root,
 
         val buffer = ByteArray(256 * 1024)
         var completed = 0L
-        for (asset in assets) {
+        for ((index, asset) in assets.withIndex()) {
             val file = fileFor(asset.name)
             val systemUpdate = asset.name == "linux.ext4" && file.isFile
             val sparse = systemUpdate || asset.name in allocated
@@ -93,6 +94,8 @@ class RuntimeFiles(private val root: File, private val images: File = root,
                         if (budget < 0) throw NoRuntimeSpace()
                         output.write(buffer, 0, n)
                     }
+                    // A cached image can still fail its digest. Credit it only once validated.
+                    if (output != null) verified?.invoke(index, count)
                     progress(((completed + count) * 100 / total).toInt())
                 }
                 return source.read() == -1 && hash.digest().joinToString("") { "%02x".format(it) } == asset.digest
@@ -128,6 +131,7 @@ class RuntimeFiles(private val root: File, private val images: File = root,
                     Files.deleteIfExists(part.toPath())
                 }
             }
+            verified?.invoke(index, asset.bytes)
             completed += asset.bytes
             if (seed && cached) progress(100)
         }

@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {origin} from '../runtime/origin.mjs';
+import {origin,releaseCatalogs} from '../runtime/origin.mjs';
 import {pilotGate} from '../runtime/pilot.mjs';
 
 async function lookup(d){
@@ -84,8 +84,7 @@ export function productionGate(pilotId,send=fetch){
   });
 }
 export async function productionInstaller({roots,pin,pilotId},send){
-  if(roots.length!==2)throw Error('Expected previous and current feed');
-  return origin(roots,pin,productionGate(pilotId,send));
+  return origin(roots,pin,productionGate(pilotId,send),releaseCatalogs);
 }
 export async function managedInstaller({devices,root,pin},query){
   if(devices.length!==2)throw Error('Unexpected pilot');

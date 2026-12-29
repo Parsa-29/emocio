@@ -22,6 +22,38 @@ class DeviceReportAndroidTest {
         return null
     }
 
+    // Only the explicitly selected disposable package may retain the fixture for check-sample.sh.
+    @Test fun reviewAndApplyBundledSample() {
+        org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("saveSample") == "true")
+        val context = instrumentation.targetContext
+        check(context.packageName == "dev.emocio.uitest" && DeviceReport.read(context).virtual)
+        val activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        fun await(vararg ids: Int, tap: Boolean = true) {
+            val deadline = SystemClock.elapsedRealtime() + 30_000
+            var ready = false
+            while (!ready && SystemClock.elapsedRealtime() < deadline) {
+                instrumentation.runOnMainSync {
+                    val view = ids.asList().firstNotNullOfOrNull { find(activity.window.decorView, activity.getString(it)) }
+                    if (view != null) ready = !tap || view.performClick()
+                }
+                if (!ready) SystemClock.sleep(100)
+            }
+            assertTrue(activity.getString(ids.first()), ready)
+        }
+        try {
+            await(R.string.start)
+            await(R.string.preview, R.string.continue_sample, R.string.result)
+            if (!context.filesDir.resolve("sample/shipping.py").let {
+                it.isFile && " >= " in it.readText()
+            }) await(R.string.patch)
+            await(R.string.done, tap = false)
+            assertFalse(LocalRuntime.state.serviceActive)
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+        }
+    }
+
     @Test fun reportExposesOnlyEmulatorReadingsInEnglishAndGeorgian() {
         val context = instrumentation.targetContext
         assertEquals("dev.emocio.uitest", context.packageName)
@@ -57,6 +89,19 @@ class DeviceReportAndroidTest {
                     }
                     assertTrue("Missing device readings in $locale", shown)
                     instrumentation.runOnMainSync {
+                        val rootView = activity.window.decorView
+                        assertNotNull(find(rootView, activity.getString(R.string.support_preview)))
+                        val support = SupportReport.preview(activity, report, LocalRuntime.state, false)
+                        try {
+                            val preview = support.findViewById<TextView>(android.R.id.message)!!.text.toString()
+                            assertTrue(preview.contains("device=emulator"))
+                            assertEquals(activity.getString(R.string.support_share),
+                                support.getButton(AlertDialog.BUTTON_POSITIVE).text.toString())
+                            support.getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+                            assertFalse(LocalRuntime.state.serviceActive)
+                        } finally {
+                            support.dismiss()
+                        }
                         val guide = activity.setupGuide()
                         try {
                             val next = guide.getButton(AlertDialog.BUTTON_POSITIVE)

@@ -15,6 +15,13 @@ class TrialTest {
     private val file get() = File(box, "shipping.py")
     private fun runner() = TrialRunner(RunStore(box), SOURCE)
 
+    @Test fun availableMemoryNeverRoundsUpToTheInstallationThreshold() {
+        val minimum = 1536L * 1048576L
+        check(DeviceCheck.availableRam(minimum - 1, Locale.US) == "1535 MiB")
+        check(DeviceCheck.availableRam(minimum, Locale.US) == "1536 MiB")
+        check(DeviceCheck.availableRam(3L * 1073741824, Locale.US) == "3.0 GiB")
+    }
+
     @Test fun recognizeEmulatorAndRemainUnverified() {
         check(DeviceCheck.isVirtual("ranchu", "sdk_gphone64_arm64", "google/sdk_gphone64"))
         check(DeviceCheck.isVirtual("goldfish", "sdk", "generic"))

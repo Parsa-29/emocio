@@ -191,7 +191,46 @@ def quiesce(timeout=1.0):
         return False
 
 
-def relay(serial, port, master, exited):
+def agent_snapshot(root):
+    """Only non-secret metadata. A local session file or transport lease does not imply online access."""
+    import fcntl
+    import stat
+
+    def regular(path):
+        try:
+            info = path.lstat()
+            return stat.S_ISREG(info.st_mode) and info.st_size > 0
+        except OSError:
+            return False
+
+    def metadata(agent, login, binaries):
+        home = root / 'run' / ('ac' + agent)
+        installed = any(os.access(root / binary, os.X_OK) and (root / binary).is_file() for binary in binaries)
+        credentials = False
+        remote = 0
+        try:
+            fd = os.open(home, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                credentials = not (home / login).parent.is_symlink() and regular(home / login)
+                try:
+                    # A shared probe cannot seize the exclusive lease from a running agent.
+                    fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    if agent == 'codex' and (home / '.managed').is_file():
+                        remote = 2
+                except BlockingIOError:
+                    remote = 1
+            finally:
+                os.close(fd)
+        except OSError:
+            return '---'
+        return f'{int(installed)}{int(credentials)}{remote}'
+
+    codex = metadata('codex', '.codex/auth.json', ('run/emocio/codex',))
+    claude = metadata('claude', '.claude/.credentials.json', ('usr/bin/claude', 'usr/local/bin/claude'))
+    return f'AC AGENTS {codex} {claude}'
+
+
+def relay(serial, port, master, exited, dashboard=False):
     for fd in (serial, port, master):
         os.set_blocking(fd, False)
     inbox = Inbox(Path("/workspace/run"))
@@ -201,6 +240,7 @@ def relay(serial, port, master, exited):
     retry = 0
     drain_until = None
     print("AC READY", flush=True)
+    next_sample, previous = 0, None
     heartbeat = time.monotonic() + HEARTBEAT
     while True:
         now = time.monotonic()
@@ -212,6 +252,14 @@ def relay(serial, port, master, exited):
         # serial and the shell pidfd even while either side is backpressured.
         reads, writes = [serial], []
         deadline = heartbeat
+        if dashboard:
+            if now >= next_sample:
+                current = agent_snapshot(Path('/workspace'))
+                if current != previous:
+                    print(current, flush=True)
+                    previous = current
+                next_sample = now + 5
+            deadline = min(deadline, next_sample)
         if drain_until is None:
             reads.append(exited)
         elif now >= drain_until:
@@ -387,14 +435,14 @@ def run(serial, port):
         child.close()
         try:
             claude_sync.start(cleanup, quiesce)
-            proxy = tunnel.start()
-            setup_agents(proxy)
+            proxy = tunnel.start(setup=setup_agents)
             parent.sendall(proxy.encode("ascii") + b"\n")
             if parent.recv(1):
                 raise RuntimeError("terminal login failed")
             exited = os.pidfd_open(pid)
             try:
-                relay(serial, port, master, exited)
+                relay(serial, port, master, exited,
+                      dashboard="emocio.dashboard=1" in Path("/proc/cmdline").read_text().split())
             finally:
                 os.close(exited)
         finally:

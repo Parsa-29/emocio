@@ -43,6 +43,30 @@ class RuntimeInstallerTest {
     private fun prepare(update: Boolean = false, terminal: Boolean = true) =
         installer().prepare(terminal, update) { }
 
+    @Test fun activeBetaOneCanBootOfflineButNewInstallsAndExplicitUpdatesRequireThree() {
+        assertEquals(1L, minimumCatalog(false, false, false))
+        assertEquals(3L, minimumCatalog(true, false, false))
+        assertEquals(3L, minimumCatalog(true, true, true))
+        remote = signed(catalog(2))
+        prepare().activate()
+        online = false
+        installer(minimumCatalog(true, true, false)).prepare(true, false) {}.activate()
+        online = true
+        assertThrows(InstallError::class.java) {
+            installer(minimumCatalog(true, true, true)).prepare(true, true) {}
+        }
+    }
+
+    @Test fun existingProjectDiskIsNotPartOfRemainingNetworkBudget() {
+        prepare().activate()
+        remote = signed(catalog(2))
+        var planned = emptyList<GuestImage>()
+        installer().apply { plan = { planned = it } }.prepare(true, true) {}
+        assertEquals("terminal.ext4", planned.last().name)
+        assertEquals(0L, planned.last().packed)
+        assertTrue(planned.first().packed > 0)
+    }
+
     @Test fun installRequiresReadinessThenRestartsOfflineAndRepairsOnlyDamagedFiles() {
         val ready = prepare()
         assertFalse(File(root, "active").exists())

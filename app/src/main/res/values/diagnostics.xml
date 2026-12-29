@@ -3,12 +3,10 @@
     <string name="check_platform">API %1$d · %2$s pages · CPU cores · %3$d</string>
     <string name="check_ram">%1$s RAM available</string>
     <string name="check_profile">Next launch · %1$d MiB · vCPUs · %2$d</string>
-    <string name="check_low">Low memory. Close other apps and retry with at least 1.5 GiB of RAM available.</string>
-    <string name="check_build">Diagnostics only. Linux requires the matching phone or emulator debug build.</string>
+    <string name="check_low">Low memory. Close other apps and retry with at least 1536 MiB of RAM available.</string>
     <string name="check_sdk">Outside the pilot range. Use API 34–36 on a phone or API 36 on an emulator.</string>
     <string name="check_abi">Linux requires ARM64 as the primary ABI.</string>
     <string name="check_pages">Linux requires 4 KiB or 16 KiB pages.</string>
-    <string name="check_files">Runtime files are missing. Reinstall the full debug APK.</string>
     <string name="check_notify">Notifications are off. Return to the app to stop Linux.</string>
     <string name="check_notify_ok">Notifications enabled</string>
     <string name="check_power">Battery and temperature</string>

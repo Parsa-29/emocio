@@ -3,6 +3,7 @@ import {gzipSync} from 'node:zlib';
 import {join,resolve} from 'node:path';
 import {homedir,tmpdir} from 'node:os';
 import {managedRelay} from './managed.mjs';
+import {releaseCatalogs} from '../runtime/origin.mjs';
 import {productionInstaller} from './installer.mjs';
 
 const dir=resolve('build/admin-check');
@@ -14,6 +15,7 @@ const devices=['build/emocio-pilot/identity.json',join(dir,'device.json')].map(p
   const {deviceId,publicKey}=JSON.parse(read(path));
   return {deviceId,publicKey};
 });
+const feeds=releaseCatalogs.map(version=>process.env[version===1?'RUNTIME_FEED':'RUNTIME_FEED_V'+version]);
 const from='FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f';
 const pack=(path,data)=>'RUN echo '+gzipSync(data).toString('base64')+' | base64 -d | gzip -d > '+path;
 const temporary=mkdtempSync(join(tmpdir(),'emocio-'));
@@ -24,9 +26,9 @@ try {
   for(const name of ['relay','download']){
     const relay=name==='relay';
     const config=relay?{directory:'/srv/registrations',devices,admin,selfService:true,production:true}:
-      {roots:['/srv/data/v1','/srv/data/v2'],pilotId:devices[0].deviceId,pin};
+      {roots:releaseCatalogs.map(version=>'/srv/data/v'+version),pilotId:devices[0].deviceId,pin};
     const local=relay?managedRelay({...config,directory:temporary}):
-      await productionInstaller({...config,roots:[process.env.RUNTIME_FEED,process.env.RUNTIME_FEED_V2]},async()=>null);
+      await productionInstaller({...config,roots:feeds},async()=>null);
     const server=relay?local.server:local;
     try {
       await new Promise(ok=>server.listen(0,'127.0.0.1',ok));

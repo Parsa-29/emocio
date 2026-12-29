@@ -1,11 +1,14 @@
 // Private origin. Put an HTTPS reverse proxy in front. Mount version directories read-only.
 import {createServer} from 'node:http';
 import {createHash,createPublicKey,verify} from 'node:crypto';
-import {createReadStream} from 'node:fs';
+import {createReadStream,existsSync,realpathSync} from 'node:fs';
 import {lstat,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {pipeline} from 'node:stream';
 import {pathToFileURL} from 'node:url';
+
+// Retained signed repair objects, oldest first. Only the last catalog is advertised.
+export const releaseCatalogs=Object.freeze([1,2,3,4]);
 
 const names=['Image','initrd','linux.ext4','workspace.ext4','terminal.ext4'];
 async function metadata(root,name){
@@ -15,14 +18,16 @@ async function metadata(root,name){
   return readFile(path);
 }
 
-export async function origin(roots,pin,gate){
+export async function origin(roots,pin,gate,requiredVersions){
+  if(requiredVersions && (roots.length!==requiredVersions.length || roots.some(root=>!root)))
+    throw Error('Expected catalog versions '+requiredVersions.join(', '));
   const key=createPublicKey({format:'der',type:'spki',key:Buffer.from(pin,'base64')});
   if(!roots.length || key.asymmetricKeyDetails?.namedCurve!=='prime256v1' ||
       key.export({format:'der',type:'spki'}).toString('base64')!==pin) throw Error('Invalid release pin or directory list');
   const objects=new Map();
   let version=0n;
   // Old catalogs stay private. Their objects must remain addressable for repairs.
-  for(const root of roots){
+  for(const [index,root] of roots.entries()){
     const body=await metadata(root,'catalog.txt');
     const sig=await metadata(root,'catalog.sig');
     const encoded=sig.toString().replace(/\n$/,'');
@@ -34,6 +39,8 @@ export async function origin(roots,pin,gate){
     const v=/^emocio-1 ([1-9]\d{0,18})$/.exec(head);
     if(!v || BigInt(v[1])<=version || BigInt(v[1])>9223372036854775807n) throw Error('Invalid version order');
     version=BigInt(v[1]);
+    if(requiredVersions && version!==BigInt(requiredVersions[index]))
+      throw Error('Expected signed runtime catalog version '+requiredVersions[index]);
     if(rows.length!==names.length) throw Error('Invalid image count');
     for(const [i,row] of rows.entries()){
       const [name,plain,hash,size,digest,allocated]=row.split(' ');
@@ -90,9 +97,13 @@ export async function origin(roots,pin,gate){
   return server;
 }
 
-if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
-  const check=process.argv[2]==='--check';
-  const server=await origin(process.argv.slice(check?3:2),process.env.RUNTIME_PUBLIC_KEY);
+// A symlinked tools directory must still execute the verification CLI.
+if(process.argv[1] && existsSync(process.argv[1]) &&
+   import.meta.url===pathToFileURL(realpathSync(process.argv[1])).href){
+  const release=process.argv[2]==='--check-release';
+  const check=release || process.argv[2]==='--check';
+  const server=await origin(process.argv.slice(check?3:2),process.env.RUNTIME_PUBLIC_KEY,undefined,
+    release?releaseCatalogs.slice(-1):undefined);
   if(check) process.exit(0);
   server.listen(18792,'127.0.0.1',()=>console.log('Verified runtime origin ready on loopback'));
 }

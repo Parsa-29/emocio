@@ -1,6 +1,16 @@
-# Emocio 0.1.0 release candidate
+# Emocio Android release preparation
 
 This is a local rehearsal. None of these commands change DNS or publish a release. The Android target, runtime catalog and enrolled device use three independent signing identities. Keep the catalog and APK signing keys offline. Android creates the device key in Keystore.
+
+## Version and automated checks
+
+Change only [version.properties](../version.properties) to set the Android version. Keep both lines in order. Use a numeric three-part version with an optional suffix such as `-beta.2`, and increase the positive Android version code for every release. The guest catalog has its own version. Beta 2 accepts signed catalog 3 or later for fresh installations. Ship catalog 4 for the Claude Code package transfer fix. Existing catalog 2 installations can continue offline. Choose **Update Linux & start** to install the guest with optional dashboard metadata.
+
+Run `sh tools/release.sh prepare` from the repository root. This writes a starter draft to `build/release-candidate/draft.md` with the expected tag, APK name and checksum name. It requires Python and no signing material. The draft is a checklist. Add the actual changes, limitations and verified devices before sharing.
+
+[Android checks](../.github/workflows/android.yml) runs on GitHub-hosted macOS for pull requests and manual runs. It exercises host and loopback tests, builds the debug APK, compiles the release-only update provider, runs unit tests and lint for both variants, and checks the packaged debug ARM64 libraries. A fresh runner downloads SDK components, Gradle inputs and the pinned guest archives. A manual run also puts the draft in the job summary. The workflow has read-only repository permissions and no release secrets. It does not upload APKs, create tags, publish releases or deploy services.
+
+Keep the signed feed, operator identities and distribution keys off CI. Prepare the unsigned release from a reviewed checkout on a trusted Mac with cached dependencies, then sign offline and verify on the same checkout. Android emulator checks and physical-device checks remain separate.
 
 ## Rehearse on the ARM64 emulator
 
@@ -10,7 +20,7 @@ Use JDK 17, Android SDK build-tools 36.0.0, Node 24+, Python 3.11+ and the cache
 2. Run the following checks from the repository root.
 
 ```sh
-node --test tools/*.test.mjs tools/runtime/*.test.mjs tools/web/client.test.mjs tools/sealed/*.test.mjs app/src/test/js/terminal.test.js
+node --test tools/*.test.mjs tools/runtime/*.test.mjs tools/admin/*.test.mjs tools/web/client.test.mjs tools/sealed/*.test.mjs app/src/test/js/terminal.test.js
 python3 -B -m unittest discover -s tools -p test_check_apk.py
 ./gradlew --offline :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 ./gradlew --offline -PisolatedChecks :app:connectedDebugAndroidTest
@@ -21,29 +31,17 @@ sh tools/release.sh rehearse
 
 The AVD harness maps a temporary loopback fixture via ADB. It simulates the TLS proxy headers, uses a synthetic invitation and accepts a signed open from the Android key. It checks the masked invitation dialog separately. The installer lab uses its own APK and loopback feed. Neither harness checks public DNS, public TLS, external accounts or a physical phone.
 
-The rehearsal builds the physical target, enables the production relay configuration, pins a test runtime key and uses a reserved download address. It signs with the SDK debug certificate, verifies the APK signatures and writes a checksum under build/release-candidate. Never distribute or install Emocio-REHEARSAL.apk on a phone. It cannot fetch Linux. The phone build rejects emulators by design.
+The rehearsal builds the physical target, enables the production relay configuration, pins a test runtime key and uses a reserved download address. It signs with the SDK debug certificate, verifies the APK signatures and writes a checksum under build/release-candidate. Never distribute or install Emocio-REHEARSAL.apk on a phone. It cannot fetch Linux. The self-service beta also permits the dedicated API 36 ARM64 emulator.
 
 ## Prepare a distribution build separately
 
-1. Generate a new immutable directory with Catalog.java --unsigned as described in [runtime signing](../tools/runtime/README.md). Use a monotonically increasing version. Review the images and manifests. Obtain the detached signature from the offline signer. Use single-line standard Base64 for catalog.sig.
-2. Set RUNTIME_FEED to the signed directory and RUNTIME_PUBLIC_KEY to the independently verified Base64 DER public key. Keep all lab and distribution keys distinct. Run `sh tools/release.sh build`. The script checks the feed, builds the thin APK, runs lint and checks ARM64 alignment, application ID, endpoint configuration and resources. Keep the exact Emocio-unsigned.apk for comparison.
-3. Have the offline APK signer sign that exact file with apksigner using v2/v3, without changing ZIP entries. Set APK_CERT_SHA256 to the expected lowercase certificate digest from the trusted release record. Run `sh tools/release.sh verify /absolute/path/to/signed.apk` in the same workspace. This compares every ZIP entry with the unsigned build, verifies the signature and pin and checks the checksum. Preserve the signing identity and increment versionCode before a subsequent published update.
+1. Prepare and independently sign catalog 4 using the [signing guide](../tools/signing/README.md). Keep the older signed feeds immutable. A disposable lab catalog cannot be promoted to a distribution feed.
+2. Set RUNTIME_FEED to the signed version 4 directory and RUNTIME_PUBLIC_KEY to the independently verified Base64 DER public key. Keep all lab and distribution keys distinct. Use `sh tools/release.sh check-feed` to verify the pin, catalog version, signature and packed images without a build. Run `sh tools/release.sh build`. The script checks the feed, builds the thin APK, runs lint and checks ARM64 alignment, application ID, endpoint configuration and resources. Keep the exact Emocio-unsigned.apk for comparison.
+3. Use the versioned APK filename from the draft. Have the offline APK signer sign that exact file with apksigner using v2/v3, without changing ZIP entries. Set APK_CERT_SHA256 to the expected lowercase certificate digest from the trusted release record. Run `sh tools/release.sh verify /absolute/path/to/signed.apk` in the same workspace. This compares every ZIP entry with the unsigned build, verifies the signature and pin and checks the checksum. Preserve the signing identity and increment versionCode before a subsequent published update.
 4. Test the actual signed APK on an approved ARM64 phone before distribution. Check the first download, repair, interrupted update, preserved projects, pairing, disconnection and Stop. Server activation, release keys, real-device checks and publication remain separate operations.
 
 ## Services and enrollment
 
-| External HTTPS host | Private loopback port | Process |
-| --- | --- | --- |
-| download.emocio.dev | 18792 | node tools/runtime/origin.mjs /srv/runtime/1 /srv/runtime/2 |
-| app.emocio.dev | 19447 | node tools/production-ui.mjs |
-| relay.emocio.dev | 19445 | node tools/production-relay.mjs /srv/registrations /etc/emocio/grants.json |
+Use the [managed registry and installer](../tools/admin/README.md) for this beta. Preserve all four signed feeds, the existing SQLite registry and the two original pilot identities. The standalone origin and static pilot server are unsuitable for the invitation-based release.
 
-Use separate TLS identities and isolate the trusted browser process from the relay. Only a trusted local proxy should reach these listeners. Preserve Host, replace X-Forwarded-Proto with https, disable buffering on the relay, allow long responses, enforce request limits and avoid recording authorization headers, request bodies, links or pairing data. The UI and relay expose /healthz. Check public TLS and encrypted browser pairing separately after an approved deployment.
-
-Mount runtime directories read-only. Set RUNTIME_PUBLIC_KEY independently. List retained versions oldest first. The process verifies all signatures and packed object digests before listening. The newest catalog is current. Older objects stay reachable for repair. Preserve byte ranges, disable transformations and never cache the catalog or signature. A short mismatch across a cutover can be retried.
-
-Use one relay process per private writable registration directory. Supply a JSON array of up to 128 operator-approved invitations. For each invitation generate 32 random bytes offline, encode as unpadded Base64URL and deliver the 43-character code privately. Store only an object with sha256 (lowercase hex SHA-256 of the encoded ASCII string) and expires (Unix time in milliseconds). Protect the grants file against modification. Do not commit live grants. An empty array admits no devices.
-
-1. In the running terminal's server controls, choose **Register this device** and paste the invitation. Android sends the public routing ID and public SPKI using the invitation as a bearer credential to the fixed HTTPS enrollment endpoint. It never uploads the private key. Retrying with the identical identity is idempotent.
-2. Choose **Encrypted relay** and scan the short-lived QR in a trusted browser. This hosted mode allows one active session per device. It retains the existing eight-hour cap and 15-minute reconnect window. Trusted-device login and automatic boot remain separate lab features.
-3. Expiry limits initial redemption. To revoke a device, remove its grant and restart the relay. This disconnects all active sessions. Preserve the private registry across restarts and never recycle an invitation. Only registered public identities are reloaded. Horizontal scaling, self-service account management and uninterrupted revocation are outside this single-instance setup.
+An invitation binds the Android public identity on first use. The device signs each installer read and relay open. Revocation ends relay access and blocks new downloads. It leaves local files and installed Linux intact. Keep the trusted browser origin separate from the relay. Never record invitations, pairing links or session headers in release logs.

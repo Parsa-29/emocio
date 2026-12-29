@@ -11,6 +11,13 @@ import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
 
+// Preserve offline boot for beta 1. New installations and explicit updates need agent telemetry.
+internal fun minimumCatalog(productionSetup: Boolean, installed: Boolean, update: Boolean) = when {
+    !productionSetup -> 1L
+    installed && !update -> 2L
+    else -> 3L
+}
+
 internal class InstallError(val kind: String, cause: Throwable? = null) : IOException(kind, cause)
 
 internal data class GuestImage(val name: String, val bytes: Long, val sha: String,
@@ -62,6 +69,8 @@ internal class RuntimeInstaller(
     private val available: () -> Long,
     private val minimumVersion: Long = 1L
 ) {
+    var plan: (List<GuestImage>) -> Unit = {}
+    var verified: ((Int, Long) -> Unit)? = null
     private val active = root.resolve("active")
 
     fun prepare(terminal: Boolean, update: Boolean, progress: (Int) -> Unit): PreparedRuntime {
@@ -86,6 +95,9 @@ internal class RuntimeInstaller(
         val manifest = selected.joinToString("\n") { "${it.name} ${it.bytes} ${it.sha}" }
         val sizes = selected.associate { it.name to it.allocated }
         val files = RuntimeFiles(root, images, sizes, available)
+        // Only the progress budget omits an existing mutable disk. Never alter signed input.
+        plan(selected.map { if (it.name == disk && File(root, disk).isFile) it.copy(packed = 0) else it })
+        files.verified = verified
         files.install(manifest, { name -> open(selected.single { it.name + ".acimg" == name }) }, progress)
         if (!marker.exists() && !marker.createNewFile()) throw IOException("Missing disk marker")
         return PreparedRuntime(images) {

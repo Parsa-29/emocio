@@ -32,6 +32,8 @@ class OnboardingTest {
             assertTrue(guest.setupFailed)
             assertThrows(IllegalStateException::class.java) { guest.accept("AC SETUP OK") }
             assertEquals(LocalPhase.READY, guest.accept("AC READY"))
+            assertNull(guest.accept("AC AGENTS 100 000"))
+            assertTrue(guest.setupFailed)
         }
         val normal = GuestEvents(terminal = true)
         normal.accept("AC LINUX aarch64 6.12.123-0-virt")

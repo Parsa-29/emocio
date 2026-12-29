@@ -4,14 +4,14 @@
     <string name="installer_intro">Download Linux with Git, Python and Codex, then start your terminal. Your projects stay on this device.</string>
     <string name="installer_disk">Your projects and installed packages stay on the Linux disk between sessions.</string>
     <string name="installer_checks">GitHub workspace · Docker &amp; Codex</string>
-    <string name="installer_fetch">Downloading this file · %1$d%%</string>
+    <string name="installer_fetch">Downloading Linux · %1$d%%</string>
     <string name="installer_verify">Verifying Linux · %1$d%%</string>
     <string name="installer_download">Download interrupted. Check your connection and try again.</string>
     <string name="installer_integrity">A Linux file failed verification. Retry to get a verified copy.</string>
     <string name="installer_catalog">Emocio could not validate the Linux release. Check the installer source before retrying.</string>
     <string name="installer_space">Free up storage for the Linux download and installation, then try again.</string>
     <string name="installer_storage">The existing Linux disk is missing. Restore it from a backup before starting.</string>
-    <string name="installer_rate">File %1$d%% · %2$.2f MiB/s · ~%3$d s left</string>
+    <string name="installer_rate">Downloading · %1$d%%\n%2$.2f MiB/s · ~%3$d s of downloads left</string>
     <string name="onboard_title">Set up Emocio</string>
     <string name="onboard_enter">Enter invitation code</string>
     <string name="onboard_install">Install Emocio</string>
@@ -24,4 +24,8 @@
     <string name="onboard_login_claude">Sign in to Claude Code</string>
     <string name="onboard_login_codex">Sign in to Codex</string>
     <string name="onboard_stopping">Stopping after the current package check finishes…</string>
+    <string name="install_catalog">Checking the signed Linux release…</string>
+    <string name="install_retrying">Network interrupted · Retrying… %1$d%%</string>
+    <string name="resume_install">Resume setup</string>
+    <string name="resume_update">Resume Linux update</string>
 </resources>
