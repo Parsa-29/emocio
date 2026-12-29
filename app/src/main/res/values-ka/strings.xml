@@ -168,4 +168,6 @@
     <string name="relay_invalid">შეიყვანე სწორი კოდი</string>
     <string name="relay_registered">მოწყობილობა დარეგისტრირდა. აირჩიე დაშიფრული კავშირი.</string>
     <string name="relay_failed">რეგისტრაცია ვერ მოხერხდა. შეამოწმე კოდი და ინტერნეტი.</string>
+    <string name="device_enrollment">Linux-ის ინსტალაციისა და დაშიფრული Relay-ის გასააქტიურებლად შეიყვანე ერთი მოწვევის კოდი.</string>
+    <string name="device_registered">მოწყობილობა დარეგისტრირდა Linux-ისა და დაშიფრული Relay-ისთვის.</string>
 </resources>

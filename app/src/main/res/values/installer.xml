@@ -12,4 +12,16 @@
     <string name="installer_space">Free up storage for the Linux download and installation, then try again.</string>
     <string name="installer_storage">The existing Linux disk is missing. Restore it from a backup before starting.</string>
     <string name="installer_rate">File %1$d%% · %2$.2f MiB/s · ~%3$d s left</string>
+    <string name="onboard_title">Set up Emocio</string>
+    <string name="onboard_enter">Enter invitation code</string>
+    <string name="onboard_install">Install Emocio</string>
+    <string name="onboard_detail">Use your invitation to install Linux, Claude Code and Codex. Keep an internet connection during setup. Sign in to each agent separately when ready.</string>
+    <string name="onboard_denied">Could not register. Check your connection and use a valid, unused invitation.</string>
+    <string name="onboard_codex">Checking Codex…</string>
+    <string name="onboard_claude">Installing and checking Claude Code…</string>
+    <string name="onboard_ready">Linux, Claude Code and Codex are ready</string>
+    <string name="onboard_error">Agent setup did not finish. Check your connection and retry. Your Linux disk is preserved.</string>
+    <string name="onboard_login_claude">Sign in to Claude Code</string>
+    <string name="onboard_login_codex">Sign in to Codex</string>
+    <string name="onboard_stopping">Stopping after the current package check finishes…</string>
 </resources>

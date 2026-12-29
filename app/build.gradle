@@ -27,9 +27,44 @@ if (releaseBase || releaseKey) {
         throw new GradleException('Supply an HTTPS runtimeBase ending in / and a base64 P-256 public runtimeKey.')
     }
 }
-def labPublic = rootProject.file('build/runtime-feed/public.txt')
+def selfServiceLab = project.hasProperty('selfServiceLab')
+if (selfServiceLab && !project.hasProperty('enrollmentLab')) {
+    throw new GradleException('Use selfServiceLab only with enrollmentLab and installerLabTests.')
+}
+def labPublic = rootProject.file(selfServiceLab ? 'build/onboarding-feed/public.txt' : 'build/runtime-feed/public.txt')
 def labKey = labPublic.isFile() ? labPublic.text.trim() : ''
 if (labKey && !(labKey ==~ '[A-Za-z0-9+/]{120,128}={0,2}')) throw new GradleException('Bad lab public key')
+
+def pilotAvd = project.hasProperty('pilotAvd')
+def managedAvd = project.hasProperty('managedAvd')
+if (managedAvd && !pilotAvd) {
+    throw new GradleException('Use -PmanagedAvd only with -PpilotAvd and the production installer test settings.')
+}
+if (pilotAvd && (!installerLabTests || !productionRelay || releaseBase != 'https://download.emocio.dev/' ||
+        !releaseKey || releaseKey == labKey || project.hasProperty('isolatedChecks') ||
+        gradle.startParameter.taskNames.any { it.toLowerCase(Locale.ROOT).contains('connected') })) {
+    throw new GradleException('Use a separate installerLabTests build with the production relay, runtime origin and signing pin.')
+}
+
+def enrollmentLab = project.hasProperty('enrollmentLab')
+def joint = project.hasProperty('deviceEnrollment')
+def selfService = project.hasProperty('selfService')
+def labPins = ['runtime-feed', 'onboarding-feed'].collect {
+    rootProject.file("build/${it}/public.txt")
+}.findAll { it.isFile() }.collect { it.text.trim() }
+if (selfService && (!joint || project.hasProperty('isolatedChecks') || project.hasProperty('liveBrowserCheck') ||
+        gradle.startParameter.taskNames.any { it.toLowerCase(Locale.ROOT).contains('connected') })) {
+    throw new GradleException('Use -PselfService only with -PdeviceEnrollment and the production release settings.')
+}
+if (enrollmentLab && (!installerLabTests || pilotAvd || productionRelay || pilot || joint ||
+        releaseBase || project.hasProperty('remoteLab') || project.hasProperty('hostedRelay') ||
+        project.hasProperty('isolatedChecks') || gradle.startParameter.taskNames.any { it.toLowerCase(Locale.ROOT).contains('connected') })) {
+    throw new GradleException('Use enrollmentLab only with installerLabTests and the local signed feed.')
+}
+if (joint && (!productionRelay || installerLabTests || releaseBase != 'https://download.emocio.dev/' ||
+        !releaseKey || releaseKey in labPins)) {
+    throw new GradleException('Device enrollment requires the paired production origins.')
+}
 
 def smallAssets = tasks.register('smallAssets', Sync) {
     from(rootProject.file('build/one-tap/assets')) { exclude '**/*.acimg' }
@@ -59,13 +94,22 @@ android {
         buildConfigField 'String', 'RUNTIME_BASE', '""'
         buildConfigField 'String', 'RUNTIME_KEY', '""'
         buildConfigField 'boolean', 'INSTALLER_LAB', 'false'
+        buildConfigField 'boolean', 'SELF_SERVICE', 'false'
+        buildConfigField 'boolean', 'ENROLLMENT_LAB', 'false'
+        buildConfigField 'boolean', 'DEVICE_ENROLLMENT', 'false'
         buildConfigField 'boolean', 'PRODUCTION_RUNTIME', 'false'
-        versionCode = 1
-        versionName = '0.1.0'
+        versionCode = 2
+        versionName = '0.1.0-beta.1'
+        buildConfigField 'String', 'LAB_BROWSER_BASE', '""'
+        buildConfigField 'String', 'LAB_RELAY', '""'
         buildConfigField 'boolean', 'PRODUCTION_RELAY', 'false'
         testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
     }
     buildTypes.debug.manifestPlaceholders.testNetworkPolicy = '@null'
+    if (!pilot) {
+        buildTypes.debug.buildConfigField 'String', 'LAB_BROWSER_BASE', '"https://127.0.0.1:19444/d/"'
+        buildTypes.debug.buildConfigField 'String', 'LAB_RELAY', '"10.0.2.2:19443"'
+    }
     // Explicit emulator-only build. Trust the short-lived lab certificate for 10.0.2.2 only.
     if (project.hasProperty('remoteLab')) {
         sourceSets.debug.res.srcDir(rootProject.file('build/remote-lab/res'))
@@ -92,22 +136,27 @@ android {
             buildConfigField 'String', 'AVD_HOST', '""'
             buildConfigField 'String', 'AVD_ADDRESS', '""'
             buildConfigField 'boolean', 'PRODUCTION_RELAY', productionRelay.toString()
+            buildConfigField 'boolean', 'DEVICE_ENROLLMENT', joint.toString()
+            buildConfigField 'boolean', 'SELF_SERVICE', selfService.toString()
             resValue 'bool', 'hosted_relay', productionRelay.toString()
             resValue 'bool', 'sealed_lab', 'false'
             manifestPlaceholders.testNetworkPolicy = '@null'
         }
         installerLab {
             initWith release
-            buildConfigField 'boolean', 'PRODUCTION_RELAY', 'false'
-            resValue 'bool', 'hosted_relay', 'false'
-            applicationIdSuffix '.installerlab'
+            buildConfigField 'boolean', 'PRODUCTION_RELAY', pilotAvd.toString()
+            resValue 'bool', 'hosted_relay', pilotAvd.toString()
+            buildConfigField 'boolean', 'SELF_SERVICE', selfServiceLab.toString()
+            buildConfigField 'boolean', 'ENROLLMENT_LAB', enrollmentLab.toString()
+            buildConfigField 'boolean', 'DEVICE_ENROLLMENT', (enrollmentLab || managedAvd).toString()
+            applicationIdSuffix (selfServiceLab ? '.onboardinglab' : managedAvd ? '.managedtest' : enrollmentLab ? '.enrollmentlab' : pilotAvd ? '.pilotavd' : '.installerlab')
             signingConfig signingConfigs.debug
             matchingFallbacks = ['release']
             buildConfigField 'boolean', 'PHONE_PILOT', 'false'
             buildConfigField 'boolean', 'INSTALLER_LAB', 'true'
-            buildConfigField 'String', 'RUNTIME_BASE', '"http://127.0.0.1:18791/"'
-            buildConfigField 'String', 'RUNTIME_KEY', '"' + labKey + '"'
-            manifestPlaceholders.testNetworkPolicy = '@xml/test_loopback'
+            buildConfigField 'String', 'RUNTIME_BASE', (pilotAvd ? '"' + releaseBase + '"' : '"http://127.0.0.1:18791/"')
+            buildConfigField 'String', 'RUNTIME_KEY', '"' + (pilotAvd ? releaseKey : labKey) + '"'
+            manifestPlaceholders.testNetworkPolicy = pilotAvd ? '@null' : '@xml/test_loopback'
         }
     }
     if (installerLabTests) {
@@ -176,7 +225,7 @@ tasks.configureEach {
         dependsOn packageRuntime, androidHost, browserAssets
         if (name == 'preInstallerLabBuild' || (name == 'preReleaseBuild' && releaseBase)) dependsOn smallAssets
         if (name == 'preInstallerLabBuild') doFirst {
-            if (!labKey) throw new GradleException('Generate build/runtime-feed with tools/runtime/Catalog.java --lab first.')
+            if (!pilotAvd && !labKey) throw new GradleException('Generate build/runtime-feed with tools/runtime/Catalog.java --lab first.')
         }
     }
 }

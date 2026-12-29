@@ -12,4 +12,16 @@
     <string name="installer_space">გაათავისუფლე ადგილი Linux-ის ჩამოსატვირთად და დასაყენებლად, შემდეგ ხელახლა სცადე.</string>
     <string name="installer_storage">Linux-ის სამუშაო დისკი ვერ მოიძებნა. გაშვებამდე აღადგინე სარეზერვო ასლიდან.</string>
     <string name="installer_rate">ფაილი %1$d%% · %2$.2f MiB/წმ · დარჩა ~%3$d წმ</string>
+    <string name="onboard_title">Emocio-ს დაყენება</string>
+    <string name="onboard_enter">მოწვევის კოდის შეყვანა</string>
+    <string name="onboard_install">დააყენე Emocio</string>
+    <string name="onboard_detail">მოწვევის კოდით დააყენებ Linux-ს, Claude Code-ს და Codex-ს. დაყენებისას საჭიროა ინტერნეტი. შემდეგ თითოეულ ანგარიშში ცალ-ცალკე შეხვალ.</string>
+    <string name="onboard_denied">რეგისტრაცია ვერ მოხერხდა. შეამოწმე კავშირი და გამოიყენე მოქმედი, გამოუყენებელი მოწვევა.</string>
+    <string name="onboard_codex">მიმდინარეობს Codex-ის შემოწმება…</string>
+    <string name="onboard_claude">მიმდინარეობს Claude Code-ის დაყენება და შემოწმება…</string>
+    <string name="onboard_ready">Linux, Claude Code და Codex მზადაა</string>
+    <string name="onboard_error">აგენტების დაყენება ვერ დასრულდა. შეამოწმე კავშირი და ხელახლა სცადე. Linux-ის დისკი შენახულია.</string>
+    <string name="onboard_login_claude">შედი Claude Code-ში</string>
+    <string name="onboard_login_codex">შედი Codex-ში</string>
+    <string name="onboard_stopping">პაკეტის შემოწმების დასრულების შემდეგ Linux გაჩერდება…</string>
 </resources>

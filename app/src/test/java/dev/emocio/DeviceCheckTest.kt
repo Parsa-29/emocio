@@ -27,6 +27,21 @@ class DeviceCheckTest {
         assertNotNull(lab.copy(sdk = 35).blocker())
     }
 
+    @Test fun onlyTheProductionSelfServicePhoneBuildAlsoRunsOnArm64Api36Avd() {
+        val beta = phone.copy(debug = false, production = true, virtual = true, selfService = true)
+        assertNull(beta.blocker())
+        assertNull(beta.copy(pageBytes = 4096).blocker())
+        assertNull(beta.copy(virtual = false, sdk = 34).blocker())
+        assertNotNull(beta.copy(debug = true).blocker())
+        assertNotNull(beta.copy(production = false).blocker())
+        assertNotNull(beta.copy(selfService = false).blocker())
+        assertEquals(RuntimeBlock.SDK, beta.copy(sdk = 35).blocker())
+        assertEquals(RuntimeBlock.SDK, beta.copy(sdk = 37).blocker())
+        assertEquals(RuntimeBlock.ABI, beta.copy(abi = "x86_64").blocker())
+        assertEquals(RuntimeBlock.PAGES, beta.copy(pageBytes = 8192).blocker())
+        assertEquals(RuntimeBlock.FILES, beta.copy(payload = false).blocker())
+    }
+
     @Test fun leaveHeadroomAndNeverOvercommit() {
         fun choose(mib: Int, cores: Int, low: Boolean = false) =
             GuestLimits.choose(mib * 1048576L, cores, low)

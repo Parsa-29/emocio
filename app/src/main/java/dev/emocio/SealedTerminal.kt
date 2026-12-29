@@ -17,7 +17,7 @@ import javax.net.ssl.HttpsURLConnection
 import kotlin.concurrent.thread
 import kotlin.concurrent.withLock
 
-/** AVD-only outbound relay. Pairing fragments are for the separate trusted browser origin. */
+/** Outbound relay. Pairing fragments are for the separate trusted browser origin. */
 internal class SealedTerminal(
     private val id: String,
     private val changed: (BrowserStatus) -> Unit,
@@ -27,7 +27,8 @@ internal class SealedTerminal(
     private val hosted: HostedRelay? = null,
     private val trustKeys: () -> List<javax.crypto.SecretKey> = { emptyList() },
     private val automatic: Boolean = false,
-    labHost: String = BuildConfig.AVD_HOST
+    labRelay: String = BuildConfig.LAB_RELAY,
+    labBase: String = BuildConfig.LAB_BROWSER_BASE
 ) : WebEndpoint {
     constructor(id: String, changed: (BrowserStatus) -> Unit, ended: (BrowserStatus) -> Unit, hosted: HostedRelay?,
                 automatic: Boolean = false) :
@@ -36,8 +37,8 @@ internal class SealedTerminal(
 
     init { require(SealedCrypto.canonical(id, 16) && (!automatic || hosted == null)) }
 
-    val address = RelayIdentity.address(id, hosted != null)
-    private val relayHost = if (hosted == null) "$labHost:19443" else HostedRelay.HOST
+    val address = RelayIdentity.address(id, hosted != null, labBase)
+    private val relayHost = if (hosted == null) labRelay else HostedRelay.HOST
 
     private enum class Phase { CHALLENGE, REPLAY, READY }
 

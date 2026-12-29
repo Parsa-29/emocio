@@ -329,6 +329,50 @@ def benchmark():
         os.close(slave)
 
 
+def setup_agents(proxy):
+    """Only the explicit setup boot may fetch packages. Keep the PTY closed until done."""
+    if "emocio.setup=1" not in Path("/proc/cmdline").read_text().split():
+        return
+    env = environment(proxy)
+    env.update(CODEX_HOME="/run/codex", DISABLE_AUTOUPDATER="1", DISABLE_TELEMETRY="1")
+    steps = (
+        ("CODEX", 45, ["/run/emocio/codex", "--version"]),
+        # The signed image supplies setup-claude, which ends with claude --version.
+        ("CLAUDE", 600, ["/bin/sh", "-ec",
+                         "if command -v claude >/dev/null && claude --version; then exit 0; fi; "
+                         "exec /usr/local/bin/setup-claude"]),
+    )
+    for stage, timeout, args in steps:
+        print("AC SETUP", stage, flush=True)
+        deadline = time.monotonic() + timeout
+        # Only the package stage may retry. Never replay interactive commands.
+        attempts = 2 if stage == "CLAUDE" else 1
+        try:
+            for attempt in range(attempts):
+                if attempt:
+                    time.sleep(3)
+                if time.monotonic() >= deadline:
+                    print("AC SETUP FAILED", flush=True)
+                    return
+                with subprocess.Popen(["/bin/busybox", "chroot", "/workspace", *args],
+                                      env=env, start_new_session=True, stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as job:
+                    try:
+                        if job.wait(timeout=max(0, deadline - time.monotonic())) == 0:
+                            break
+                    except subprocess.TimeoutExpired:
+                        with suppress(ProcessLookupError):
+                            os.killpg(job.pid, signal.SIGKILL)
+                        raise
+            else:
+                print("AC SETUP FAILED", flush=True)
+                return
+        except (OSError, subprocess.TimeoutExpired):
+            print("AC SETUP FAILED", flush=True)
+            return
+    print("AC SETUP OK", flush=True)
+
+
 def run(serial, port):
     import tunnel
     with open("/proc/meminfo", encoding="ascii") as info:
@@ -343,7 +387,9 @@ def run(serial, port):
         child.close()
         try:
             claude_sync.start(cleanup, quiesce)
-            parent.sendall(tunnel.start().encode("ascii") + b"\n")
+            proxy = tunnel.start()
+            setup_agents(proxy)
+            parent.sendall(proxy.encode("ascii") + b"\n")
             if parent.recv(1):
                 raise RuntimeError("terminal login failed")
             exited = os.pidfd_open(pid)

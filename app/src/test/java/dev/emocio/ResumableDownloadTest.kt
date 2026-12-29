@@ -72,7 +72,9 @@ class ResumableDownloadTest {
     }
 
     @Test fun invalidInputsAndInsufficientSpaceFailBeforeNetwork() {
-        for (url in listOf("http://127.0.0.1:18791/", "http://example.com/", "https://a@b/", base + "../", "https://host/?q=/")) {
+        val forbidden = if (BuildConfig.INSTALLER_LAB && BuildConfig.RUNTIME_BASE == "http://127.0.0.1:18791/")
+            "http://127.0.0.1:18792/" else "http://127.0.0.1:18791/"
+        for (url in listOf(forbidden, "http://example.com/", "https://a@b/", base + "../", "https://host/?q=/")) {
             assertThrows(IllegalArgumentException::class.java) {
                 ResumableDownload(url, tmp.root, {}) { error("unexpected connection") }.fetch(name, 6, digest) {}
             }

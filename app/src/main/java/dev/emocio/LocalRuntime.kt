@@ -411,7 +411,7 @@ object LocalRuntime {
         }
         web = null
         TerminalIO.disableWeb()
-        publish(LocalState(LocalPhase.STOPPING, terminal = state.terminal))
+        publish(LocalState(LocalPhase.STOPPING, terminal = state.terminal, detail = state.detail))
         session.stop()
     }
 }
@@ -448,6 +448,10 @@ private class Session(private val context: android.app.Application, private val 
     @Volatile private var timedOut = false
     private val root = File(context.noBackupFilesDir, "runtime")
     private val native = File(context.applicationInfo.nativeLibraryDir)
+    private val agentReceipt = File(root, "agents-ready-v1")
+    private val setup = BuildConfig.SELF_SERVICE && terminal && expected == null &&
+        RelayEnrollment.registered(context.noBackupFilesDir) &&
+        !(agentReceipt.isFile && File(root, "terminal.ext4").isFile)
 
     private val commands = Executors.newSingleThreadExecutor()
     private val proof = RunStore(File(context.noBackupFilesDir, "trial-proof"))
@@ -555,8 +559,10 @@ private class Session(private val context: android.app.Application, private val 
             tunnel.start()
             logins.forEach { it.start() }
             pty?.start()
-            val events = GuestEvents(terminal, limits)
-            deadline = SystemClock.uptimeMillis() + 480_000
+            val events = GuestEvents(terminal, limits, setup)
+            // Software emulation can spend several minutes unpacking Claude Code.
+            // Leave room for boot, both bounded checks and a clean shutdown.
+            deadline = SystemClock.uptimeMillis() + if (setup) 780_000 else 480_000
             timer.scheduleWithFixedDelay({
                 if (SystemClock.uptimeMillis() > deadline) {
                     timedOut = true
@@ -564,6 +570,7 @@ private class Session(private val context: android.app.Application, private val 
                 }
             }, 5, 5, TimeUnit.SECONDS)
             var reason = "Startup"
+            var setupRejected = false
             process.inputStream.bufferedReader().useLines { lines ->
                 lines.forEach { line ->
                     if (line == "AC STOPPED" && (cancelled || terminal)) {
@@ -579,7 +586,18 @@ private class Session(private val context: android.app.Application, private val 
                             if (line.matches(Regex("AC FAILED [a-z-]{1,24}")))
                                 reason = line.removePrefix("AC FAILED ")
                             val phase = events.accept(line)
-                            if (phase == LocalPhase.READY && !cancelled) prepared.activate()
+                            if (phase == LocalPhase.READY && !cancelled) {
+                                // A verified Linux boot survives an agent failure. Retry only the agents.
+                                prepared.activate()
+                                // Keep the shell private until setup completes.
+                                if (events.setupFailed) {
+                                    setupRejected = true
+                                    shutdown.stop()
+                                    shutdown.ready()
+                                    return@forEach
+                                }
+                                if (setup) check(agentReceipt.createNewFile() || agentReceipt.isFile)
+                            }
                             if (terminal && phase == LocalPhase.READY) {
                                 benchmark = BootBenchmark(checkNotNull(events.sample), limits,
                                     SystemClock.elapsedRealtime() - boot, System.currentTimeMillis(),
@@ -592,7 +610,7 @@ private class Session(private val context: android.app.Application, private val 
                             }
                             if (phase != null) {
                                 reason = phase.name
-                                report(LocalState(phase))
+                                report(LocalState(phase, detail = events.setupStep))
                             }
                             // Only ordered, fully validated boot and heartbeat markers reach Logcat.
                             Log.i(TAG, "${SystemClock.uptimeMillis() - started}ms $line")
@@ -601,6 +619,7 @@ private class Session(private val context: android.app.Application, private val 
                 }
             }
             val exit = process.waitFor()
+            if (setupRejected && acknowledged) return LocalState(LocalPhase.FAILED, detail = "setup")
             if (shutdown.cleanExit(acknowledged) || (terminal && acknowledged && exit == 0)) return LocalState(LocalPhase.STOPPED)
             Log.e(TAG, "VM exit $exit at $reason")
             return LocalState(LocalPhase.FAILED, detail = if (timedOut) "Timeout" else reason)
@@ -642,7 +661,11 @@ private class Session(private val context: android.app.Application, private val 
         }
         checkRunning()
         val disk = if (terminal) "terminal.ext4" else "workspace.ext4"
-        val boot = if (terminal) " emocio.terminal=1" else ""
+        val boot = when {
+            setup -> " emocio.terminal=1 emocio.setup=1"
+            terminal -> " emocio.terminal=1"
+            else -> ""
+        }
         val cmd = listOf(
             File(native, "liblaunch.so").path, android.os.Process.myPid().toString(),
             File(native, "libloader.so").path, "--library-path", links.path,

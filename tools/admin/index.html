@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <script src="/admin/client.js"></script>
+  <title>Emocio Admin</title>
+  <link rel="stylesheet" href="/admin/style.css">
+</head>
+<body>
+  <header>
+    <div class="wrap bar">
+      <div class="brand">
+        <svg viewBox="0 0 40 36" aria-hidden="true">
+          <path d="M3 14 24 3 37 9 16 20Z" fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round"/>
+          <path d="M1 20 16 27 39 15V22L16 34 1 27Z"/>
+          <path d="M30 18 37 14.5" stroke="#ff820c" stroke-width="3" stroke-linecap="round"/>
+        </svg>
+        Emocio
+      </div>
+      <span class="crumb">Admin</span>
+      <button id="language" lang="ka">ქართული</button>
+      <button id="logout" data-text="logout" hidden></button>
+    </div>
+  </header>
+  <main class="wrap">
+    <noscript>Enable JavaScript and reopen Emocio Admin.command on your Mac.</noscript>
+    <p id="notice" role="status"></p>
+    <section id="signin" hidden>
+      <svg class="lock" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="4" y="10" width="16" height="12" rx="3"/>
+        <path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v2"/>
+      </svg>
+      <h1 data-text="signin"></h1>
+      <p data-text="directions"></p>
+      <code>Emocio Admin.command</code>
+      <button id="retry" class="accent" data-text="retry"></button>
+    </section>
+    <div id="dashboard" hidden>
+      <div class="bar title">
+        <h1 data-text="access"></h1>
+        <button id="refresh">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-.6 6M20 4v6h-6"/></svg>
+          <span data-text="refresh"></span>
+        </button>
+      </div>
+      <p id="summary"></p>
+      <section>
+        <h2 data-text="devices"></h2>
+        <ul id="devices"></ul>
+      </section>
+      <section>
+        <div class="bar invites-header">
+          <h2 data-text="invites"></h2>
+          <button id="invite-new" class="accent" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
+            <span data-text="inviteNew"></span>
+          </button>
+        </div>
+        <ul id="invites"></ul>
+      </section>
+    </div>
+  </main>
+  <dialog id="invitation" aria-labelledby="invitation-title" aria-describedby="share">
+    <h2 id="invitation-title" data-text="codeTitle"></h2>
+    <strong id="recipient"></strong>
+    <p id="share" data-text="share"></p>
+    <code id="code" dir="ltr" translate="no"></code>
+    <p><span data-text="expires"></span> <time id="countdown"></time></p>
+    <p id="copy-result" role="status"></p>
+    <div class="actions">
+      <button id="dismiss" data-text="dismiss"></button>
+      <button id="copy" data-text="copy" class="accent" autofocus></button>
+    </div>
+  </dialog>
+  <dialog id="confirmation" aria-labelledby="revoke-title" aria-describedby="target warning consequence">
+    <h2 id="revoke-title" data-text="revokeTitle"></h2>
+    <strong id="target"></strong>
+    <p id="warning" data-text="warning"></p>
+    <p id="consequence" data-text="consequence"></p>
+    <div class="actions">
+      <button id="keep" data-text="keep" autofocus></button>
+      <button id="confirm-revoke" class="danger" data-text="revoke"></button>
+    </div>
+  </dialog>
+</body>
+</html>

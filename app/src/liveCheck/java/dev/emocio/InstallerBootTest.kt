@@ -9,7 +9,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 
-/** Only the disposable installerLab build and the synthetic local feed. */
+/** Only installerLab with the local feed or a separately provisioned pilot AVD. */
 class InstallerBootTest {
     @Test fun runLab() {
         val args = InstrumentationRegistry.getArguments()
@@ -17,13 +17,26 @@ class InstallerBootTest {
         assumeTrue(BuildConfig.INSTALLER_LAB && scenario in setOf("first", "resume", "offline", "checks"))
         val inst = InstrumentationRegistry.getInstrumentation()
         val ctx = inst.targetContext
-        check(ctx.packageName == "dev.emocio.installerlab")
+        val onboarding = BuildConfig.SELF_SERVICE
+        check(ctx.packageName == when {
+            onboarding -> "dev.emocio.onboardinglab"
+            BuildConfig.ENROLLMENT_LAB -> "dev.emocio.enrollmentlab"
+            BuildConfig.PRODUCTION_RELAY -> "dev.emocio.pilotavd"
+            else -> "dev.emocio.installerlab"
+        })
+        if (onboarding) ctx.getSharedPreferences("ui", 0).edit()
+            .putString("locale", if (scenario == "offline") "ka" else "en").commit()
         val activity = inst.startActivitySync(Intent(ctx, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
 
         fun await(label: String, predicate: () -> Boolean) {
             val start = SystemClock.elapsedRealtime()
-            while (SystemClock.elapsedRealtime() - start < 480000) {
+            val budget = when (label) {
+                "boot" -> if (onboarding) 900_000 else 480_000
+                "login preview", "closed preview", "return to status" -> 30_000
+                else -> 480_000
+            }
+            while (SystemClock.elapsedRealtime() - start < budget) {
                 var done = false
                 inst.runOnMainSync { done = predicate() }
                 if (done) return
@@ -39,18 +52,53 @@ class InstallerBootTest {
             }
             await("action") { button(activity.window.decorView)?.performClick() == true }
         }
-        val opened = inst.addMonitor(TerminalActivity::class.java.name, null, false)
+        fun openTerminal(action: () -> Unit): TerminalActivity {
+            // A monitor can observe both creation and resume. Never reuse it for another activity.
+            val monitor = inst.addMonitor(TerminalActivity::class.java.name, null, false)
+            try {
+                action()
+                return monitor.waitForActivityWithTimeout(30000) as? TerminalActivity
+                    ?: error("Terminal did not open")
+            } finally {
+                inst.removeMonitor(monitor)
+            }
+        }
+        val automatic = if (!onboarding && scenario != "checks")
+            inst.addMonitor(TerminalActivity::class.java.name, null, false) else null
         try {
             val root = ctx.noBackupFilesDir.resolve("runtime")
             val active = root.resolve("active")
             val installed = active.isFile
             val checks = scenario == "checks"
             if (scenario == "offline") check(installed)
+            val needsSetup = onboarding && !root.resolve("agents-ready-v1").isFile
             tap(when {
                 checks -> R.string.installer_checks
                 installed -> R.string.shell_start
+                onboarding && RelayEnrollment.registered(ctx.noBackupFilesDir) -> R.string.onboard_install
+                onboarding -> R.string.onboard_enter
                 else -> R.string.installer_setup
             })
+            if (BuildConfig.ENROLLMENT_LAB && !installed &&
+                !RelayEnrollment.registered(ctx.noBackupFilesDir) && (onboarding || scenario == "resume")) {
+                val code = java.net.URL("http://127.0.0.1:19446/fixture").openConnection().apply {
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                }.getInputStream().bufferedReader().use { it.readText() }
+                check(SealedCrypto.canonical(code, 32))
+                inst.runOnMainSync {
+                    val consent = checkNotNull(activity.registration)
+                    check(consent.dialog.isShowing)
+                    if (onboarding) {
+                        consent.field.setText("wrong")
+                        consent.dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
+                        check(consent.dialog.isShowing && consent.field.error != null)
+                        check(!RelayEnrollment.registered(ctx.noBackupFilesDir))
+                    }
+                    consent.field.setText(code)
+                    consent.dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
+                }
+            }
             await("boot") {
                 val state = LocalRuntime.state
                 if (state.phase == LocalPhase.NO_SPACE || state.phase == LocalPhase.FAILED) {
@@ -65,7 +113,25 @@ class InstallerBootTest {
             }
             check(active.isFile && LocalRuntime.state.terminal == !checks)
             if (!checks) {
-                val terminal = inst.waitForMonitorWithTimeout(opened, 30000)
+                if (onboarding) {
+                    check(root.resolve("agents-ready-v1").isFile)
+                    check((LocalRuntime.state.detail == "ok") == needsSetup)
+                    for ((label, agent) in listOf(R.string.onboard_login_codex to "codex",
+                            R.string.onboard_login_claude to "claude")) {
+                        val preview = openTerminal { tap(label) }
+                        await("login preview") { preview.studio.dialog?.isShowing == true }
+                        inst.runOnMainSync {
+                            val box = checkNotNull(preview.studio.dialog)
+                            check(box.findViewById<android.widget.TextView>(android.R.id.message)!!
+                                .text.contains("emocio login $agent"))
+                            box.cancel()
+                            preview.finish()
+                        }
+                        await("closed preview") { preview.isDestroyed }
+                    }
+                }
+                val terminal = if (onboarding) openTerminal { tap(R.string.shell_open) }
+                    else checkNotNull(automatic).waitForActivityWithTimeout(30000)
                 check(terminal is TerminalActivity) { "Terminal did not open after setup" }
                 inst.runOnMainSync {
                     fun back(v: View): View? {
@@ -96,18 +162,30 @@ class InstallerBootTest {
                         check(!activity.isFinishing && LocalRuntime.state.phase == LocalPhase.READY)
                     }
                 }
-                val script = if (scenario == "offline") "grep -qx preserved /projects/.installer-probe"
+                val probe = if (scenario == "offline") "grep -qx preserved /projects/.installer-probe"
                     else "git --version && python3 --version && codex --version && echo preserved >/projects/.installer-probe && sync"
+                val script = if (onboarding) "claude --version && codex --version && $probe" else probe
                 val out = StringBuilder()
                 inst.runOnMainSync {
                     TerminalIO.attach({ out.append(it.decodeToString()) })
                     TerminalIO.write(("(" + script + ") && echo EMOCIO''PASS || echo EMOCIO''FAIL\r").toByteArray())
                 }
                 await("terminal") { out.contains("EMOCIOPASS") || out.contains("EMOCIOFAIL") }
-                inst.runOnMainSync { check(out.contains("EMOCIOPASS")) }
+                inst.runOnMainSync {
+                    check(out.contains("EMOCIOPASS"))
+                    if (onboarding) {
+                        // Print only the matched versions. Earlier boot messages can include kernel versions.
+                        fun version(pattern: String) = checkNotNull(Regex(pattern).find(out)).groupValues[1]
+                        val claude = version("""(\d+\.\d+\.\d+)\s+\(Claude Code\)""")
+                        val codex = version("""codex-cli\s+(\d+\.\d+\.\d+)""")
+                        inst.sendStatus(2, android.os.Bundle().apply {
+                            putString("stream", "\nverifiedCLIs Claude=$claude Codex=$codex\n")
+                        })
+                    }
+                }
             }
         } finally {
-            inst.removeMonitor(opened)
+            automatic?.let { inst.removeMonitor(it) }
             if (LocalRuntime.state.serviceActive) {
                 inst.runOnMainSync { LocalRuntime.stop(ctx) }
                 await("clean unmount") { LocalRuntime.state.phase == LocalPhase.STOPPED }

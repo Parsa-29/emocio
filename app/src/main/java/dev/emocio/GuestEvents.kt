@@ -13,7 +13,13 @@ data class LocalState(val phase: LocalPhase, val percent: Int = 0, val detail: S
                     val estimate: DownloadRate.Estimate? = null)
 
 /** Only ordered markers from the live child process can advance the runtime card. */
-class GuestEvents(private val terminal: Boolean = false, private val limits: GuestLimits? = null) {
+class GuestEvents(private val terminal: Boolean = false, private val limits: GuestLimits? = null,
+                  private val setup: Boolean = false) {
+    init { require(!setup || terminal) }
+    var setupStep = ""
+        private set
+    val setupFailed get() = setupStep == "failed"
+
     var sample: GuestSample? = null
         private set
     private var step = 0
@@ -37,6 +43,20 @@ class GuestEvents(private val terminal: Boolean = false, private val limits: Gue
                 return null
             }
             check(sample != null)
+        }
+        if (setup && step == 1) {
+            if (line == "AC READY") {
+                check(setupStep == "ok" || setupFailed)
+            } else {
+                setupStep = when (line) {
+                    "AC SETUP CODEX" -> "codex".also { check(setupStep.isEmpty()) }
+                    "AC SETUP CLAUDE" -> "claude".also { check(setupStep == "codex") }
+                    "AC SETUP OK" -> "ok".also { check(setupStep == "claude") }
+                    "AC SETUP FAILED" -> "failed".also { check(setupStep in setOf("codex", "claude")) }
+                    else -> error("Invalid setup event")
+                }
+                return if (setupFailed || setupStep == "ok") null else LocalPhase.BOOTING
+            }
         }
         if (step == expected.size && line == "AC ALIVE") return null
         check(step < expected.size && expected[step].first.matches(line)) { "Invalid boot event" }

@@ -15,7 +15,7 @@ async function metadata(root,name){
   return readFile(path);
 }
 
-export async function origin(roots,pin){
+export async function origin(roots,pin,gate){
   const key=createPublicKey({format:'der',type:'spki',key:Buffer.from(pin,'base64')});
   if(!roots.length || key.asymmetricKeyDetails?.namedCurve!=='prime256v1' ||
       key.export({format:'der',type:'spki'}).toString('base64')!==pin) throw Error('Invalid release pin or directory list');
@@ -53,13 +53,21 @@ export async function origin(roots,pin){
     objects.set('/catalog.txt',{body,size:body.length});
     objects.set('/catalog.sig',{body:sig,size:sig.length});
   }
-  const server=createServer({headersTimeout:8000,requestTimeout:15000},(req,res)=>{
+  const server=createServer({headersTimeout:8000,requestTimeout:15000},async(req,res)=>{
+    try {
+      if(gate && !(await gate(req,res))) return;
+    } catch {
+      if(!res.headersSent) res.writeHead(503).end();
+      else res.destroy();
+      return;
+    }
+    if(res.destroyed) return;
     const item=objects.get(req.url);
     if(!item || !['GET','HEAD'].includes(req.method)){res.writeHead(404).end();return;}
     const {size,path,body}=item;
     res.setHeader('Content-Type','application/octet-stream');
     res.setHeader('X-Content-Type-Options','nosniff');
-    res.setHeader('Cache-Control',body?'no-store':'public, max-age=31536000, immutable, no-transform');
+    res.setHeader('Cache-Control',gate?'private, no-store, no-transform':body?'no-store':'public, max-age=31536000, immutable, no-transform');
     let start=0,end=size-1;
     if(path) res.setHeader('Accept-Ranges','bytes');
     if(path && req.headers.range!==undefined){

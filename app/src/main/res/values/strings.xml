@@ -175,4 +175,6 @@
     <string name="relay_invalid">Enter a valid invitation</string>
     <string name="relay_registered">Registered. Select Encrypted relay to pair.</string>
     <string name="relay_failed">Registration failed. Check the invitation and connection.</string>
+    <string name="device_enrollment">Enter one invitation to activate the Linux installer and encrypted relay on this device.</string>
+    <string name="device_registered">Device registered for Linux and encrypted relay.</string>
 </resources>

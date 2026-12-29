@@ -41,7 +41,7 @@ function parseOffer(data,auto) {
   return {proofs,nonce:data.toString('base64url',offset,offset+32)};
 }
 
-function registration(deviceId,publicKey,now,relayHost) {
+export function registration(deviceId,publicKey,now,relayHost) {
   if (!decode(deviceId,16) || typeof publicKey!=='string') throw Error('Device ID and public key required');
   const key=createPublicKey({format:'der',type:'spki',key:Buffer.from(publicKey,'base64')});
   if (key.asymmetricKeyType!=='ec' || key.asymmetricKeyDetails.namedCurve!=='prime256v1' ||
@@ -115,7 +115,9 @@ export function createChannel({hosted=true,deviceId,publicKey,now=()=>performanc
     s.browser?.end(s.auto && stop ? finalFrame : undefined);
     s.offer=s.device=s.token=s.client=undefined;
   }
+  let closed=false;
   function close() {
+    closed=true;
     clearInterval(timer);
     clearInterval(heartbeat);
     end(current);
@@ -205,6 +207,7 @@ export function createChannel({hosted=true,deviceId,publicKey,now=()=>performanc
       length+=chunk.length;
     }
     if(res.destroyed) return;
+    if(closed) return reply(403);
     const data=buffer.subarray(0,length);
     check();
     const s=current;
@@ -305,5 +308,5 @@ export function createChannel({hosted=true,deviceId,publicKey,now=()=>performanc
     if (data.length<29) return reply(400);
     forward(s,s.android,8,data,reply);
   }
-  return {handle,close};
+  return {handle,close,get online(){return !!current}};
 }

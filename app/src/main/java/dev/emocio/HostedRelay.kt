@@ -51,7 +51,9 @@ internal class HostedRelay(private val key: PrivateKey) {
     }
 
     fun sign(id: String, challenge: String, digest: ByteArray, host: String = HOST): String {
-        require(host == HOST || host == "relay.emocio.dev")
+        require(host == HOST || host == "relay.emocio.dev" ||
+            ((BuildConfig.DEVICE_ENROLLMENT || (BuildConfig.INSTALLER_LAB && BuildConfig.PRODUCTION_RELAY)) &&
+                host == "download.emocio.dev"))
         require(SealedCrypto.canonical(id, 16) && SealedCrypto.canonical(challenge, 32) && digest.size == 32)
         val message = "Emocio/open/v1\n$host\n$id\n$challenge\n${SealedCrypto.encode(digest)}"
         val signer = Signature.getInstance("SHA256withECDSA")

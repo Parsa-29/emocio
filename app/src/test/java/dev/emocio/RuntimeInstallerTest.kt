@@ -35,11 +35,11 @@ class RuntimeInstallerTest {
     private var remote = signed(catalog())
     private val reads = mutableListOf<String>()
     private val root get() = tmp.root
-    private fun installer() = RuntimeInstaller(root, key, { check(online); remote }, { asset ->
+    private fun installer(minimum: Long = 1L) = RuntimeInstaller(root, key, { check(online); remote }, { asset ->
         check(online)
         reads.add(asset.name)
         gzip.inputStream()
-    }, { Long.MAX_VALUE })
+    }, { Long.MAX_VALUE }, minimumVersion = minimum)
     private fun prepare(update: Boolean = false, terminal: Boolean = true) =
         installer().prepare(terminal, update) { }
 
@@ -64,6 +64,21 @@ class RuntimeInstallerTest {
         assertTrue(disk.delete())
         assertThrows(IOException::class.java) { prepare() }
         assertFalse(disk.exists())
+    }
+
+    @Test fun onboardingRequiresACapableGuestAndKeepsTheExistingDisk() {
+        val beta = installer(2)
+        assertThrows(InstallError::class.java) { beta.prepare(true, false) {} }
+        assertTrue(reads.isEmpty())
+        prepare().activate()
+        root.resolve("terminal.ext4").writeText("project")
+        remote = signed(catalog(2))
+        val upgraded = beta.prepare(true, false) {}
+        assertEquals("guest-2", upgraded.images.name)
+        upgraded.activate()
+        online = false
+        assertEquals(upgraded.images, beta.prepare(true, false) {}.images)
+        assertEquals("project", root.resolve("terminal.ext4").readText())
     }
 
     @Test fun badCatalogsNeverStartDownloads() {
