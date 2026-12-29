@@ -12,7 +12,41 @@ import java.net.URL
 internal class RuntimeFeed(private val root: File, private val base: String, private val key: String,
                            private val checkRunning: () -> Unit) {
     private val cache = root.resolve("downloads")
-    private val downloader = ResumableDownload(base, cache, checkRunning)
+    private val downloader = ResumableDownload(base, cache, checkRunning).apply {
+        authorize = ::authorizeDevice
+    }
+
+    private fun authorizeDevice(connection: HttpURLConnection) {
+        if (!BuildConfig.DEVICE_ENROLLMENT && !(BuildConfig.INSTALLER_LAB && BuildConfig.PRODUCTION_RELAY)) return
+        val host = "download.emocio.dev"
+        val expected = if (BuildConfig.ENROLLMENT_LAB) "http://127.0.0.1:18791/" else "https://$host/"
+        check(base == expected && connection.url.toString() == base + connection.url.path.drop(1))
+        val (id, device) = HostedRelay.prepare(checkNotNull(root.parentFile))
+        val request = URL(base + "challenge").openConnection() as HttpURLConnection
+        if (BuildConfig.DEVICE_ENROLLMENT) {
+            request.setRequestProperty("X-Device-Id", id)
+            connection.setRequestProperty("X-Device-Id", id)
+        }
+        val challenge = try {
+            request.instanceFollowRedirects = false
+            request.useCaches = false
+            request.connectTimeout = 15000
+            request.readTimeout = 15000
+            request.requestMethod = "POST"
+            if (request.responseCode != 200) throw InstallError("download")
+            request.inputStream.use { stream ->
+                val bytes = ByteArray(43)
+                java.io.DataInputStream(stream).readFully(bytes)
+                if (stream.read() != -1) throw InstallError("download")
+                bytes.decodeToString().also { if (!SealedCrypto.canonical(it, 32)) throw InstallError("download") }
+            }
+        } finally { request.disconnect() }
+        checkRunning()
+        val message = listOf("GET", connection.url.path, connection.getRequestProperty("Range").orEmpty()).joinToString("\n")
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(message.toByteArray())
+        connection.setRequestProperty("X-Device-Challenge", challenge)
+        connection.setRequestProperty("X-Device-Signature", device.sign(id, challenge, digest, host))
+    }
 
     private fun read(name: String): String {
         checkRunning()
@@ -23,6 +57,7 @@ internal class RuntimeFeed(private val root: File, private val base: String, pri
             request.connectTimeout = 15000
             request.readTimeout = 15000
             request.setRequestProperty("Accept-Encoding", "identity")
+            authorizeDevice(request)
             if (request.responseCode != 200) throw InstallError("download")
             return request.inputStream.use {
                 val result = ByteArrayOutputStream()
@@ -71,7 +106,8 @@ internal class RuntimeFeed(private val root: File, private val base: String, pri
                     file.delete()
                 }
             }
-        }, { root.usableSpace })
+        }, { root.usableSpace }, minimumVersion =
+            if (BuildConfig.SELF_SERVICE && !BuildConfig.INSTALLER_LAB) 2L else 1L)
         return try {
             installer.prepare(terminal, update) { progress("verify", it, null) }
         } catch (e: NoRuntimeSpace) {

@@ -67,7 +67,8 @@ class SealedTerminalTest {
         }
     }
 
-    private var endpoint = SealedTerminal(id, states::add, states::add, { time }, ::Request, labHost = "10.0.2.2")
+    private var endpoint = SealedTerminal(id, states::add, states::add, { time }, ::Request, labRelay = "10.0.2.2:19443",
+            labBase = "https://127.0.0.1:19444/d/")
     private lateinit var key: ByteArray
 
     @After fun stop() {
@@ -215,7 +216,8 @@ class SealedTerminalTest {
 
     @Test fun trustedSessionPinsTheFirstProvenSlotAndDoesNotShareReplay() {
         val master = javax.crypto.spec.SecretKeySpec(seed, "HmacSHA256")
-        endpoint = SealedTerminal(id, states::add, states::add, { time }, ::Request, labHost = "10.0.2.2", trustKeys = { listOf(master) })
+        endpoint = SealedTerminal(id, states::add, states::add, { time }, ::Request, labRelay = "10.0.2.2:19443",
+            labBase = "https://127.0.0.1:19444/d/", trustKeys = { listOf(master) })
         endpoint.start()
         state(BrowserStatus.PAIR)
         val offer = request("open")
@@ -238,7 +240,8 @@ class SealedTerminalTest {
     private val trustedKey = javax.crypto.spec.SecretKeySpec(ByteArray(32) { 9 }, "HmacSHA256")
 
     private fun automated(keys: List<javax.crypto.SecretKey> = listOf(trustedKey)) {
-        endpoint = SealedTerminal(id, states::add, states::add, { time }, ::Request, labHost = "10.0.2.2",
+        endpoint = SealedTerminal(id, states::add, states::add, { time }, ::Request, labRelay = "10.0.2.2:19443",
+            labBase = "https://127.0.0.1:19444/d/",
             trustKeys = { keys }, automatic = true)
         endpoint.start()
     }
@@ -277,6 +280,9 @@ class SealedTerminalTest {
         state(BrowserStatus.OFF)
     }
 
+    private val relayHost = if (BuildConfig.PRODUCTION_RELAY) "relay.emocio.dev" else "emocio-relay.example.invalid"
+    private val browserHost = if (BuildConfig.PRODUCTION_RELAY) "app.emocio.dev" else "emocio.example.invalid"
+
     private fun startHosted(): Request {
         val signer = KeyPairGenerator.getInstance("EC").apply {
             initialize(ECGenParameterSpec("secp256r1"))
@@ -285,7 +291,7 @@ class SealedTerminalTest {
         endpoint = SealedTerminal(id, states::add, states::add, { time }, ::Request, HostedRelay(signer.private))
         endpoint.start()
         val req = checkNotNull(requests.poll(2, TimeUnit.SECONDS))
-        assertEquals("https://emocio-relay.example.invalid/d/$id/challenge", req.url.toString())
+        assertEquals("https://$relayHost/d/$id/challenge", req.url.toString())
         assertEquals("POST", req.requestMethod)
         assertEquals(0, req.length)
         assertFalse(req.instanceFollowRedirects || req.useCaches)
@@ -301,7 +307,7 @@ class SealedTerminalTest {
         startHosted()
         state(BrowserStatus.PAIR)
         val open = checkNotNull(requests.poll(2, TimeUnit.SECONDS))
-        assertEquals("https://emocio-relay.example.invalid/d/$id/open", open.url.toString())
+        assertEquals("https://$relayHost/d/$id/open", open.url.toString())
         assertFalse(open.instanceFollowRedirects || open.useCaches)
         assertNull(open.getRequestProperty("Authorization"))
         assertNull(open.getRequestProperty("Origin"))
@@ -311,10 +317,10 @@ class SealedTerminalTest {
         assertTrue(encoded == SealedCrypto.encode(signature))
         val body = open.body.toByteArray()
         val url = checkNotNull(endpoint.pairingUrl)
-        assertTrue(url.substringBefore('#') == "https://emocio.example.invalid/d/$id")
+        assertTrue(url.substringBefore('#') == "https://$browserHost/d/$id")
         val ticket = Base64.getUrlDecoder().decode(url.substringAfter('#').substringBefore('.'))
         assertTrue(body.contentEquals(MessageDigest.getInstance("SHA-256").digest(ticket)))
-        val fields = listOf("Emocio/open/v1", "emocio-relay.example.invalid", id, challenge, SealedCrypto.encode(body))
+        val fields = listOf("Emocio/open/v1", relayHost, id, challenge, SealedCrypto.encode(body))
         val verifier = Signature.getInstance("SHA256withECDSA")
         verifier.initVerify(hostedPublicKey)
         verifier.update(fields.joinToString("\n").toByteArray())
@@ -322,7 +328,7 @@ class SealedTerminalTest {
         endpoint.close()
         state(BrowserStatus.OFF)
         val close = checkNotNull(requests.poll(2, TimeUnit.SECONDS))
-        assertEquals("https://emocio-relay.example.invalid/d/$id/close", close.url.toString())
+        assertEquals("https://$relayHost/d/$id/close", close.url.toString())
         assertNull(close.getRequestProperty("X-Device-Challenge"))
         assertNull(close.getRequestProperty("X-Device-Signature"))
         assertTrue(close.getRequestProperty("Authorization") == "Bearer $token")

@@ -14,7 +14,9 @@ class RelayEnrollmentTest {
         var status = 307
         var sent = 0
         val client = RelayEnrollment { target ->
-            assertEquals("https://relay.emocio.dev/enroll", target.toString())
+            val expected = if (BuildConfig.ENROLLMENT_LAB) "http://127.0.0.1:19446/enroll"
+                else "https://relay.emocio.dev/enroll"
+            assertEquals(expected, target.toString())
             sent++
             object : HttpURLConnection(target) {
                 override fun connect() {}

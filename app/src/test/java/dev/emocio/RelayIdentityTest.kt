@@ -15,7 +15,11 @@ class RelayIdentityTest {
         assertEquals(id, RelayIdentity.load(directory))
         assertNotEquals(id, RelayIdentity.load(folders.newFolder()))
         assertEquals(16L, directory.listFiles()!!.single().length())
-        assertEquals("https://127.0.0.1:19444/d/$id", RelayIdentity.address(id))
+        if (BuildConfig.LAB_BROWSER_BASE.isEmpty()) {
+            assertThrows(IllegalStateException::class.java) { RelayIdentity.address(id) }
+        } else {
+            assertEquals("https://127.0.0.1:19444/d/$id", RelayIdentity.address(id))
+        }
     }
 
     @Test fun damagedIdentityDoesNotSilentlyReplaceTheAddress() {

@@ -24,6 +24,12 @@
 
 ## Get started
 
+[Download the Android beta and checksum](https://github.com/Parsa-29/emocio/releases/tag/v0.1.0-beta.1) · **Invitation required** · ARM64 · Android 14–16
+
+Enter your invitation and select **Install Emocio** to set up Linux, Codex and Claude Code. Keep the device online during installation. Sign in to each provider separately when you are ready. This beta has been tested on an Android 16 emulator. Physical device compatibility is still unverified.
+
+### Local developer setup
+
 Follow the [build steps](#developer-setup) to install the bundled debug APK on a dedicated ARM64 emulator. For the smaller installer, see [one-tap Linux setup](docs/runtime-installer.md). It downloads the guest on first use and can resume an interrupted transfer.
 
 Switch between English and Georgian in **Settings**.

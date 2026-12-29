@@ -71,6 +71,10 @@ class MainActivity : Activity() {
     private var installed = false
     private var lastPhase: LocalPhase? = null
     private var localCard: RuntimeCard? = null
+    internal var registration: Registration? = null
+        private set
+    private var registering = false
+    private var registrationGeneration = 0
     private var remoteDialog: AlertDialog? = null
     private var claudeDialog: AlertDialog? = null
     private var alwaysButton: Button? = null
@@ -138,6 +142,8 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+        registrationGeneration++
+        registration?.dialog?.dismiss()
         overlay?.dismiss()
         trustDialog?.dismiss()
         claudeDialog?.dismiss()
@@ -148,7 +154,10 @@ class MainActivity : Activity() {
     }
 
     internal fun showRuntime(state: LocalState) {
-        if (state.serviceActive) claudeDialog?.dismiss()
+        if (state.serviceActive) {
+            registration?.dialog?.dismiss()
+            claudeDialog?.dismiss()
+        }
         if (state.phase != LocalPhase.READY || !state.terminal || state.webEnabled || state.alwaysOn) remoteDialog?.dismiss()
         refreshAlwaysButton()
         val secure = WindowManager.LayoutParams.FLAG_SECURE
@@ -271,6 +280,12 @@ class MainActivity : Activity() {
         render()
     }
 
+    private fun previewLogin(agent: String) {
+        val state = LocalRuntime.state
+        if (!state.terminal || state.phase != LocalPhase.READY || state.webEnabled || state.alwaysOn) return
+        startActivity(Intent(this, TerminalActivity::class.java).putExtra("previewLogin", agent))
+    }
+
     private fun openTerminal() {
         val state = LocalRuntime.state
         if (state.phase != LocalPhase.READY || !state.terminal || state.webEnabled || state.alwaysOn) return
@@ -288,11 +303,15 @@ class MainActivity : Activity() {
     private fun startLinux() = startMode(false)
 
     private fun startMode(terminal: Boolean, update: Boolean = false) {
-        if (changingClaude || LocalRuntime.state.serviceActive) return
+        if (changingClaude || LocalRuntime.state.serviceActive || registering) return
+        if (BuildConfig.DEVICE_ENROLLMENT && !installed && !RelayEnrollment.registered(noBackupFilesDir)) {
+            showRegistration { startMode(terminal, update) }
+            return
+        }
         if (screen == Screen.REPORT) goBack()
         scroll.scrollTo(0, 0)
         if (terminal && screen != Screen.MANAGE) manage()
-        openWhenReady = terminal
+        openWhenReady = terminal && !BuildConfig.SELF_SERVICE
         LocalRuntime.start(applicationContext, terminal = terminal, update = update)
         if (!BuildConfig.INSTALLER_LAB) requestNotification()
     }
@@ -944,18 +963,23 @@ class MainActivity : Activity() {
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI
         }
-        val dialog = AlertDialog.Builder(this@MainActivity).setTitle(R.string.relay_register)
-            .setMessage(R.string.relay_explain).setView(field)
+        val dialog = AlertDialog.Builder(this@MainActivity).setTitle(
+            if (BuildConfig.SELF_SERVICE && !installed) R.string.onboard_title else R.string.relay_register)
+            .setMessage(when {
+                BuildConfig.SELF_SERVICE && !installed -> R.string.onboard_detail
+                BuildConfig.DEVICE_ENROLLMENT -> R.string.device_enrollment
+                else -> R.string.relay_explain
+            }).setView(field)
             .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(R.string.relay_register, null).create()
+            .setPositiveButton(if (BuildConfig.SELF_SERVICE && !installed) R.string.onboard_install else R.string.relay_register, null).create()
 
         fun show() {
             dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             dialog.setOnDismissListener {
                 field.text.clear()
-                if (remoteDialog === dialog) remoteDialog = null
+                if (registration === this) registration = null
             }
-            remoteDialog = dialog
+            registration = this
             dialog.show()
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val invite = field.text.toString().trim()
@@ -969,19 +993,31 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun showRegistration() {
-        if (!BuildConfig.PRODUCTION_RELAY) return
+    private fun showRegistration(continueSetup: (() -> Unit)? = null) {
+        if ((!BuildConfig.PRODUCTION_RELAY && !BuildConfig.DEVICE_ENROLLMENT) ||
+            registration != null || registering) return
         Registration { invite ->
             val app = applicationContext
+            val generation = registrationGeneration
+            registering = true
             worker.execute {
                 val success = runCatching {
-                    val dir = app.noBackupFilesDir
-                    val (id, _) = HostedRelay.prepare(dir)
-                    RelayEnrollment().enroll(invite, id, java.io.File(dir, "relay-public.der").readBytes())
+                    RelayEnrollment().register(app.noBackupFilesDir, invite)
                 }.getOrDefault(false)
                 runOnUiThread {
-                    val message = if (success) R.string.relay_registered else R.string.relay_failed
-                    android.widget.Toast.makeText(app, message, android.widget.Toast.LENGTH_LONG).show()
+                    registering = false
+                    if (generation != registrationGeneration || isFinishing || isDestroyed) return@runOnUiThread
+                    if (success && continueSetup != null) {
+                        continueSetup()
+                    } else {
+                        val message = when {
+                            !success && BuildConfig.SELF_SERVICE -> R.string.onboard_denied
+                            !success -> R.string.relay_failed
+                            BuildConfig.DEVICE_ENROLLMENT -> R.string.device_registered
+                            else -> R.string.relay_registered
+                        }
+                        android.widget.Toast.makeText(app, message, android.widget.Toast.LENGTH_LONG).show()
+                    }
                 }
             }
         }.show()
@@ -1133,9 +1169,9 @@ class MainActivity : Activity() {
                 connect(R.string.web_sealed, R.drawable.home_relay) {
                     LocalRuntime.startSealed(applicationContext)
                 }
-                connect(R.string.relay_register, R.drawable.home_relay) { showRegistration() }
+                if (!BuildConfig.INSTALLER_LAB) connect(R.string.relay_register, R.drawable.home_relay) { showRegistration() }
             }
-            if (BuildConfig.PHONE_PILOT) return
+            if (BuildConfig.PHONE_PILOT || BuildConfig.PRODUCTION_RELAY) return
             connect(R.string.web_sealed, R.drawable.home_relay) {
                 if (resources.getBoolean(R.bool.sealed_lab) || resources.getBoolean(R.bool.hosted_relay)) {
                     LocalRuntime.startSealed(applicationContext)
@@ -1154,6 +1190,10 @@ class MainActivity : Activity() {
         }
 
         private fun terminalButton() {
+            if (BuildConfig.SELF_SERVICE) {
+                body.tool(R.string.onboard_login_claude, R.drawable.agent_claude) { previewLogin("claude") }
+                body.tool(R.string.onboard_login_codex, R.drawable.agent_openai) { previewLogin("codex") }
+            }
             body.action(R.string.shell_open, 16, click = ::openTerminal).apply {
                 setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.home_shell, 0, R.drawable.home_forward, 0)
                 compoundDrawablePadding = 6.dp
@@ -1245,6 +1285,12 @@ class MainActivity : Activity() {
 
         private fun stoppedTools(offerUpdate: Boolean, offerChecks: Boolean) {
             body.agentSettings()
+            if (BuildConfig.DEVICE_ENROLLMENT) {
+                body.tool(R.string.relay_register, R.drawable.home_relay) {
+                    if (BuildConfig.SELF_SERVICE && !installed) showRegistration { startMode(true) }
+                    else showRegistration()
+                }
+            }
             body.label(getString(R.string.home_tools), 13, GRAY, top = 22)
             if (offerUpdate && runtimeInstaller && installed) {
                 body.tool(R.string.installer_update, R.drawable.home_update) { startMode(true, update = true) }
@@ -1258,6 +1304,12 @@ class MainActivity : Activity() {
                 body.tool(checks, R.drawable.home_checks, click = ::startLinux)
             }
             body.tool(R.string.start, R.drawable.home_device, click = ::deviceReport)
+        }
+
+        private fun bootLabel(step: String) = when (step) {
+            "codex" -> R.string.onboard_codex
+            "claude" -> R.string.onboard_claude
+            else -> R.string.local_booting
         }
 
         fun show(state: LocalState) {
@@ -1280,6 +1332,9 @@ class MainActivity : Activity() {
                 } ?: getString(installTitle, progress.progress)
             }
             // Keep the same Stop button and scroll position throughout the installation.
+            if (state.phase == LocalPhase.BOOTING && phase == state.phase) {
+                title.setText(bootLabel(state.detail))
+            }
             if (phase == state.phase && wasInstalled == installed && phase != LocalPhase.FAILED && currentAgent == state.agent &&
                 projectBusy == state.project.busy && webEnabled == state.webEnabled && browser == state.browser &&
                 remoteOrigin == state.remoteOrigin && sealedAddress == state.sealedAddress &&
@@ -1326,12 +1381,18 @@ class MainActivity : Activity() {
             when (state.phase) {
                 LocalPhase.IDLE -> title.setText(if (installed) R.string.home_ready else R.string.home_setup)
                 LocalPhase.INSTALLING -> Unit
-                LocalPhase.BOOTING -> title.setText(R.string.local_booting)
+                LocalPhase.BOOTING -> title.setText(bootLabel(state.detail))
                 LocalPhase.GIT -> title.setText(R.string.local_git)
                 LocalPhase.DOCKER -> title.setText(R.string.local_docker)
                 LocalPhase.CODEX -> title.setText(R.string.local_codex)
-                LocalPhase.READY -> title.setText(if (state.terminal) R.string.shell_ready else R.string.local_ready)
-                LocalPhase.STOPPING -> title.setText(R.string.local_stopping)
+                LocalPhase.READY -> title.setText(when {
+                    state.terminal && state.detail == "ok" -> R.string.onboard_ready
+                    state.terminal -> R.string.shell_ready
+                    else -> R.string.local_ready
+                })
+                LocalPhase.STOPPING -> title.setText(
+                    if (state.detail == "claude" || state.detail == "codex") R.string.onboard_stopping
+                    else R.string.local_stopping)
                 LocalPhase.STOPPED -> title.setText(R.string.local_stopped)
                 LocalPhase.FAILED -> title.setText(R.string.local_failed)
                 LocalPhase.NO_SPACE -> title.setText(R.string.local_no_space)
@@ -1340,15 +1401,22 @@ class MainActivity : Activity() {
             when {
                 idle -> {
                     val setup = runtimeInstaller && !installed
-                    if (setup) body.label(getString(R.string.installer_intro), 14, GRAY, top = 14, center = true)
-                    body.action(if (setup) R.string.installer_setup else R.string.shell_start, 22) {
+                    if (setup) body.label(getString(if (BuildConfig.SELF_SERVICE) R.string.onboard_detail else R.string.installer_intro), 14, GRAY, top = 14, center = true)
+                    body.action(when {
+                        setup && BuildConfig.SELF_SERVICE && !RelayEnrollment.registered(noBackupFilesDir) -> R.string.onboard_enter
+                        setup && BuildConfig.SELF_SERVICE -> R.string.onboard_install
+                        setup -> R.string.installer_setup
+                        else -> R.string.shell_start
+                    }, 22) {
                         startMode(true)
                     }.apply {
                         setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.home_shell, 0, R.drawable.home_forward, 0)
                         compoundDrawablePadding = 6.dp
                     }
-                    body.guideLink()
-                    stoppedTools(offerUpdate = true, offerChecks = true)
+                    if (!setup || !BuildConfig.SELF_SERVICE) {
+                        body.guideLink()
+                        stoppedTools(offerUpdate = true, offerChecks = true)
+                    }
                 }
                 failed -> {
                     val reason = if (phase == LocalPhase.NO_SPACE) {
@@ -1364,6 +1432,7 @@ class MainActivity : Activity() {
                     else if (runtimeInstaller && state.detail == "integrity") getString(R.string.installer_integrity)
                     else if (state.detail == "memory") getString(R.string.check_low)
                     else if (state.detail == "payload") getString(R.string.check_files)
+                    else if (state.detail == "setup") getString(R.string.onboard_error)
                     else state.detail.take(160).replace(Regex("[\\p{C}\\s]+"), " ").trim()
                     if (reason.isNotEmpty()) body.label(reason, 14, GRAY, top = 12)
                     body.action(R.string.local_retry, 18) { startMode(state.terminal, state.retryUpdate) }

@@ -18,6 +18,8 @@ internal class ResumableDownload(
     private val checkRunning: () -> Unit,
     private val open: (URL) -> HttpURLConnection
 ) {
+    var authorize: (HttpURLConnection) -> Unit = {}
+
     constructor(base: String, cache: File, checkRunning: () -> Unit) :
         this(base, cache, checkRunning, { it.openConnection() as HttpURLConnection })
 
@@ -80,6 +82,7 @@ internal class ResumableDownload(
             connection.readTimeout = 15_000
             connection.setRequestProperty("Accept-Encoding", "identity")
             if (offset > 0) connection.setRequestProperty("Range", "bytes=$offset-")
+            authorize(connection)
             val start = when (connection.responseCode) {
                 200 -> {
                     hash.reset()

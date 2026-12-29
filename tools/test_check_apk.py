@@ -50,3 +50,37 @@ class ReleaseTest(unittest.TestCase):
                     {'assets/runtime/linux.ext4.acimg': b''}, {'classes.dex': b'no pin'}]:
             with self.assertRaises(ValueError):
                 validate({'classes.dex': good, **bad}, 'https://download.emocio.dev/v1/', 'pin-value')
+
+    def test_production_config_requires_invitation_flow_and_no_lab_flags(self):
+        checker = runpy.run_path(str(Path(__file__).with_name("check-apk.py")))
+        fields = {
+            'APPLICATION_ID': '"dev.emocio"', 'BUILD_TYPE': '"release"',
+            'RUNTIME_BASE': '"https://download.emocio.dev/"', 'RUNTIME_KEY': '"pin"',
+            'VERSION_NAME': '"0.1.0-beta.1"', 'VERSION_CODE': '2',
+            'DEBUG': 'false', 'PHONE_PILOT': 'true', 'PRODUCTION_RUNTIME': 'true',
+            'PRODUCTION_RELAY': 'true', 'DEVICE_ENROLLMENT': 'true', 'SELF_SERVICE': 'true',
+            'INSTALLER_LAB': 'false', 'ENROLLMENT_LAB': 'false', 'AVD_HOST': '""',
+            'AVD_ADDRESS': '""', 'LAB_BROWSER_BASE': '""', 'LAB_RELAY': '""',
+        }
+        def report(values):
+            return "  Class descriptor  : 'Ldev/emocio/BuildConfig;'\n  Static fields     -\n" + "".join(
+                f"      name          : '{key}'\n      type          : 'Z'\n      value         : {value}\n"
+                for key, value in values.items()) + "  Instance fields   -\n"
+        validate = checker['validate_config']
+        validate(report(fields), 'https://download.emocio.dev/', 'pin')
+        for key in fields:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                validate(report({**fields, key: 'true' if fields[key] == 'false' else 'false'}),
+                         'https://download.emocio.dev/', 'pin')
+
+    def test_beta_refuses_lab_relay_and_enrollment_endpoints(self):
+        validate = runpy.run_path(str(Path(__file__).with_name("check-apk.py")))["validate_release"]
+        base = 'https://download.emocio.dev/'
+        code = b'https://download.emocio.dev/ pin https://app.emocio.dev/d/ https://relay.emocio.dev/enroll'
+        validate({'classes.dex': code}, base, 'pin')
+        for endpoint in ('127.0.0.1:19444', '127.0.0.1:19446', ':19443', 'emocio.example.invalid',
+                         'emocio-relay.example.invalid', 'download.example.invalid'):
+            with self.subTest(endpoint=endpoint), self.assertRaises(ValueError):
+                validate({'classes.dex': code + endpoint.encode('utf-16-le')}, base, 'pin')
+        with self.assertRaises(ValueError):
+            validate({'classes.dex': code.replace(b'/enroll', b'')}, base, 'pin')

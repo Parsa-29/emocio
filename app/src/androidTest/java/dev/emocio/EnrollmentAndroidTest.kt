@@ -40,16 +40,22 @@ class EnrollmentAndroidTest {
 
     @Test fun localRelayAcceptsKeystoreIdentity() {
         val inst = InstrumentationRegistry.getInstrumentation()
-        assumeTrue(InstrumentationRegistry.getArguments().getString("relayCheck") == "1")
-        assertEquals("dev.emocio.uitest", inst.targetContext.packageName)
-        assertTrue(inst.targetContext.resources.getBoolean(R.bool.hosted_relay))
+        val joint = BuildConfig.ENROLLMENT_LAB
+        assumeTrue(InstrumentationRegistry.getArguments().getString("relayCheck") == if (joint) "joint" else "1")
+        assertEquals(if (BuildConfig.SELF_SERVICE) "dev.emocio.onboardinglab" else if (joint) "dev.emocio.enrollmentlab" else "dev.emocio.uitest", inst.targetContext.packageName)
+        if (!joint) assertTrue(inst.targetContext.resources.getBoolean(R.bool.hosted_relay))
         val dir = inst.targetContext.noBackupFilesDir
         val (id, device) = HostedRelay.prepare(dir)
         val base = "http://127.0.0.1:19446"
         fun request(path: String) = URL(base + path).openConnection() as HttpURLConnection
-        val code = request("/fixture").inputStream.bufferedReader().use { it.readText() }
-        val client = RelayEnrollment { request(it.path) }
-        assertTrue(client.enroll(code, id, File(dir, "relay-public.der").readBytes()))
+        if (!joint) {
+            val code = request("/fixture").inputStream.bufferedReader().use { it.readText() }
+            val client = RelayEnrollment { request(it.path) }
+            assertTrue(client.enroll(code, id, File(dir, "relay-public.der").readBytes()))
+        } else {
+            check(RelayEnrollment.registered(dir))
+            check(request("/fixture").responseCode == 410)
+        }
         val challenge = request("/d/$id/challenge").run {
             requestMethod = "POST"
             inputStream.bufferedReader().use { it.readText() }

@@ -25,10 +25,13 @@ enum class RuntimeBlock { BUILD, SDK, ABI, PAGES, FILES }
 
 data class RuntimeTarget(val debug: Boolean, val pilot: Boolean, val virtual: Boolean,
                          val sdk: Int, val abi: String?, val pageBytes: Long, val payload: Boolean,
-                         val production: Boolean = false) {
+                         val production: Boolean = false, val selfService: Boolean = false) {
+    // Production onboarding can be exercised on an API 36 AVD with the same phone limits.
+    private val betaAvd get() = production && !debug && pilot && selfService && virtual
+
     fun blocker(): RuntimeBlock? = when {
-        (!debug && !production) || pilot == virtual -> RuntimeBlock.BUILD
-        if (pilot) sdk !in 34..36 else sdk != 36 -> RuntimeBlock.SDK
+        (!debug && !production) || (pilot == virtual && !betaAvd) -> RuntimeBlock.BUILD
+        if (virtual) sdk != 36 else sdk !in 34..36 -> RuntimeBlock.SDK
         abi != "arm64-v8a" -> RuntimeBlock.ABI
         pageBytes != 4096L && pageBytes != 16384L -> RuntimeBlock.PAGES
         !payload -> RuntimeBlock.FILES

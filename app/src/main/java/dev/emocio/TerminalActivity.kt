@@ -245,6 +245,10 @@ internal class StudioPalette(private val host: Activity, private val send: (Stri
         }
     }
 
+    fun previewLogin(name: String) {
+        StudioAction.LOGIN.command(name)?.let { confirm(it, true) }
+    }
+
     private fun confirm(command: String, agent: Boolean) {
         val warning = host.getString(R.string.studio_warning, command) +
             if (agent) "\n\n" + host.getString(R.string.studio_agent) else ""
@@ -270,7 +274,7 @@ internal class StudioPalette(private val host: Activity, private val send: (Stri
 }
 
 class TerminalActivity : Activity() {
-    private val studio = StudioPalette(this) { command ->
+    internal val studio = StudioPalette(this) { command ->
         val state = LocalRuntime.state
         if (attached && !isFinishing && state.terminal && state.phase == LocalPhase.READY && !state.webEnabled) {
             TerminalIO.write((command + "\r").toByteArray())
@@ -491,6 +495,10 @@ class TerminalActivity : Activity() {
                     replaying = true
                     TerminalIO.attach(output, ::showPrivateOutput)
                     replaying = false
+                    if (BuildConfig.SELF_SERVICE) intent.getStringExtra("previewLogin")?.let {
+                        intent.removeExtra("previewLogin")
+                        studio.previewLogin(it)
+                    }
                 }
                 TerminalIO.resize(cols, rows)
             }

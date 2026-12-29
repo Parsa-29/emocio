@@ -23,9 +23,9 @@ internal object RelayIdentity {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(Files.readAllBytes(path))
     }
 
-    fun address(id: String, hosted: Boolean = false) =
+    fun address(id: String, hosted: Boolean = false, labBase: String = BuildConfig.LAB_BROWSER_BASE) =
         when {
-            !hosted -> "https://127.0.0.1:19444/d/$id"
+            !hosted -> labBase.also { check(it.isNotEmpty()) } + id
             BuildConfig.PRODUCTION_RELAY -> "https://app.emocio.dev/d/$id"
             else -> "https://emocio.example.invalid/d/$id"
         }

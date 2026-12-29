@@ -18,7 +18,9 @@ case "$mode" in
     feed=${RUNTIME_FEED:?absolute path to signed release directory}
     : "${RUNTIME_PUBLIC_KEY:?pin release SPKI separately}"
     base=https://download.emocio.dev/
-    if [ -e "$feed/public.txt" ] || [ "$RUNTIME_PUBLIC_KEY" = "$(cat build/runtime-feed/public.txt 2>/dev/null || true)" ]; then
+    if [ -e "$feed/public.txt" ] ||
+       [ "$RUNTIME_PUBLIC_KEY" = "$(cat build/runtime-feed/public.txt 2>/dev/null || true)" ] ||
+       [ "$RUNTIME_PUBLIC_KEY" = "$(cat build/onboarding-feed/public.txt 2>/dev/null || true)" ]; then
       echo "Refusing lab runtime" >&2
       exit 2
     fi
@@ -26,19 +28,27 @@ case "$mode" in
   *) echo "Use rehearse, build or verify <signed.apk>" >&2; exit 2 ;;
 esac
 node tools/runtime/origin.mjs --check "$feed"
+if [ "$mode" != rehearse ] && [ "$(head -n 1 "$feed/catalog.txt")" != "emocio-1 2" ]; then
+    echo "The beta requires signed runtime catalog version 2" >&2
+    exit 2
+fi
 inspect() {
     "$bt/zipalign" -c -P 16 4 "$1"
     "$bt/aapt" dump badging "$1" >"$out/badging.txt"
-    grep -q "^package: name='dev.emocio' " "$out/badging.txt"
+    grep -Fq "package: name='dev.emocio' versionCode='2' versionName='0.1.0-beta.1' " "$out/badging.txt"
     if grep -q '^application-debuggable' "$out/badging.txt"; then exit 1; fi
     "$bt/aapt" dump resources "$1" >"$out/resources.txt"
     grep -q 'dev.emocio:bool/hosted_relay: t=0x12 d=0xffffffff' "$out/resources.txt"
     grep -q 'dev.emocio:bool/sealed_lab: t=0x12 d=0x00000000' "$out/resources.txt"
-    python3 -B tools/check-apk.py --release "$base" "$RUNTIME_PUBLIC_KEY" "$@"
+    python3 -B tools/check-apk.py --dexdump "$bt/dexdump" --release "$base" "$RUNTIME_PUBLIC_KEY" "$@"
 }
 unsigned="$out/Emocio-unsigned.apk"
 if [ "$mode" != verify ]; then
-    ./gradlew --offline :app:assembleRelease :app:lintRelease "-PruntimeBase=$base" "-PruntimeKey=$RUNTIME_PUBLIC_KEY" -PproductionRelay
+    set -- -PproductionRelay "-PruntimeBase=$base" "-PruntimeKey=$RUNTIME_PUBLIC_KEY"
+    if [ "$mode" = build ]; then
+        set -- "$@" -PdeviceEnrollment -PselfService
+    fi
+    ./gradlew --offline :app:assembleRelease :app:testReleaseUnitTest :app:lintRelease "$@"
     built=app/build/outputs/apk/release/app-release-unsigned.apk
     inspect "$built"
     if [ "$mode" = build ]; then
@@ -68,5 +78,9 @@ else
     inspect "$apk"
     echo "Rehearsal only. Debug certificate and non-routable runtime."
 fi
-shasum -a 256 "$apk" >"$apk.sha256"
-shasum -a 256 -c "$apk.sha256"
+(
+    cd "$(dirname "$apk")"
+    file=$(basename "$apk")
+    shasum -a 256 "$file" > "$file.sha256"
+    shasum -a 256 -c "$file.sha256"
+)

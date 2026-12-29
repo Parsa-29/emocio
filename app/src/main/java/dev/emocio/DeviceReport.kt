@@ -41,7 +41,9 @@ data class DeviceReport(
                 Build.SUPPORTED_ABIS.firstOrNull(), Os.sysconf(OsConstants._SC_PAGESIZE),
                 listOf("liblaunch.so", "libloader.so", "libqemu.so", "libandroidhost.so").all {
                     File(native, it).isFile
-                }, BuildConfig.PRODUCTION_RUNTIME)
+                }, BuildConfig.PRODUCTION_RUNTIME,
+                selfService = BuildConfig.SELF_SERVICE && BuildConfig.DEVICE_ENROLLMENT &&
+                    BuildConfig.PRODUCTION_RELAY && !BuildConfig.INSTALLER_LAB)
         }
 
         // Called on the worker before offering Linux. Check the complete packaged file list.

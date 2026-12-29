@@ -59,16 +59,19 @@ internal class RuntimeInstaller(
     private val publicKey: String,
     private val catalog: () -> String,
     private val open: (GuestImage) -> InputStream,
-    private val available: () -> Long
+    private val available: () -> Long,
+    private val minimumVersion: Long = 1L
 ) {
     private val active = root.resolve("active")
 
     fun prepare(terminal: Boolean, update: Boolean, progress: (Int) -> Unit): PreparedRuntime {
         val stored = if (active.exists()) active.readText() else null
         val previous = stored?.let { RuntimeCatalog.verify(it, publicKey) }
-        val record = if (update || stored == null) catalog() else stored
+        // The original guest predates the setup protocol. Stage its successor before boot.
+        val record = if (update || previous == null || previous.version < minimumVersion) catalog() else stored
         val target = if (stored == record && previous != null) previous else RuntimeCatalog.verify(record, publicKey)
-        if (previous != null && target != previous && target.version <= previous.version)
+        if (target.version < minimumVersion ||
+            (previous != null && target != previous && target.version <= previous.version))
             throw InstallError("catalog")
 
         val images = File(root, "guest-${target.version}")

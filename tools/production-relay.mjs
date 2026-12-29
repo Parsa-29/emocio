@@ -10,7 +10,7 @@ const host='relay.emocio.dev';
 export function createProductionRelay({directory,grants}){
   if(!statSync(directory).isDirectory() || !Array.isArray(grants) || grants.length>128)
     throw Error('Expected a private directory and at most 128 invitations');
-  const allowed=new Map(), devices=new Map();
+  const allowed=new Map(), devices=new Map(), keys=new Map();
   function register(record,digest,persist){
     const [deviceId,publicKey]=record.split('\n');
     if(record!==deviceId+'\n'+publicKey || !/^[A-Za-z0-9_-]{22}$/.test(deviceId) ||
@@ -35,12 +35,14 @@ export function createProductionRelay({directory,grants}){
       }
     }
     devices.set(deviceId,channel);
+    keys.set(deviceId,publicKey);
     invitation.record=record;
     return 204;
   }
   function shutdown(){
     for(const channel of devices.values()) channel.close();
     devices.clear();
+    keys.clear();
     allowed.clear();
   }
   try{
@@ -83,7 +85,7 @@ export function createProductionRelay({directory,grants}){
     (req,res)=>route(req,res).catch(()=>res.destroy()));
   server.maxConnections=1024;
   server.setTimeout(45000);
-  return {server,close(){shutdown();server.close();server.closeAllConnections()}};
+  return {server,publicKeyFor:id=>keys.get(id),close(){shutdown();server.close();server.closeAllConnections()}};
 }
 
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){

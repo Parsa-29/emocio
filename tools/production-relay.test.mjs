@@ -90,3 +90,49 @@ test('one-use enrollment, isolated simultaneous channels, restart and revocation
   assert.equal((await post(route(a,'challenge'))).statusCode,200);
   assert.equal((await post(route(a,'claim'),'',{origin:'https://emocio.example.invalid'})).statusCode,403);
 });
+
+test('one registration authorizes signed installer reads and relay access across restart and revocation', async t=>{
+  const {enrollmentGate}=await import('./runtime/enrollment.mjs');
+  const dir=mkdtempSync(join(tmpdir(),'emocio-joint-'));
+  const a=device(),other=device();
+  let relay;
+  t.after(()=>{relay?.close();rmSync(dir,{recursive:true,force:true})});
+  function start(grants){
+    relay?.close();
+    relay=createProductionRelay({directory:dir,grants});
+    const gate=enrollmentGate(relay.publicKeyFor);
+    return (method,url,extra={})=>{
+      const res={setHeader(){},writeHead(code){this.code=code;return this},end(data){this.data=data}};
+      const h={host:'download.emocio.dev','x-forwarded-proto':'https','x-device-id':a.id,...extra};
+      if(gate({method,url,headers:h},res))return 204;
+      return res.data||res.code;
+    };
+  }
+  let get=start([a.grant]);
+  const post=await listen(relay.server);
+  const joinDevice=d=>post('/enroll',d.id+'\n'+d.key,{authorization:'Bearer '+a.code});
+  const challenge=()=>get('POST','/challenge');
+  assert.equal(challenge(),403);
+  assert.equal((await joinDevice(a)).statusCode,204);
+  assert.equal((await joinDevice(a)).statusCode,204);
+  assert.equal((await joinDevice(other)).statusCode,403);
+  assert.equal(get('POST','/challenge',{'x-device-id':other.id}),403);
+  function read(d){
+    const nonce=challenge();
+    assert.equal(nonce.length,43);
+    const proof=createHash('sha256').update('GET\n/catalog.txt\n').digest('base64url');
+    const body=['Emocio/open/v1','download.emocio.dev',a.id,nonce,proof].join('\n');
+    const headers={'x-device-challenge':nonce,'x-device-signature':sign('sha256',Buffer.from(body),d.privateKey).toString('base64url')};
+    const status=get('GET','/catalog.txt',headers);
+    assert.equal(get('GET','/catalog.txt',headers),403);
+    return status;
+  }
+  assert.equal(read(other),403);
+  assert.equal(read(a),204);
+  assert.equal((await post('/d/'+a.id+'/challenge')).statusCode,200);
+  get=start([{...a.grant,expires:1}]);
+  assert.equal(read(a),204);
+  get=start([]);
+  assert.equal(challenge(),403);
+  assert.equal((await (await listen(relay.server))('/d/'+a.id+'/challenge')).statusCode,403);
+});

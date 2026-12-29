@@ -31,6 +31,68 @@ def read(fd, length):
     return bytes(result)
 
 
+class OnboardingTest(unittest.TestCase):
+    proxy = "http://127.0.0.1:31313"
+
+    def exercise(self, command_line, results):
+        messages = io.StringIO()
+        with patch.object(terminal.Path, 'read_text', return_value=command_line), \
+                patch.object(terminal.subprocess, 'Popen') as spawn, \
+                contextlib.redirect_stdout(messages):
+            spawn.return_value.__enter__.return_value.wait.side_effect = results
+            terminal.setup_agents(self.proxy)
+            self.waits = spawn.return_value.__enter__.return_value.wait.call_args_list
+        return messages.getvalue().splitlines(), spawn.call_args_list
+
+    def test_slow_emulated_unpack_has_its_own_bounded_budget(self):
+        self.exercise("emocio.setup=1", [0, 0])
+        codex, claude = [call.kwargs["timeout"] for call in self.waits]
+        self.assertTrue(0 < codex <= 45)
+        self.assertTrue(590 < claude <= 600)
+
+    def test_normal_boot_skips_setup(self):
+        events, calls = self.exercise("emocio.terminal=1 emocio.setup=10", [])
+        self.assertEqual((events, calls), ([], []))
+
+    def test_only_verified_versions_signal_success(self):
+        events, calls = self.exercise("emocio.terminal=1 emocio.setup=1\n", [0, 0])
+        self.assertEqual(events, ["AC SETUP CODEX", "AC SETUP CLAUDE", "AC SETUP OK"])
+        self.assertEqual(calls[0].args[0][-2:], ["/run/emocio/codex", "--version"])
+        self.assertIn("command -v claude", calls[1].args[0][-1])
+        self.assertIn("/usr/local/bin/setup-claude", calls[1].args[0][-1])
+        self.assertIn("claude --version", calls[1].args[0][-1])
+        for call in calls:
+            self.assertIn("/workspace", call.args[0])
+            self.assertTrue(call.kwargs["start_new_session"])
+            self.assertEqual(call.kwargs["env"]["HTTPS_PROXY"], self.proxy)
+            for stream in ("stdin", "stdout", "stderr"):
+                self.assertEqual(call.kwargs[stream], terminal.subprocess.DEVNULL)
+
+    def test_claude_retry_does_not_repeat_codex_or_start_a_login(self):
+        with patch.object(terminal.time, "sleep"):
+            events, calls = self.exercise("emocio.setup=1", [0, 1, 0])
+        self.assertEqual(events, ["AC SETUP CODEX", "AC SETUP CLAUDE", "AC SETUP OK"])
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[1], calls[2])
+        self.assertNotIn("login", calls[2].args[0][-1])
+
+    @patch.object(terminal.time, "sleep")
+    def test_setup_failures_leave_shell_available(self, _sleep):
+        for results in ([1], [0, 1, 1], [OSError("hidden")]):
+            with self.subTest(results=results):
+                events, calls = self.exercise("emocio.setup=1", results)
+                self.assertEqual(len(calls), len(results))
+                self.assertEqual(events[-1], "AC SETUP FAILED")
+                self.assertNotIn("AC SETUP OK", events)
+
+    def test_timeout_kills_the_whole_install_group(self):
+        with patch.object(terminal.os, "killpg") as kill:
+            events, _ = self.exercise("emocio.setup=1", [0, terminal.subprocess.TimeoutExpired("hidden", 1)])
+        self.assertEqual(events[-1], "AC SETUP FAILED")
+        kill.assert_called_once()
+        self.assertEqual(kill.call_args.args[1], terminal.signal.SIGKILL)
+
+
 class TerminalTest(unittest.TestCase):
     def test_private_code_is_consumed_once(self):
         from pathlib import Path
