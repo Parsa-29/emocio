@@ -42,6 +42,7 @@ class RuntimeService : Service() {
             if (!observing) {
                 update(LocalState(LocalPhase.INSTALLING))
                 observing = true
+                PerformanceMonitor.service(application, true)
                 LocalRuntime.observe(::update)
                 LocalRuntime.startSession(applicationContext, intent.action == TERMINAL,
                     intent.getBooleanExtra("update", false))
@@ -67,6 +68,7 @@ class RuntimeService : Service() {
         if (!state.serviceActive) {
             LocalRuntime.detach(::update)
             observing = false
+            PerformanceMonitor.service(application, false)
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return
@@ -112,6 +114,7 @@ class RuntimeService : Service() {
     }
 
     override fun onDestroy() {
+        if (observing) PerformanceMonitor.service(application, false)
         if (observing) {
             LocalRuntime.detach(::update)
             LocalRuntime.stop(applicationContext, preservePreference = true)
