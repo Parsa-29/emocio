@@ -156,10 +156,25 @@ test('self-service invitation binds once, survives restart, and cannot revive re
  assert.equal((await enroll(code,d)).status,403);
  assert.equal((await enroll(next,{...d,publicKey:pilot.publicKey})).status,403);
  assert.equal((await enroll(next,{...d,deviceId:pilot.deviceId})).status,403);
- assert.equal((await enroll(next,d)).status,204);
- assert.notEqual(lookup(d.deviceId).generation,first.generation);
+ assert.equal((await enroll(next,d)).status,403);
+ await start();
+ await login();
+ assert.equal((await enroll(next,d)).status,403);
+ assert.equal((await enroll(await issue(),d)).status,403);
+ assert.equal((await call(path)).status,403);
+ assert.equal(lookup(d.deviceId),null);
+ // A refused claim must leave the generic invitation available for a new device.
+ assert.equal((await enroll(next,pilot)).status,204);
+ const targeted=JSON.parse((await api('invite',{minutes:10,deviceId:d.deviceId})).text);
+ assert.equal((await enroll(targeted.code,d)).status,204);
+ const restored=lookup(d.deviceId);
+ assert.notEqual(restored.generation,first.generation);
+ await start();
+ // Recover a lost enrollment response without issuing another grant.
+ assert.equal((await enroll(targeted.code,d)).status,204);
+ assert.deepEqual(lookup(d.deviceId),restored);
  assert.equal((await enroll(code,d)).status,403);
- assert.equal((await state()).devices.length,1);
+ assert.equal((await call(path)).status,200);
 });
 test('self-service bounds outstanding codes and supports a targeted re-invite after revocation',async t=>{
  const {api,login,enroll,lab,other,advance}=await fixture(t,true);
@@ -281,7 +296,12 @@ test('split installer delegates no-ID pilot and dynamic signed reads, never retu
  await api('revoke',{deviceId:other.deviceId});
  assert.equal(await run('POST','/challenge',id),403);
  assert.equal(await run('GET','/file',stale),403);
- assert.equal((await enroll(await issue(),other)).status,204);
+ await start();
+ await login();
+ assert.equal((await enroll(await issue(),other)).status,403);
+ assert.equal(await run('POST','/challenge',id),403);
+ const recovery=JSON.parse((await api('invite',{minutes:10,deviceId:other.deviceId})).text);
+ assert.equal((await enroll(recovery.code,other)).status,204);
  assert.equal(await run('GET','/file',stale),403);
  const valid=await proof();
  mode='broken';
@@ -308,4 +328,25 @@ test('new invitations reserve remaining identity slots while targeted recovery r
  assert.equal((await api('revoke',{deviceId:first.deviceId})).status,200);
  assert.equal((await api('invite',{minutes:10})).status,409);
  assert.equal((await api('invite',{minutes:10,deviceId:first.deviceId})).status,200);
+});
+
+test('expiry forgets the retry digest while preserving active access across a restart',async t=>{
+ const {config,api,login,start,enroll,access,lab,advance,lookup}=await fixture(t,true);
+ await login();
+ const grant=JSON.parse((await api('invite',{minutes:10})).text);
+ assert.equal((await enroll(grant.code,lab)).status,204);
+ const original=lookup(lab.deviceId);
+ const record=()=>snapshot(join(config.directory,'self-service.sqlite'))[0].find(row=>row.id===grant.id);
+ advance(599999);
+ assert.equal((await api('state')).status,200);
+ assert.ok(record().digest);
+ assert.equal((await enroll(grant.code,lab)).status,204);
+ advance(1);
+ assert.equal((await api('state')).status,200);
+ assert.equal(record().digest,null);
+ assert.equal(record().status,'used');
+ await start();
+ assert.equal((await enroll(grant.code,lab)).status,403);
+ assert.deepEqual(lookup(lab.deviceId),original);
+ assert.equal((await access(lab)).status,204);
 });

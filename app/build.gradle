@@ -77,6 +77,9 @@ def browserAssets = tasks.register('browserAssets', Sync) {
     into(layout.buildDirectory.dir('browserAssets/browser'))
 }
 
+def appVersion = new Properties()
+rootProject.file('version.properties').withInputStream { appVersion.load(it) }
+
 android {
     namespace = 'dev.emocio'
     compileSdk = 36
@@ -98,8 +101,8 @@ android {
         buildConfigField 'boolean', 'ENROLLMENT_LAB', 'false'
         buildConfigField 'boolean', 'DEVICE_ENROLLMENT', 'false'
         buildConfigField 'boolean', 'PRODUCTION_RUNTIME', 'false'
-        versionCode = 2
-        versionName = '0.1.0-beta.1'
+        versionCode = appVersion.getProperty('versionCode').toInteger()
+        versionName = appVersion.getProperty('versionName')
         buildConfigField 'String', 'LAB_BROWSER_BASE', '""'
         buildConfigField 'String', 'LAB_RELAY', '""'
         buildConfigField 'boolean', 'PRODUCTION_RELAY', 'false'

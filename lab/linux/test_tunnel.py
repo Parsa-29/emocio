@@ -101,6 +101,60 @@ class TunnelTest(unittest.TestCase):
         finally:
             slow.close()
 
+    def test_setup_paused_reader_resumes_without_truncating_package(self):
+        self.proxy.installing = True
+        client, stream = self.slow_reader()
+        blocks = [bytes([i]) * tunnel.LIMIT for i in range(96)]
+        with self.proxy.lock:
+            downstream = self.proxy.clients[stream]
+        with downstream.changed:
+            sender = threading.Thread(target=self.peer.sendall, args=(
+                b"".join(frame(3, stream, b) for b in blocks) + frame(4, stream),))
+            sender.start()
+            self.assertTrue(downstream.changed.wait_for(
+                lambda: downstream.closed or len(downstream.pending) == 16 * tunnel.LIMIT, 2))
+        self.assertEqual(read(client, len(blocks) * tunnel.LIMIT), b"".join(blocks))
+        self.assertEqual(client.recv(1), b"")
+        sender.join(2)
+        self.assertFalse(sender.is_alive())
+
+    def test_setup_disconnect_releases_blocked_producer(self):
+        local, _ = self.pair()
+        downstream = tunnel.Downstream(local)
+        self.assertTrue(downstream.enqueue(b"x" * (16 * tunnel.LIMIT)))
+        waiting = threading.Event()
+        wait = downstream.changed.wait
+
+        def observed_wait(timeout):
+            waiting.set()
+            return wait(timeout)
+
+        accepted = []
+        with patch.object(downstream.changed, "wait", observed_wait):
+            sender = threading.Thread(target=lambda: accepted.append(
+                downstream.enqueue(b"y", installing=True)))
+            sender.start()
+            try:
+                self.assertTrue(waiting.wait(1))
+            finally:
+                downstream.abort()
+                sender.join(1)
+        self.assertFalse(sender.is_alive())
+        self.assertEqual(accepted, [False])
+
+    def test_setup_mode_ends_even_if_installer_raises(self):
+        def fail(url):
+            self.assertTrue(self.proxy.installing)
+            self.assertTrue(url.startswith("http://127.0.0.1:"))
+            raise RuntimeError("setup interrupted")
+
+        with patch("tunnel.os.open"), patch("tunnel.Proxy", return_value=self.proxy), \
+                patch("tunnel.threading.Thread"), socket.socket() as listener, \
+                patch("tunnel.socket.socket", return_value=listener):
+            with self.assertRaisesRegex(RuntimeError, "setup interrupted"):
+                tunnel.start(setup=fail)
+        self.assertFalse(self.proxy.installing)
+
     def test_slow_reader_overflow_only_closes_its_own_stream(self):
         slow, first = self.slow_reader()
         fast, second = self.open(b"api.openai.com:443")

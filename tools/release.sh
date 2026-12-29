@@ -9,12 +9,18 @@ mode=${1:-}
 out=build/release-candidate
 mkdir -p "$out"
 case "$mode" in
+  prepare)
+    draft=$(python3 -B tools/check-apk.py --draft)
+    printf '%s\n' "$draft" > "$out/draft.md"
+    echo "Local release draft written to $out/draft.md"
+    exit 0
+    ;;
   rehearse)
     feed=build/runtime-feed
     export RUNTIME_PUBLIC_KEY="$(cat "$feed/public.txt")"
     base=https://download.example.invalid/
     ;;
-  build|verify)
+  check-feed|build|verify)
     feed=${RUNTIME_FEED:?absolute path to signed release directory}
     : "${RUNTIME_PUBLIC_KEY:?pin release SPKI separately}"
     base=https://download.emocio.dev/
@@ -25,22 +31,21 @@ case "$mode" in
       exit 2
     fi
     ;;
-  *) echo "Use rehearse, build or verify <signed.apk>" >&2; exit 2 ;;
+  *) echo "Use prepare, check-feed, rehearse, build or verify <signed.apk>" >&2; exit 2 ;;
 esac
-node tools/runtime/origin.mjs --check "$feed"
-if [ "$mode" != rehearse ] && [ "$(head -n 1 "$feed/catalog.txt")" != "emocio-1 2" ]; then
-    echo "The beta requires signed runtime catalog version 2" >&2
-    exit 2
+if [ "$mode" = rehearse ]; then
+    node tools/runtime/origin.mjs --check "$feed"
+else
+    node tools/runtime/origin.mjs --check-release "$feed"
+    if [ "$mode" = check-feed ]; then exit 0; fi
 fi
 inspect() {
     "$bt/zipalign" -c -P 16 4 "$1"
     "$bt/aapt" dump badging "$1" >"$out/badging.txt"
-    grep -Fq "package: name='dev.emocio' versionCode='2' versionName='0.1.0-beta.1' " "$out/badging.txt"
-    if grep -q '^application-debuggable' "$out/badging.txt"; then exit 1; fi
     "$bt/aapt" dump resources "$1" >"$out/resources.txt"
     grep -q 'dev.emocio:bool/hosted_relay: t=0x12 d=0xffffffff' "$out/resources.txt"
     grep -q 'dev.emocio:bool/sealed_lab: t=0x12 d=0x00000000' "$out/resources.txt"
-    python3 -B tools/check-apk.py --dexdump "$bt/dexdump" --release "$base" "$RUNTIME_PUBLIC_KEY" "$@"
+    python3 -B tools/check-apk.py --badging "$out/badging.txt" --dexdump "$bt/dexdump" --release "$base" "$RUNTIME_PUBLIC_KEY" "$@"
 }
 unsigned="$out/Emocio-unsigned.apk"
 if [ "$mode" != verify ]; then

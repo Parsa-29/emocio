@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_update_check">განახლებების შემოწმება</string>
+    <string name="app_update_title">Emocio-ს განახლებები</string>
+    <string name="app_update_prompt">დაყენებულია ვერსია %1$s. შევამოწმო GitHub-ზე ახალი ვერსიები, მათ შორის ბეტა ვერსიებიც? ჩამოტვირთვასა და დაყენებას შენი თანხმობა სჭირდება.</string>
+    <string name="app_update_searching">GitHub-ზე ვერსიების შემოწმება…</string>
+    <string name="app_update_current">Emocio %1$s უახლესი ვერსიაა.</string>
+    <string name="app_update_available">ხელმისაწვდომია Emocio %1$s (%2$s). Android-ის ინსტალერის გახსნამდე ჩამოტვირთე და შეამოწმე APK ფაილი.</string>
+    <string name="app_update_download">ჩამოტვირთვა</string>
+    <string name="app_update_downloading">Emocio %1$s-ის ჩამოტვირთვა და შემოწმება…</string>
+    <string name="app_update_ready">Emocio %1$s-ის საკონტროლო ჯამი და ხელმოწერის სერტიფიკატი შემოწმებულია. Android განახლების დადასტურებას მოგთხოვს.</string>
+    <string name="app_update_install">ინსტალერის გახსნა</string>
+    <string name="app_update_allow">Android-ის პარამეტრებში მიეცი Emocio-ს აპების დაყენების უფლება. შემდეგ დაბრუნდი და ხელახლა შეამოწმე განახლებები.</string>
+    <string name="app_update_settings">პარამეტრების გახსნა</string>
+    <string name="app_update_stop">სამუშაო სივრცის დასაცავად განახლებამდე გააჩერე Linux.</string>
+    <string name="app_update_unavailable">აპიდან განახლებისთვის საჭიროა Emocio-ს ოფიციალური ვერსია და ARM64 მოწყობილობა Android 14–16-ით.</string>
+    <string name="app_update_failed">განახლება ვერ შემოწმდა. გადაამოწმე ინტერნეტკავშირი და სცადე ხელახლა. არაფერი დაყენებულა.</string>
+    <string name="app_update_retry">ხელახლა ცდა</string>
+</resources>

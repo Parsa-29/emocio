@@ -33,7 +33,7 @@ internal class RuntimeFeed(private val root: File, private val base: String, pri
             request.connectTimeout = 15000
             request.readTimeout = 15000
             request.requestMethod = "POST"
-            if (request.responseCode != 200) throw InstallError("download")
+            if (request.responseCode != 200) throw httpFailure(request.responseCode)
             request.inputStream.use { stream ->
                 val bytes = ByteArray(43)
                 java.io.DataInputStream(stream).readFully(bytes)
@@ -58,7 +58,7 @@ internal class RuntimeFeed(private val root: File, private val base: String, pri
             request.readTimeout = 15000
             request.setRequestProperty("Accept-Encoding", "identity")
             authorizeDevice(request)
-            if (request.responseCode != 200) throw InstallError("download")
+            if (request.responseCode != 200) throw httpFailure(request.responseCode)
             return request.inputStream.use {
                 val result = ByteArrayOutputStream()
                 val buf = ByteArray(1024)
@@ -77,22 +77,37 @@ internal class RuntimeFeed(private val root: File, private val base: String, pri
     }
 
     fun install(terminal: Boolean, update: Boolean, progress: (String, Int, DownloadRate.Estimate?) -> Unit): PreparedRuntime {
+        var percent = 0
+        fun backoff(delay: Long) {
+            checkRunning()
+            progress("retry", percent, null)
+            repeat((delay / 100).toInt()) {
+                Thread.sleep(100)
+                checkRunning()
+            }
+        }
+        lateinit var meter: InstallMeter
+        lateinit var selected: List<GuestImage>
         val installer = RuntimeInstaller(root, key, {
-            progress("fetch", 0, null)
+            progress("catalog", 0, null)
             try {
-                read("catalog.sig").trim() + "\n" + read("catalog.txt")
+                retryTransfer(::backoff) { read("catalog.sig").trim() + "\n" + read("catalog.txt") }
             } catch (e: InstallError) {
                 throw e
             } catch (e: IOException) {
                 throw InstallError("download", e)
             }
         }, { image ->
-            val rate = DownloadRate(image.packed)
+            val index = selected.indexOfFirst { it.name == image.name }
             val file = try {
-                downloader.fetch(image.digest + "." + image.name + ".acimg", image.packed, image.digest) {
-                    progress("fetch", (it * 100 / image.packed).toInt(),
-                        rate.sample(it, android.os.SystemClock.elapsedRealtime()))
+                retryTransfer(::backoff) {
+                    downloader.fetch(image.digest + "." + image.name + ".acimg", image.packed, image.digest) {
+                        percent = meter.fetch(index, it)
+                        progress("fetch", percent, meter.rate(index, it, android.os.SystemClock.elapsedRealtime()))
+                    }
                 }
+            } catch (e: InstallError) {
+                throw e
             } catch (e: NoRuntimeSpace) {
                 throw e
             } catch (e: IOException) {
@@ -107,9 +122,18 @@ internal class RuntimeFeed(private val root: File, private val base: String, pri
                 }
             }
         }, { root.usableSpace }, minimumVersion =
-            if (BuildConfig.SELF_SERVICE && !BuildConfig.INSTALLER_LAB) 2L else 1L)
+            minimumCatalog(BuildConfig.SELF_SERVICE && !BuildConfig.INSTALLER_LAB,
+                root.resolve("active").isFile, update))
+        installer.plan = { images ->
+            selected = images
+            meter = InstallMeter(images.map { it.packed }, images.map { it.bytes })
+        }
+        installer.verified = { index, count ->
+            percent = meter.verify(index, count)
+            progress("verify", percent, null)
+        }
         return try {
-            installer.prepare(terminal, update) { progress("verify", it, null) }
+            installer.prepare(terminal, update) { checkRunning() }
         } catch (e: NoRuntimeSpace) {
             throw e
         } catch (e: InstallError) {

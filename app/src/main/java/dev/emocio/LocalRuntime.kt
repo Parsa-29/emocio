@@ -148,6 +148,14 @@ object LocalRuntime {
     }
 
     private fun guest(session: Session, line: String, fixture: String) {
+        if (session.isTerminal) {
+            val info = AgentDashboard.parse(line) ?: return
+            main.post {
+                if (session === current && !session.cancelled && state.phase == LocalPhase.READY)
+                    publish(state.copy(dashboard = info))
+            }
+            return
+        }
         // The serial reader owns the response stream for one command. Keep JSON,
         // base64, and diff assembly off the input thread and publish in wire order.
         val update = if (line.startsWith("AC PROJECT ")) {
@@ -425,6 +433,7 @@ private data class TerminalDisk(val device: Long, val inode: Long, val size: Lon
 
 private class Session(private val context: android.app.Application, private val terminal: Boolean,
                       private val expected: TerminalDisk?, private val update: Boolean) {
+    val isTerminal get() = terminal
     var disk: TerminalDisk? = null
         private set
     var acknowledged = false
@@ -452,6 +461,7 @@ private class Session(private val context: android.app.Application, private val 
     @Volatile private var timedOut = false
     private val root = File(context.noBackupFilesDir, "runtime")
     private val native = File(context.applicationInfo.nativeLibraryDir)
+    private val journal = SetupJournal(root)
     private val agentReceipt = File(root, "agents-ready-v1")
     private val setup = BuildConfig.SELF_SERVICE && terminal && expected == null &&
         RelayEnrollment.registered(context.noBackupFilesDir) &&
@@ -515,6 +525,7 @@ private class Session(private val context: android.app.Application, private val 
     private fun text(name: String) = asset(name).bufferedReader().use { it.readText() }
 
     fun run(guest: (String, String) -> Unit, report: (LocalState) -> Unit): LocalState {
+        var setupRejected = false
         val timer = Executors.newSingleThreadScheduledExecutor()
         try {
             if (!DeviceReport.payloadPresent(context)) return LocalState(LocalPhase.FAILED, detail = "payload")
@@ -526,9 +537,12 @@ private class Session(private val context: android.app.Application, private val 
             if (expected != null) check(terminalDisk() == expected)
             var last = -1
             var step = ""
+            var sampled = 0L
             fun progress(kind: String, percent: Int, estimate: DownloadRate.Estimate? = null) {
                 checkRunning()
-                if (last != percent || kind != step) {
+                val now = SystemClock.elapsedRealtime()
+                if (last != percent || kind != step || (estimate != null && now - sampled >= 1000)) {
+                    sampled = now
                     last = percent
                     step = kind
                     report(LocalState(LocalPhase.INSTALLING, percent, kind, estimate = estimate))
@@ -540,6 +554,7 @@ private class Session(private val context: android.app.Application, private val 
                 ) { progress("", it) }
                 PreparedRuntime(root) {}
             } else {
+                if (terminal && (update || setup || !root.resolve("active").isFile)) journal.begin(update)
                 val feed = RuntimeFeed(root, BuildConfig.RUNTIME_BASE, BuildConfig.RUNTIME_KEY, ::checkRunning)
                 feed.install(terminal, update, ::progress)
             }
@@ -574,7 +589,6 @@ private class Session(private val context: android.app.Application, private val 
                 }
             }, 5, 5, TimeUnit.SECONDS)
             var reason = "Startup"
-            var setupRejected = false
             process.inputStream.bufferedReader().useLines { lines ->
                 lines.forEach { line ->
                     // Optional numeric side channel. Never log it or treat it as proof of liveness.
@@ -584,7 +598,10 @@ private class Session(private val context: android.app.Application, private val 
                         acknowledged = true
                         Log.i(TAG, "Workspace unmounted")
                     } else if ((!cancelled || !ready) && line.startsWith("AC ")) {
-                        if (ready && line != "AC ALIVE") {
+                        if (ready && terminal && line.startsWith("AC AGENTS ")) {
+                            // Never route metadata through logs, terminal history or the browser.
+                            guest(line, fixture)
+                        } else if (ready && line != "AC ALIVE") {
                             // A guest-reported failure (including unmount) is not transport loss.
                             if (terminal) ready = false
                             if (terminal || line.startsWith("AC FAILED")) throw IOException()
@@ -593,6 +610,7 @@ private class Session(private val context: android.app.Application, private val 
                             if (line.matches(Regex("AC FAILED [a-z-]{1,24}")))
                                 reason = line.removePrefix("AC FAILED ")
                             val phase = events.accept(line)
+                            if (setupRejected && line.startsWith("AC AGENTS ")) return@forEach
                             if (phase == LocalPhase.READY && !cancelled) {
                                 // A verified Linux boot survives an agent failure. Retry only the agents.
                                 prepared.activate()
@@ -604,6 +622,7 @@ private class Session(private val context: android.app.Application, private val 
                                     return@forEach
                                 }
                                 if (setup) check(agentReceipt.createNewFile() || agentReceipt.isFile)
+                                if (terminal && (update || journal.pending() == RestartSetup.INSTALL)) journal.clear()
                             }
                             if (terminal && phase == LocalPhase.READY) {
                                 benchmark = BootBenchmark(checkNotNull(events.sample), limits,
@@ -639,6 +658,7 @@ private class Session(private val context: android.app.Application, private val 
             Log.e(TAG, "Session ended (${e.javaClass.simpleName})")
             return LocalState(LocalPhase.FAILED, detail = if (timedOut) "Timeout" else "")
         } finally {
+            if (terminal && cancelled && !setupRejected) journal.clear()
             timer.shutdownNow()
             commands.shutdownNow()
             logins.forEach { it.close() }
@@ -669,8 +689,8 @@ private class Session(private val context: android.app.Application, private val 
         checkRunning()
         val disk = if (terminal) "terminal.ext4" else "workspace.ext4"
         val boot = when {
-            setup -> " emocio.terminal=1 emocio.setup=1"
-            terminal -> " emocio.terminal=1"
+            setup -> " emocio.terminal=1 emocio.setup=1 emocio.dashboard=1"
+            terminal -> " emocio.terminal=1 emocio.dashboard=1"
             else -> ""
         }
         val cmd = listOf(

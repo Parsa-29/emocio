@@ -1,4 +1,7 @@
 import runpy
+import shutil
+import subprocess
+import tempfile
 import struct
 import unittest
 from pathlib import Path
@@ -53,10 +56,11 @@ class ReleaseTest(unittest.TestCase):
 
     def test_production_config_requires_invitation_flow_and_no_lab_flags(self):
         checker = runpy.run_path(str(Path(__file__).with_name("check-apk.py")))
+        version, code = checker["read_version"]()
         fields = {
             'APPLICATION_ID': '"dev.emocio"', 'BUILD_TYPE': '"release"',
             'RUNTIME_BASE': '"https://download.emocio.dev/"', 'RUNTIME_KEY': '"pin"',
-            'VERSION_NAME': '"0.1.0-beta.1"', 'VERSION_CODE': '2',
+            'VERSION_NAME': f'"{version}"', 'VERSION_CODE': code,
             'DEBUG': 'false', 'PHONE_PILOT': 'true', 'PRODUCTION_RUNTIME': 'true',
             'PRODUCTION_RELAY': 'true', 'DEVICE_ENROLLMENT': 'true', 'SELF_SERVICE': 'true',
             'INSTALLER_LAB': 'false', 'ENROLLMENT_LAB': 'false', 'AVD_HOST': '""',
@@ -84,3 +88,37 @@ class ReleaseTest(unittest.TestCase):
                 validate({'classes.dex': code + endpoint.encode('utf-16-le')}, base, 'pin')
         with self.assertRaises(ValueError):
             validate({'classes.dex': code.replace(b'/enroll', b'')}, base, 'pin')
+
+    def test_badging_must_match_dex_version_and_application_id(self):
+        checker = runpy.run_path(str(Path(__file__).with_name("check-apk.py")))
+        version, code = checker["read_version"]()
+        report = f"package: name='dev.emocio' versionCode='{code}' versionName='{version}' platformBuildVersionCode='36'"
+        validate = checker['validate_badging']
+        validate(report)
+        for bad in (report.replace('dev.emocio', 'dev.emocio.phone'), report.replace(version, 'wrong'),
+                    report.replace(f"'{code}'", "'0'"), report + "\napplication-debuggable"):
+            with self.assertRaises(ValueError):
+                validate(bad)
+
+    def test_prepare_draft_uses_only_the_version_file(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'tools').mkdir()
+            for file in ('release.sh', 'check-apk.py'):
+                shutil.copyfile(Path(__file__).with_name(file), root / 'tools' / file)
+            def prepare(source):
+                (root / 'version.properties').write_text(source)
+                return subprocess.run(['sh', 'tools/release.sh', 'prepare'], cwd=root,
+                                      text=True, capture_output=True)
+            fixture = 'versionName=5.7.1-beta.4\nversionCode=19\n'
+            result = prepare(fixture)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            draft = root / 'build/release-candidate/draft.md'
+            text = draft.read_text()
+            for expected in ('v5.7.1-beta.4', 'versionCode 19', 'Emocio-5.7.1-beta.4.apk.sha256'):
+                self.assertIn(expected, text)
+            self.assertNotIn(str(root), text)
+            for invalid in (fixture.replace('19', '0'), fixture.replace('19', '2100000001'),
+                            fixture.replace('5.7.1', '../bad'), fixture.replace('5.7.1', '05.7.1'),
+                            fixture.replace('beta.4', 'beta.1234567890'), fixture + 'versionCode=20\n', ''):
+                self.assertNotEqual(prepare(invalid).returncode, 0)

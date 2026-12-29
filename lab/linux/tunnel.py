@@ -73,7 +73,7 @@ def connect_request(sock):
 
 
 class Downstream:
-    """A single slow loopback reader must never block the shared virtio reader."""
+    """Bound memory per stream and isolate slow interactive clients."""
 
     def __init__(self, sock):
         self.sock = sock
@@ -83,8 +83,14 @@ class Downstream:
         self.closed = False
         self.worker = threading.Thread(target=self.drain, daemon=True)
 
-    def enqueue(self, body):
+    def enqueue(self, body, *, installing=False):
         with self.changed:
+            # Only the pre-shell installer owns the tunnel exclusively. Let TCP
+            # slow down while apk unpacks a burst instead of truncating TLS.
+            if installing:
+                self.changed.wait_for(
+                    lambda: self.closed or len(self.pending) + len(body) <= 16 * LIMIT,
+                    timeout=10)
             if self.closed or len(self.pending) + len(body) > 16 * LIMIT:
                 return False
             self.pending.extend(body)
@@ -94,7 +100,7 @@ class Downstream:
     def finish(self):
         with self.changed:
             self.closed = True
-            self.changed.notify()
+            self.changed.notify_all()
 
     def abort(self):
         self.finish()
@@ -110,6 +116,7 @@ class Downstream:
                     if not self.pending:
                         return
                     chunk, self.pending = self.pending, bytearray()
+                    self.changed.notify_all()
                 self.sock.sendall(chunk)
         except OSError:
             pass
@@ -124,6 +131,7 @@ class Proxy:
         self.lock = threading.Lock()
         self.slots = threading.BoundedSemaphore(8)
         self.clients = {}
+        self.installing = False
         self.sequence = 0
         self.closed = False
 
@@ -167,7 +175,7 @@ class Proxy:
                         client.sock.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
                         client.ready.set()
                     elif kind == DATA and client.ready.is_set():
-                        if not client.enqueue(body):
+                        if not client.enqueue(body, installing=self.installing):
                             client.abort()
                     elif kind == CLOSE:
                         if not client.ready.is_set():
@@ -245,7 +253,7 @@ class Proxy:
                 self.accept(client)
 
 
-def start():
+def start(*, setup=None):
     proxy = Proxy(os.open("/dev/vport0p1", os.O_RDWR))
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.bind(("127.0.0.1", 0))
@@ -253,6 +261,12 @@ def start():
     url = f"http://127.0.0.1:{listener.getsockname()[1]}"
     threading.Thread(target=proxy.receive, daemon=True).start()
     threading.Thread(target=proxy.serve, args=(listener,), daemon=True).start()
+    if setup is not None:
+        proxy.installing = True
+        try:
+            setup(url)
+        finally:
+            proxy.installing = False
     return url
 
 

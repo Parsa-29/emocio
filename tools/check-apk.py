@@ -8,6 +8,41 @@ import subprocess
 import zipfile
 
 
+def read_version():
+    source = (Path(__file__).resolve().parents[1] / "version.properties").read_text(encoding="ascii")
+    # Match the Android updater's numeric component and prerelease limits.
+    number = r"(?:0|[1-9][0-9]{0,8})"
+    match = re.fullmatch(rf"versionName=({number}\.{number}\.{number}(?:-(?:alpha|beta|rc)\.{number})?)\n"
+                         r"versionCode=([1-9][0-9]{0,9})\n?", source)
+    if not match or int(match[2]) > 2100000000:
+        raise ValueError("invalid version.properties")
+    return match.groups()
+
+
+def validate_badging(report):
+    version, code = read_version()
+    expected = f"package: name='dev.emocio' versionCode='{code}' versionName='{version}' "
+    if not report.startswith(expected) or re.search(r'^application-debuggable', report, re.M):
+        raise ValueError("unexpected package, version or debug flag")
+
+
+def draft():
+    version, code = read_version()
+    apk = f"Emocio-{version}.apk"
+    print(f"""# Emocio v{version} (draft)
+
+Android versionCode {code} · ARM64 · Android 14–16 · Invitation required
+
+Expected assets for tag v{version}
+
+- {apk}
+- {apk}.sha256
+
+Before publication, add the reviewed changes, limitations and device test results.
+Verify the offline signature, compare the signed APK with the reviewed build and
+run `shasum -a 256 -c {apk}.sha256` beside the APK.""")
+
+
 def check_elf(data):
     if len(data) < 64 or data[:6] != b"\x7fELF\x02\x01" or struct.unpack_from("<H", data, 18)[0] != 183:
         raise ValueError("expected AArch64 ELF64")
@@ -42,9 +77,10 @@ def validate_config(report, base, pin):
     fields = dict(re.findall(r"name\s+: '([A-Z_]+)'\n(?:\s+(?:type|access)\s+: [^\n]+\n)*"
                              r"\s+value\s+: ([^\n]+)", section))
     enabled = 'true' if base == 'https://download.emocio.dev/' else 'false'
+    version, code = read_version()
     expected = {
         'APPLICATION_ID': '"dev.emocio"', 'BUILD_TYPE': '"release"',
-        'VERSION_NAME': '"0.1.0-beta.1"', 'VERSION_CODE': '2',
+        'VERSION_NAME': f'"{version}"', 'VERSION_CODE': code,
         'RUNTIME_BASE': f'"{base}"', 'RUNTIME_KEY': f'"{pin}"',
         'DEBUG': 'false', 'PHONE_PILOT': 'true', 'PRODUCTION_RUNTIME': 'true',
         'PRODUCTION_RELAY': 'true', 'DEVICE_ENROLLMENT': enabled, 'SELF_SERVICE': enabled,
@@ -132,13 +168,26 @@ def check(apk, phone, release=None, dexdump=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("apk", type=Path)
+    parser.add_argument("apk", type=Path, nargs="?")
+    parser.add_argument("--draft", action="store_true", help="print local release notes template")
+    parser.add_argument("--badging", type=Path, help="aapt dump badging output for the same APK")
     parser.add_argument("--phone", action="store_true")
     parser.add_argument("--dexdump", type=Path)
     parser.add_argument("--release", nargs=2, metavar=("BASE", "PIN"))
     parser.add_argument("--signer", nargs=2, metavar=("REPORT", "CERT_SHA256"))
     args = parser.parse_args()
     try:
+        if args.draft:
+            if any((args.apk, args.signer, args.phone, args.dexdump, args.badging, args.release)):
+                parser.error("--draft must be used alone")
+            draft()
+            parser.exit()
+        if not args.apk:
+            parser.error("expected APK")
+        if args.release and not args.badging:
+            parser.error("--release requires --badging")
+        if args.badging:
+            validate_badging(args.badging.read_text())
         if args.signer:
             validate_signer(Path(args.signer[0]).read_text(), args.signer[1])
         check(args.apk, args.phone, args.release, args.dexdump)

@@ -48,6 +48,8 @@ export function managedRelay({directory,admin,devices=[],selfService=false,produ
     const time=now();
     for(const [id,until] of sessions)if(until<=time)sessions.delete(id);
     sql("UPDATE grants SET status='expired',digest=NULL WHERE status='pending' AND expires<=?").run(time);
+    // Only the enrollment retry expires. The bound device grant remains active.
+    sql("UPDATE grants SET digest=NULL WHERE status='used' AND digest IS NOT NULL AND expires<=?").run(time);
   }
   function lookupDevice(id){
     if(typeof id!=='string')return null;
@@ -84,16 +86,11 @@ export function managedRelay({directory,admin,devices=[],selfService=false,produ
       if(selfService && row.subject===unbound){
         if(row.status!=='pending')failure(403);
         const all=identities();
-        const existing=all.find(d=>d.deviceId===deviceId || d.publicKey===publicKey);
-        if(existing){
-          // Reserved pilot keys require targeted grants. Never overwrite a revoked identity.
-          if(devices.includes(existing) || identityHash(existing)!==subject)failure(403);
-          if(sql("SELECT 1 FROM grants WHERE subject=? AND status IN ('used','pending')").get(subject))failure(403);
-        } else {
-          if(all.length>=maxDevices)failure(403);
-          try {registration(deviceId,publicKey,now,HOST)} catch {failure(403)}
-          sql('INSERT INTO identities VALUES(?,?)').run(deviceId,publicKey);
-        }
+        // An existing installation needs an explicitly targeted invitation after revocation.
+        // A retry of the original claim already has a bound subject and takes the branch below.
+        if(all.length>=maxDevices || all.some(d=>d.deviceId===deviceId || d.publicKey===publicKey))failure(403);
+        try {registration(deviceId,publicKey,now,HOST)} catch {failure(403)}
+        sql('INSERT INTO identities VALUES(?,?)').run(deviceId,publicKey);
       } else if(row.subject!==subject || !identities().some(d=>d.deviceId===deviceId && d.publicKey===publicKey)){
         failure(403);
       }

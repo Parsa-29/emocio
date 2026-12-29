@@ -1,0 +1,14 @@
+<resources>
+    <string name="dashboard_title">აგენტების სტატუსი</string>
+    <string name="dashboard_installed">დაყენებულია</string>
+    <string name="dashboard_missing">არ არის დაყენებული</string>
+    <string name="dashboard_credentials">შესვლის მონაცემები შენახულია</string>
+    <string name="dashboard_anonymous">შესვლის მონაცემები არ ჩანს</string>
+    <string name="dashboard_idle">დისტანციური მართვა გამორთულია</string>
+    <string name="dashboard_active">მართვა ან დაწყვილება მიმდინარეობს</string>
+    <string name="dashboard_managed">დისტანციური სერვისი მოთხოვნილია</string>
+    <string name="dashboard_unavailable">სტატუსი უცნობია. შეამოწმე Linux-ის განახლება.</string>
+    <string name="dashboard_note">ჩანს მხოლოდ ლოკალური ფაილები და პროცესები. ანგარიშზე წვდომა ცალკე შეამოწმე.</string>
+    <string name="dashboard_check">შესვლის შემოწმება</string>
+    <string name="dashboard_setup">Claude Code-ის დაყენება</string>
+</resources>

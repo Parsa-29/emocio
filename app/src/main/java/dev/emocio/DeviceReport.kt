@@ -20,7 +20,7 @@ data class DeviceReport(
     val target: RuntimeTarget, val available: Long?, val cores: Int, val limits: GuestLimits?,
     val charging: Boolean?, val batteryTenths: Int?, val thermal: Int?, val notifications: Boolean,
     val terminalStorage: StoragePlan?, val projectStorage: StoragePlan?,
-    val storageTotal: Long? = null
+    val storageTotal: Long? = null, val stagedInstall: Boolean = false
 ) {
     companion object {
         private fun memory(context: Context) = ActivityManager.MemoryInfo().also {
@@ -87,16 +87,19 @@ data class DeviceReport(
             val target = device.copy(payload = device.payload && payloadPresent(context))
             val cores = Runtime.getRuntime().availableProcessors()
             val power = reading(context, null, info.availMem)
-            val files = RuntimeFiles(File(context.noBackupFilesDir, "runtime")) { free ?: 0L }
+            val root = File(context.noBackupFilesDir, "runtime")
+            val files = RuntimeFiles(root) { free ?: 0L }
             fun estimate(name: String) = if (!target.payload) null else runCatching {
                 files.estimate(context.assets.open("runtime/$name").bufferedReader().use { it.readText() })
             }.getOrNull()
             return DeviceReport(target.virtual, Build.VERSION.RELEASE, target.abi,
                 info.totalMem.takeIf { it > 0 }, free, LinuxLabReport.read(context.filesDir, target.debug, target.virtual),
-                target, info.availMem.takeIf { it > 0 }, cores, limits(context),
+                target, info.availMem.takeIf { it > 0 }, cores,
+                if (BuildConfig.PHONE_PILOT) GuestLimits.choose(info.availMem, cores, info.lowMemory) else limits(context),
                 power.charging, power.temperature, power.thermal,
                 context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true,
-                estimate("terminal.txt"), estimate("manifest.txt"), storage?.totalBytes)
+                estimate("terminal.txt"), estimate("manifest.txt"), storage?.totalBytes,
+                stagedInstall = BuildConfig.RUNTIME_BASE.isNotEmpty() && SetupReadiness.hasStagedInstall(root))
         }
     }
 }

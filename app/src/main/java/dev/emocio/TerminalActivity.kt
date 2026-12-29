@@ -245,8 +245,9 @@ internal class StudioPalette(private val host: Activity, private val send: (Stri
         }
     }
 
-    fun previewLogin(name: String) {
-        StudioAction.LOGIN.command(name)?.let { confirm(it, true) }
+    fun previewLogin(name: String, status: Boolean = false, setup: Boolean = false) {
+        val action = if (setup && name == "claude") StudioAction.SETUP else if (status) StudioAction.STATUS else StudioAction.LOGIN
+        action.command(if (action == StudioAction.SETUP) "" else name)?.let { confirm(it, true) }
     }
 
     private fun confirm(command: String, agent: Boolean) {
@@ -495,9 +496,9 @@ class TerminalActivity : Activity() {
                     replaying = true
                     TerminalIO.attach(output, ::showPrivateOutput)
                     replaying = false
-                    if (BuildConfig.SELF_SERVICE) intent.getStringExtra("previewLogin")?.let {
+                    intent.getStringExtra("previewLogin")?.let {
                         intent.removeExtra("previewLogin")
-                        studio.previewLogin(it)
+                        studio.previewLogin(it, intent.getBooleanExtra("status", false), intent.getBooleanExtra("setup", false))
                     }
                 }
                 TerminalIO.resize(cols, rows)

@@ -3,12 +3,10 @@
     <string name="check_platform">API %1$d · გვერდი %2$s · %3$d ბირთვი</string>
     <string name="check_ram">ხელმისაწვდომი RAM · %1$s</string>
     <string name="check_profile">შემდეგი გაშვება · %1$d MiB · %2$d ვირტუალური ბირთვი</string>
-    <string name="check_low">მეხსიერება არ კმარა. დახურე სხვა აპები და ხელახლა სცადე, როცა სულ მცირე 1.5 GiB RAM გათავისუფლდება.</string>
-    <string name="check_build">მხოლოდ დიაგნოსტიკა. Linux-ისთვის საჭიროა ტელეფონის ან ემულატორის შესაბამისი საცდელი ვერსია.</string>
+    <string name="check_low">მეხსიერება არ კმარა. დახურე სხვა აპები და ხელახლა სცადე, როცა სულ მცირე 1536 MiB RAM გათავისუფლდება.</string>
     <string name="check_sdk">ვერსია საცდელ დიაპაზონს სცდება. ტელეფონისთვის გამოიყენე API 34–36, ემულატორისთვის API 36.</string>
     <string name="check_abi">Linux-ისთვის ძირითადი არქიტექტურა ARM64 უნდა იყოს.</string>
     <string name="check_pages">Linux-ისთვის გვერდის ზომა უნდა იყოს 4 KiB ან 16 KiB.</string>
-    <string name="check_files">Linux-ის ფაილები აკლია. ხელახლა დააყენე სრული საცდელი APK.</string>
     <string name="check_notify">შეტყობინებები გამორთულია. Linux-ის გასაჩერებლად დაბრუნდი აპში.</string>
     <string name="check_notify_ok">შეტყობინებები ჩართულია</string>
     <string name="check_power">ბატარეა და ტემპერატურა</string>

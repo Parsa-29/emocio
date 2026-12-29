@@ -101,7 +101,7 @@ internal class ResumableDownload(
                     Files.delete(part.toPath())
                     return false
                 }
-                else -> throw IOException("Download unavailable")
+                else -> throw httpFailure(connection.responseCode)
             }
             val length = connection.getHeaderField("Content-Length")
             if (length != null && length.toLongOrNull() != bytes - start)

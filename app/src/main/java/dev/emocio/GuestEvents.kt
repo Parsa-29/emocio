@@ -10,7 +10,7 @@ data class LocalState(val phase: LocalPhase, val percent: Int = 0, val detail: S
                     val browser: BrowserStatus = BrowserStatus.OFF, val remoteOrigin: String? = null,
                     val sealedAddress: String? = null, val alwaysOn: Boolean = false,
                     val waitingNetwork: Boolean = false, val retryUpdate: Boolean = false,
-                    val estimate: DownloadRate.Estimate? = null)
+                    val estimate: DownloadRate.Estimate? = null, val dashboard: AgentDashboard? = null)
 
 /** Only ordered markers from the live child process can advance the runtime card. */
 class GuestEvents(private val terminal: Boolean = false, private val limits: GuestLimits? = null,
@@ -58,6 +58,8 @@ class GuestEvents(private val terminal: Boolean = false, private val limits: Gue
                 return if (setupFailed || setupStep == "ok") null else LocalPhase.BOOTING
             }
         }
+        // A rejected setup still sends its initial metadata before acknowledging shutdown.
+        if (step == expected.size && setupFailed && AgentDashboard.parse(line) != null) return null
         if (step == expected.size && line == "AC ALIVE") return null
         check(step < expected.size && expected[step].first.matches(line)) { "Invalid boot event" }
         return expected[step++].second

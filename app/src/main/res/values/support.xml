@@ -1,0 +1,17 @@
+<resources>
+    <string name="setup_wrong_build">Use the Emocio build for your phone or emulator.</string>
+    <string name="setup_missing_files">Linux files are missing. Update Emocio from the official release without clearing app data.</string>
+    <string name="setup_unknown">Some device readings are missing. Refresh the device report before setup.</string>
+    <string name="setup_space">Free up space and refresh the device report. Setup needs about %1$s. You have %2$s free.</string>
+    <string name="setup_ready">Device checks passed. Setup needs about %1$s. You have %2$s free.</string>
+    <string name="setup_resume">Setup files found. Emocio will check the remaining space when you resume.</string>
+    <string name="support_access">This device cannot download Linux. Contact support to check device access. Keep your invitation code private.</string>
+    <string name="support_timeout">Linux took too long to start. Close other apps and retry with Emocio open.</string>
+    <string name="support_foreground">Android blocked startup. Reopen Emocio and retry while the app is visible.</string>
+    <string name="support_disk">Linux could not open the disk. Keep your app data and share the diagnostics with support.</string>
+    <string name="support_unknown">Refresh the device report and try again. If the issue continues, share the diagnostics with support.</string>
+    <string name="support_preview">Review diagnostics</string>
+    <string name="support_explanation">Only the text below will be shared. It excludes device IDs, credentials, logs and project contents. Choose a trusted recipient.</string>
+    <string name="support_share">Share</string>
+    <string name="support_unavailable">Sharing is unavailable. Check whether your device allows sharing text.</string>
+</resources>

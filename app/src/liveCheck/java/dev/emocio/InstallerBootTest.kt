@@ -32,7 +32,9 @@ class InstallerBootTest {
         fun await(label: String, predicate: () -> Boolean) {
             val start = SystemClock.elapsedRealtime()
             val budget = when (label) {
-                "boot" -> if (onboarding) 900_000 else 480_000
+                // This wait includes catalog, transfer and verification. The runtime's own
+                // boot watchdog starts after those stages and remains authoritative.
+                "boot" -> if (onboarding) 1_200_000 else 900_000
                 "login preview", "closed preview", "return to status" -> 30_000
                 else -> 480_000
             }
@@ -74,6 +76,7 @@ class InstallerBootTest {
             val needsSetup = onboarding && !root.resolve("agents-ready-v1").isFile
             tap(when {
                 checks -> R.string.installer_checks
+                SetupJournal(root).pending() == RestartSetup.INSTALL -> R.string.resume_install
                 installed -> R.string.shell_start
                 onboarding && RelayEnrollment.registered(ctx.noBackupFilesDir) -> R.string.onboard_install
                 onboarding -> R.string.onboard_enter
@@ -101,18 +104,29 @@ class InstallerBootTest {
             }
             await("boot") {
                 val state = LocalRuntime.state
-                if (state.phase == LocalPhase.NO_SPACE || state.phase == LocalPhase.FAILED) {
+                if (scenario == "first" && state.phase == LocalPhase.INSTALLING && state.detail == "retry") {
+                    LocalRuntime.stop(ctx)
+                    true
+                } else if (state.phase == LocalPhase.NO_SPACE || state.phase == LocalPhase.FAILED) {
                     if (scenario == "first" && state.detail == "download") true
                     else error("Install failed ${state.phase} ${state.detail}")
                 } else state.phase == LocalPhase.READY
             }
             if (scenario == "first") {
                 check(!active.exists() && root.resolve("downloads").listFiles()!!.any { it.length() == 4194304L })
-                check(!root.resolve("guest-1/linux.ext4").exists())
+                check(root.listFiles()!!.none { it.name.startsWith("guest-") && it.resolve("linux.ext4").exists() })
                 return
             }
             check(active.isFile && LocalRuntime.state.terminal == !checks)
             if (!checks) {
+                check(SetupJournal(root).pending() == null)
+                if (RuntimeCatalog.verify(active.readText(), BuildConfig.RUNTIME_KEY).version >= 3L) {
+                    await("dashboard") {
+                        val status = LocalRuntime.state.dashboard
+                        status?.codex?.installed == true && (!onboarding || status.claude?.installed == true)
+                    }
+                    check(LocalRuntime.state.dashboard?.codex?.credentials == false)
+                }
                 if (onboarding) {
                     check(root.resolve("agents-ready-v1").isFile)
                     check((LocalRuntime.state.detail == "ok") == needsSetup)

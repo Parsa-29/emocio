@@ -7,8 +7,10 @@ if [[ "$serial" != emulator-* || $(adb -s "$serial" shell getprop ro.kernel.qemu
     echo "Select the Emocio emulator explicitly." >&2
     exit 2
 fi
+package=${2:-dev.emocio}
+case "$package" in dev.emocio|dev.emocio.uitest) ;; *) exit 2 ;; esac
 mkdir -p build/lab
 candidate=build/lab/shipping.py
-adb -s "$serial" exec-out run-as dev.emocio cat files/sample/shipping.py > "$candidate"
+adb -s "$serial" exec-out run-as "$package" cat files/sample/shipping.py > "$candidate"
 python3 -I -B lab/control/verify.py "$candidate"
 git diff --no-index -- lab/checkout/shipping.py "$candidate" || test "$?" -eq 1
