@@ -1581,7 +1581,7 @@ class MainActivity : Activity() {
                         })
                     } else getString(SupportReport.failureMessage(state))
                     body.label(reason, 14, GRAY, top = 12)
-                    if (state.detail != "access") {
+                    if (state.detail != "access" || state.retryUpdate) {
                         body.action(R.string.local_retry, 18) { startMode(state.terminal, state.retryUpdate) }
                     }
                     body.action(R.string.support_preview, 12, primary = false) {

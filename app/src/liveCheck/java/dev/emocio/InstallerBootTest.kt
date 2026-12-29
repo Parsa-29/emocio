@@ -120,8 +120,11 @@ class InstallerBootTest {
             check(active.isFile && LocalRuntime.state.terminal == !checks)
             if (!checks) {
                 check(SetupJournal(root).pending() == null)
-                if (active.readText().lineSequence().drop(1).first() == "emocio-1 3") {
-                    await("dashboard") { LocalRuntime.state.dashboard?.codex?.installed == true }
+                if (RuntimeCatalog.verify(active.readText(), BuildConfig.RUNTIME_KEY).version >= 3L) {
+                    await("dashboard") {
+                        val status = LocalRuntime.state.dashboard
+                        status?.codex?.installed == true && (!onboarding || status.claude?.installed == true)
+                    }
                     check(LocalRuntime.state.dashboard?.codex?.credentials == false)
                 }
                 if (onboarding) {

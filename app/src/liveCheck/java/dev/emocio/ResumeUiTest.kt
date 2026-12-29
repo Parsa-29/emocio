@@ -47,6 +47,11 @@ class ResumeUiTest {
                     assertTrue("Explicit restart action in $language", visible)
                     inst.runOnMainSync {
                         assertEquals(language, activity.resources.configuration.locales[0].language)
+                        activity.showRuntime(LocalState(LocalPhase.FAILED, detail = "access", terminal = true))
+                        assertNull(find(R.string.local_retry))
+                        activity.showRuntime(LocalState(LocalPhase.FAILED, detail = "access", terminal = true,
+                            retryUpdate = true))
+                        assertTrue("Retry update after access failure in $language", find(R.string.local_retry) is Button)
                         activity.showRuntime(LocalState(LocalPhase.READY, terminal = true, detail = "ok",
                             dashboard = AgentDashboard.parse("AC AGENTS 110 000")))
                         assertNotNull(find(R.string.dashboard_title))
