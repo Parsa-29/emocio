@@ -191,6 +191,36 @@ def quiesce(timeout=1.0):
         return False
 
 
+class GuestLoad:
+    """Expose only aggregate CPU and two process-presence flags, never arguments."""
+    def __init__(self, root=Path('/proc')):
+        self.root = root
+        self.last = None
+
+    def sample(self):
+        try:
+            with (self.root / 'stat').open('rb') as info:
+                counters = list(map(int, info.readline(512).split()[1:9]))
+            total, idle = sum(counters), counters[3] + counters[4]
+            previous, self.last = self.last, (total, idle)
+            if previous is None or total <= previous[0]:
+                return None
+            elapsed = total - previous[0]
+            busy = elapsed - (idle - previous[1])
+            if not 0 <= busy <= elapsed:
+                return None
+            agents = 0
+            for pid in self.root.iterdir():
+                if pid.name.isdigit():
+                    with suppress(OSError):
+                        name = (pid / 'comm').read_bytes().strip()
+                        agents |= {b'claude': 1, b'codex': 2}.get(name, 0)
+            return f'EMOCIO_PERF {round(100 * busy / elapsed)} {agents}'
+        except (OSError, IndexError, ValueError):
+            self.last = None
+            return None
+
+
 def relay(serial, port, master, exited):
     for fd in (serial, port, master):
         os.set_blocking(fd, False)
@@ -201,12 +231,17 @@ def relay(serial, port, master, exited):
     retry = 0
     drain_until = None
     print("AC READY", flush=True)
+    load = GuestLoad()
+    load.sample()
     heartbeat = time.monotonic() + HEARTBEAT
     while True:
         now = time.monotonic()
         if now >= heartbeat:
             print("AC ALIVE", flush=True)
             heartbeat = now + HEARTBEAT
+            sample = load.sample()
+            if sample:
+                print(sample, flush=True)
 
         # At most one output frame and a bounded input queue. Keep checking
         # serial and the shell pidfd even while either side is backpressured.

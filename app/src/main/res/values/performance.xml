@@ -1,0 +1,32 @@
+<resources>
+    <string name="perf_title">Performance history</string>
+    <string name="perf_temp">Battery temp</string>
+    <string name="perf_temperature">Battery temperature</string>
+    <string name="perf_battery">Battery</string>
+    <string name="perf_percent">%1$d%%</string>
+    <string name="perf_charging">Charging</string>
+    <string name="perf_full">Full</string>
+    <string name="perf_power">Not charging</string>
+    <string name="perf_hour">1 hour</string>
+    <string name="perf_day">24 hours</string>
+    <string name="perf_week">7 days</string>
+    <string name="perf_cpu">Linux CPU</string>
+    <string name="perf_local">Up to 7 days on this device. Recorded once a minute while the dashboard is open or Linux is running. Gaps indicate missing readings.</string>
+    <string name="perf_wait">Waiting for readings…</string>
+    <string name="perf_error">Could not read saved history.</string>
+    <string name="perf_missing">No readings in this period</string>
+    <string name="perf_points">Samples · %1$d  •  Latest · %2$s</string>
+    <string name="perf_range">Average %1$s  ·  Peak %2$s</string>
+    <string name="perf_ram_range">Average %1$s  ·  Lowest %2$s</string>
+    <string name="perf_drain">Battery drop while discharging (percentage points) · %1$d</string>
+    <string name="perf_no_drain">Waiting for consecutive readings on battery</string>
+    <string name="perf_agents">Agents at peak battery temperature</string>
+    <string name="perf_agents_none">No agent detected</string>
+    <string name="perf_agents_both">Claude Code + Codex</string>
+    <string name="perf_agent_note">Linux reports CPU load and detected agent processes during terminal sessions. A running process may be idle.</string>
+    <string name="perf_warning">Android is limiting performance due to heat.</string>
+    <string name="perf_thermal">Peak thermal status · %1$s</string>
+    <string name="perf_now">Now</string>
+    <string name="perf_open">Open performance history</string>
+    <string name="perf_reading">%1$s  ·  %2$s</string>
+</resources>

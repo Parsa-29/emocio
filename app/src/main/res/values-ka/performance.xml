@@ -1,0 +1,32 @@
+<resources>
+    <string name="perf_title">წარმადობის ისტორია</string>
+    <string name="perf_temp">ბატარეის ტემპ.</string>
+    <string name="perf_temperature">ბატარეის ტემპერატურა</string>
+    <string name="perf_battery">ბატარეა</string>
+    <string name="perf_percent">%1$d%%</string>
+    <string name="perf_charging">იტენება</string>
+    <string name="perf_full">დატენილია</string>
+    <string name="perf_power">არ იტენება</string>
+    <string name="perf_hour">1 საათი</string>
+    <string name="perf_day">24 საათი</string>
+    <string name="perf_week">7 დღე</string>
+    <string name="perf_cpu">Linux-ის CPU</string>
+    <string name="perf_local">მონაცემები ამ მოწყობილობაზე 7 დღემდე ინახება. გაზომვა ხდება წუთში ერთხელ, როცა მთავარი ეკრანი ღიაა ან Linux მუშაობს. გამოტოვებულ მონაკვეთებში მონაცემები არ გვაქვს.</string>
+    <string name="perf_wait">ველოდებით მონაცემებს…</string>
+    <string name="perf_error">ისტორიის წაკითხვა ვერ მოხერხდა.</string>
+    <string name="perf_missing">ამ პერიოდში მონაცემები არ არის</string>
+    <string name="perf_points">გაზომვები · %1$d  •  ბოლო · %2$s</string>
+    <string name="perf_range">საშუალო %1$s  ·  პიკი %2$s</string>
+    <string name="perf_ram_range">საშუალო %1$s  ·  მინიმუმი %2$s</string>
+    <string name="perf_drain">განმუხტვისას ჯამური კლება (პროცენტული პუნქტი) · %1$d</string>
+    <string name="perf_no_drain">საჭიროა ზედიზედ ორი გაზომვა ბატარეაზე მუშაობისას</string>
+    <string name="perf_agents">აგენტები მაქსიმალური ტემპერატურის დროს</string>
+    <string name="perf_agents_none">აგენტი არ დაფიქსირდა</string>
+    <string name="perf_agents_both">Claude Code + Codex</string>
+    <string name="perf_agent_note">ტერმინალის სესიისას Linux გვაწვდის CPU-ის დატვირთვას და აქტიური პროცესების სიიდან ამოცნობილ აგენტებს. გაშვებული აგენტი შესაძლოა დავალებას არ ასრულებდეს.</string>
+    <string name="perf_warning">გახურების გამო Android წარმადობას ზღუდავს.</string>
+    <string name="perf_thermal">მაქს. თერმული სტატუსი · %1$s</string>
+    <string name="perf_now">ახლა</string>
+    <string name="perf_open">წარმადობის ისტორიის გახსნა</string>
+    <string name="perf_reading">%1$s  ·  %2$s</string>
+</resources>
