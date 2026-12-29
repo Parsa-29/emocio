@@ -1,102 +1,102 @@
-# Emocio — ხუთი ფაზის სამუშაო გეგმა
+# Emocio · Five-phase work plan
 
-**მიზანი** — Mac-იდან შერჩეული პროექტის გადატანა, Android-ის Linux-ში აგენტის გაშვება, ნაცნობი კლიენტიდან მართვა და ცვლილებების უსაფრთხოდ დაბრუნება. მოდელის გამოთვლა პროვაიდერთან რჩება. ფაილები, ხელსაწყოები და ბრძანებები მოწყობილობაზე უნდა დარჩეს.
+**Goal** — Transfer a selected project from a Mac, run an agent in Linux on Android, control it from a familiar client and safely bring changes back. The provider runs the model. Files, tools and commands stay on the device.
 
-**საწყისი წერტილი** — feature/always-on, b4ee666. სატესტო გარემოა Emocio_API_36. ძირითადი აპის მონაცემები ხელუხლებელი რჩება. ავტომატურ ტესტებში ვიყენებთ გამოგონილ პროექტს, დროებით პროფილებს და სინთეზურ გასაღებებს. ცოცხალ ანგარიშზე დავალება ცალკე თანხმობით, მხოლოდ ერთხელ.
+**Baseline** — `feature/always-on` at `b4ee666`. Test on Emocio_API_36 without touching the main app's data. Use a sample project, disposable profiles and synthetic keys for automated tests. A task on a live account requires separate approval and runs only once.
 
-**სამუშაო წესი** — თითოეულ პუნქტზე ჯერ მივიღოთ მოსალოდნელი ჩავარდნა, შემდეგ მინიმალური ცვლილება, იგივე ტესტის წარმატება, მომიჯნავე ტესტები და საჭიროებისამებრ რეალური UI/PTY ცდა. ჩავარდნისას გამოვასწოროთ მიზეზი. თუ გარე ანგარიშს ან ტელეფონს ველოდებით, გავაგრძელოთ მომდევნო დამოუკიდებელი სამუშაო. ქვემოთ მოცემული უჯრები ნიშნავს მისაღებ შედეგებს. შესრულების დასტურად ჩაითვლება ტესტის ანგარიში და არა ეს სია.
+**Method** — For each item, reproduce the expected failure, make the smallest change and rerun the same test. Check related tests and exercise the real UI or PTY when needed. Fix the cause of any failure. While waiting for an external account or phone, continue with independent work. The checkboxes define acceptance criteria. Use test reports as evidence of completion.
 
-## 1. აგენტების დისტანციური მართვა · AC-01–08
+## 1. Remote control for agents · AC-01–08
 
-ფაილები — `lab/linux/{init,image.py,terminal.sh,terminal.py,tunnel.py,emocio}`, `app/src/main/java/dev/emocio/{TerminalActivity,DestinationPolicy}.kt`, `lab/linux/test_remote.py`, `app/src/androidTest/java/dev/emocio/AgentRemoteAndroidTest.kt`.
+Files — `lab/linux/{init,image.py,terminal.sh,terminal.py,tunnel.py,emocio}`, `app/src/main/java/dev/emocio/{TerminalActivity,DestinationPolicy}.kt`, `lab/linux/test_remote.py`, `app/src/androidTest/java/dev/emocio/AgentRemoteAndroidTest.kt`.
 
-- [ ] **01. Codex-ის შემოწმება.** პაკეტის ვერსიისა და ჰეშის დამოწმება. აპიდან ჩატვირთულ ARM64 ტერმინალში ვამოწმებთ CLI-ის ვერსიას, remote-control --help და start/pair/stop ბრძანებების არსებობას. ავტორიზაციის გარეშე არ უნდა შეიქმნას მართვის აქტიური სესია.
-- [ ] **02. Claude-ის შემოწმება.** დავადგინოთ დაყენებულია თუ არა CLI, გამოვიტანოთ ინსტალაციის გზა. დაყენებულ ვერსიაზე შევამოწმოთ remote-control --help და ავტორიზაციის არქონა ცალკე აღვნიშნოთ.
-- [ ] **03. ChatGPT-თან დაკავშირება.** მომხმარებლის მიერ ავტორიზებულ სესიაზე დროებითი კოდით დაწყვილება. ChatGPT-ში ვირჩევთ ჰოსტს და ვამოწმებთ მოწყობილობაზე შექმნილ უნიკალურ საცდელ ფაილს. შეჩერების შემდეგ ახალი კავშირი უნდა დაიბლოკოს.
-- [ ] **04. Claude-დან მართვა.** მომხმარებლის დადასტურებით ვრთავთ Remote Control-ს და ტელეფონიდან ვუშვებთ ერთ საცდელ დავალებას. ვადარებთ diff-სა და ტესტის შედეგს. ავტორიზაციის კოდი არც ლოგში და არც არტეფაქტში არ ინახება.
-- [ ] **05. საერთო პროექტი.** ორივე CLI ხედავს ერთსა და იმავე სატესტო checkout-ს. Codex-ის ძველი დისკი და ავტორიზაცია ტერმინალში არ მონტაჟდება. ცალკე სამუშაო გარემოები და უფლებები, ერთდროული ცვლილებისთვის ცალკე worktree.
-- [ ] **06. მართვის ღილაკები.** Android UI-დან აგენტის არჩევა, გაშვება, შეჩერება და გაუქმება. მიმდინარე shell-ში დაუკითხავად ბრძანება არ იგზავნება.
-- [ ] **07. სტატუსი.** განვასხვავოთ არ არის დაყენებული, საჭიროა შესვლა, ელოდება კავშირს, დაკავშირებულია, გათიშულია და შეცდომა. პროვაიდერის დასტურის გარეშე არ ვაჩვენოთ წარმატება.
-- [ ] **08. აღდგენა.** ინტერნეტის დაბრუნებისას აღდგეს კავშირი ბრძანების გამეორების გარეშე. მომხმარებლის Stop და გაუქმებული ნებართვა ავტომატურ დაბრუნებას გამორიცხავს. ცალკე ტესტი თითოეულ პროვაიდერზე.
+- [ ] **01. Verify Codex.** Check the package version and hash. In the ARM64 terminal started by the app, check the CLI version, `remote-control --help` and the availability of start, pair and stop commands. An unauthenticated user must be unable to start an active remote session.
+- [ ] **02. Verify Claude.** Detect whether the CLI is installed and show the installation path. Check `remote-control --help` for the installed version and report missing authentication separately.
+- [ ] **03. Connect to ChatGPT.** Pair a user-authorized session with a temporary code. Select the host in ChatGPT and verify a unique test file on the device. Stop must block new connections.
+- [ ] **04. Control from Claude.** With user approval, enable Remote Control and launch one test task from the phone. Compare the diff and test result. Keep authorization codes out of logs and artifacts.
+- [ ] **05. Shared project.** Both CLIs can see the same test checkout. Keep the old Codex disk and credentials unmounted in the terminal. Separate the agents' environments and permissions. Use separate worktrees for concurrent changes.
+- [ ] **06. Controls.** Let users select, start, stop and cancel an agent from Android. Require confirmation before sending commands to the current shell.
+- [ ] **07. Status.** Distinguish missing installation, sign-in required, waiting to connect, connected, disconnected and error states. Show success only after provider confirmation.
+- [ ] **08. Recovery.** Reconnect when internet access returns without replaying commands. A manual Stop or revoked permission prevents automatic reconnection. Test each provider separately.
 
-**მიღება** — CLI, ავტორიზაცია, ჰოსტის ხილვადობა და მოდელის დასრულებული დავალება ოთხი განსხვავებული შემოწმებაა. ვამოწმებთ თითოეული პროვაიდერის დამოუკიდებელ Stop-საც.
+**Acceptance** — Check CLI availability, authentication, host visibility and completion of a model task separately. Verify independent Stop behavior for each provider.
 
-## 2. პროექტი და Linux ხელსაწყოები · AC-09–17
+## 2. Projects and Linux tools · AC-09–17
 
-ფაილები — `lab/linux/{emocio,terminal.sh,test_projects.py,test_toolchain.py}`, `app/src/main/java/dev/emocio/{TerminalActivity,DestinationPolicy,RuntimeFiles}.kt`.
+Files — `lab/linux/{emocio,terminal.sh,test_projects.py,test_toolchain.py}`, `app/src/main/java/dev/emocio/{TerminalActivity,DestinationPolicy,RuntimeFiles}.kt`.
 
-- [ ] **09. პროექტების სია.** ახალი პროექტის შექმნა, გახსნა, აქტიური პროექტის ჩვენება და ხელახლა გახსნა Linux-ის restart-ის შემდეგ. აკრძალულია აბსოლუტური გზები და დირექტორიიდან გასვლა.
-- [ ] **10. Git import.** HTTPS clone და ლოკალური ასლის შემოტანა. პირადი რეპოს წვდომა მხოლოდ ტესტის იმიტაციით. მისამართსა და ისტორიაში ტოკენი არ რჩება.
-- [ ] **11. Toolchains.** Node.js, Python, Go და Rust-ის მოთხოვნის ამოცნობა. ინსტალაცია მხოლოდ არჩევით. ანგარიშში ვერსია ან ზუსტი დაბრკოლება ჩანს.
-- [ ] **12. პაკეტების მენეჯერები.** npm, pnpm, Bun და uv აღმოჩენა. შეუთავსებელი ვერსია ან არქიტექტურა უნდა გამოჩნდეს. ალტერნატივაზე ჩუმად არ გადავდივართ.
-- [ ] **13. Docker Compose.** ვადგენთ Compose-ისა და დემონის ხელმისაწვდომობას, image-ის არქიტექტურის შეზღუდვებს, host mount-ებსა და პორტებს. დამტკიცებულ გარემოში რეალური config და საცდელი გაშვება ცალ-ცალკე აღირიცხება.
-- [ ] **14. დამოკიდებულებები.** manifest და lockfile-ის მიხედვით ვაჩვენებთ ინსტალაციის გეგმას. გაურკვეველი რამდენიმე lockfile საჭიროებს არჩევანს. აღმოჩენისას პროექტის კოდი არ სრულდება.
-- [ ] **15. ქსელი.** პროექტისთვის დაშვებული ზუსტი HTTPS მისამართები. Android და guest ერთნაირად ამოწმებენ პორტს, დომენსა და დანიშნულებას. ტესტებში შედის აკრძალული შიდა მისამართი და მსგავსი სახელის ყალბი დომენი.
-- [ ] **16. საცავი.** რეალური თავისუფალი ადგილი Android-ზე და guest-ში, პაკეტების სია, წინასწარი ხარჯი. არასაკმარის სივრცეზე ვჩერდებით მონაცემების გადაწერამდე.
-- [ ] **17. Git workflow.** branch, diff, ადგილობრივი commit და უკუსვლა იზოლირებულ ასლზე. არსებული დაუკომიტებელი ცვლილება უცვლელად რჩება. push არ ხდება.
+- [ ] **09. Project list.** Create and open a project, show the active project and reopen it after a Linux restart. Reject absolute paths and directory traversal.
+- [ ] **10. Git import.** Support HTTPS clones and local copies. Simulate private repository access in tests. Keep tokens out of URLs and history.
+- [ ] **11. Toolchains.** Detect Node.js, Python, Go and Rust requirements. Install only on request. Report the version or the specific blocker.
+- [ ] **12. Package managers.** Detect npm, pnpm, Bun and uv. Report incompatible versions or architectures. Never silently switch package managers.
+- [ ] **13. Docker Compose.** Check Compose and daemon availability, image architecture constraints, host mounts and ports. In an approved environment, record configuration validation and a trial run separately.
+- [ ] **14. Dependencies.** Use manifests and lockfiles to display the installation plan. Ask the user to choose when multiple lockfiles make the choice ambiguous. Run no project code during detection.
+- [ ] **15. Network.** Allow exact HTTPS destinations per project. Apply the same port, domain and destination checks on Android and in the guest. Test a blocked internal address and a lookalike domain.
+- [ ] **16. Storage.** Show actual free space on Android and in the guest, the package list and estimated space requirements. Stop before overwriting data if space is insufficient.
+- [ ] **17. Git workflow.** Test branching, diffs, a local commit and rollback on an isolated copy. Preserve existing uncommitted changes. Do not push.
 
-**მიღება** — ერთი პროექტის გახსნა, ცვლილება, შემოწმება, Linux-ის გაჩერება და ხელახლა გახსნა. ფაილის ბაიტები და Git HEAD ემთხვევა მოსალოდნელს.
+**Acceptance** — Open, edit and verify a project. Stop Linux and reopen the project. Check the exact file bytes and Git HEAD against the expected values.
 
-## 3. Mac-იდან მიგრაცია · AC-18–27
+## 3. Migration from a Mac · AC-18–27
 
-ფაილები — `tools/migration/{cli.py,test_cli.py,README.md}`, `tools/sealed/{client.js,client.test.mjs,index.html}`, `lab/linux/{emocio,test_import.py}`. გადატანისთვის გამოიყენება უკვე არსებული დაშიფრული კავშირი ან სტანდარტული ბიბლიოთეკა. ახალი კრიპტოგრაფიული პროტოკოლი არ იგეგმება.
+Files — `tools/migration/{cli.py,test_cli.py,README.md}`, `tools/sealed/{client.js,client.test.mjs,index.html}`, `lab/linux/{emocio,test_import.py}`. Use the existing encrypted connection or the standard library for transfers. No new cryptographic protocol is planned.
 
-- [ ] **18. Desktop CLI.** scan, plan, export, verify, import. საწყისი რეჟიმი მხოლოდ ნახულობს. არქივი ახალ მისამართზე იქმნება.
-- [ ] **19. QR.** ერთჯერადი დაწყვილება კომპიუტერსა და Android-ს შორის. ვადაგასული, არასწორი ან მეორედ გამოყენებული QR არ მიიღება. მიმღები კონკრეტულ პროექტს ცალკე ადასტურებს.
-- [ ] **20. აღმოჩენა.** მომხმარებლის შერჩეულ დირექტორიაში აღმოვაჩინოთ Git პროექტები. ბმულებს, ქეშებსა და გამოტოვებულ საქაღალდეებს არ გავყვეთ.
-- [ ] **21. წინასწარი ანგარიში.** ფაილების მოცულობა, ARM64/Linux-ის შეუთავსებლობა, ხელახლა დასაყენებელი პაკეტები, გამოტოვებული მასალა და საჭირო ავტორიზაციები.
-- [ ] **22. გადატანა.** მიმღები ამოწმებს მთლიანობას, გზებს, გამეორებულ სახელებს, ზომის ლიმიტებს. ატომურად ქმნის ახალ checkout-ს და უარყოფს შეცვლილ პაკეტს.
-- [ ] **23. Git მდგომარეობა.** ნაგულისხმევად შერჩეული ფაილების snapshot. ისტორია და branch-ები მხოლოდ ცალკე განხილვის შემდეგ. სინთეზურ რეპოზე შევადაროთ staged, unstaged, წაშლილი და შერჩეული untracked ფაილები.
-- [ ] **24. გარემოს ცვლადები.** ანგარიშში მხოლოდ ცვლადების სახელები. ძირითადი არქივიდან გამორიცხულია .env, ავტორიზაციები და ბრაუზერის პროფილები. ცალკე დაშიფრული საცავის შენახვა, აღდგენა და წაშლა მხოლოდ საცდელი მნიშვნელობებით.
-- [ ] **25. აღდგენა.** დადასტურებული ინსტალაციის ნაბიჯები სრულდება ახალ Linux checkout-ში. Mac-ის node_modules, venv და ბინარული ფაილები არ გადადის.
-- [ ] **26. ვალიდაცია.** მხოლოდ წინასწარ დამტკიცებულ დემოზე build და test, შეცდომის ხილული ანგარიში. უცნობი რეპოდან იმპორტი ავტომატურად არაფერს უშვებს.
-- [ ] **27. გაგრძელება.** შუა გადატანაზე გათიშვა, იმავე პაკეტის ამოცნობა, დამოწმებული ნაწილის გამოტოვება, დაზიანებულის ხელახლა მოთხოვნა და ერთი საბოლოო ასლი.
+- [ ] **18. Desktop CLI.** Support scan, plan, export, verify and import. Default to read-only inspection. Write each archive to a new path.
+- [ ] **19. QR pairing.** Pair the computer and Android device once. Reject expired, invalid or reused QR codes. Require separate confirmation of the specific project on the receiving device.
+- [ ] **20. Discovery.** Find Git projects under a user-selected directory. Skip symlinks, caches and excluded folders.
+- [ ] **21. Preflight report.** Show file sizes, ARM64 or Linux incompatibilities, packages to reinstall, excluded content and required sign-ins.
+- [ ] **22. Transfer.** Validate integrity, paths, duplicate names and size limits on the receiver. Create a new checkout atomically and reject modified bundles.
+- [ ] **23. Git state.** Snapshot selected files by default. Include history and branches only after separate review. In a test repository, compare staged, unstaged, deleted and selected untracked files.
+- [ ] **24. Environment variables.** Report variable names only. Exclude `.env` files, credentials and browser profiles from the main archive. Use only synthetic values to test saving, restoring and deleting a separate encrypted vault.
+- [ ] **25. Restore.** Run approved installation steps in a fresh Linux checkout. Leave Mac `node_modules`, virtual environments and binaries behind.
+- [ ] **26. Validation.** Build and test only the approved demo, with visible error reports. Importing an unfamiliar repository must never run code automatically.
+- [ ] **27. Resume.** Interrupt a transfer midway. Recognize the same bundle, skip verified chunks, request damaged chunks again and produce one final copy.
 
-**მიღება** — Mac → Linux → Mac მრგვალი ცდა დემო პროექტზე. შეიცვალა მხოლოდ განზრახ შეცვლილი ფაილები. სინთეზური საიდუმლო არ ჩანს ანგარიშში ან არქივში.
+**Acceptance** — Take the demo project from Mac to Linux and back. Verify that only intended files changed and the synthetic secret appears in neither the report nor the archive.
 
-## 4. AI ხელსაწყოები და ინსტრუქციები · AC-28–35
+## 4. AI tools and instructions · AC-28–35
 
-ფაილები — `tools/harness/{migrate.py,test_migrate.py,README.md}`, `tools/migration/cli.py`. პროფილის ავტომატური წაკითხვის ნაცვლად გამოიყენება მხოლოდ შერჩეული საქაღალდე. სატესტო მასალა გამოგონილია.
+Files — `tools/harness/{migrate.py,test_migrate.py,README.md}`, `tools/migration/cli.py`. Read only the selected folder. Never scan an entire profile automatically. Use synthetic test data.
 
-- [ ] **28. აღმოჩენა.** Claude-ისა და Codex-ის შერჩეული კონფიგურაციის სია. ფორმატის შეცდომა ანგარიშში, შიგთავსის დაბეჭდვის გარეშე.
-- [ ] **29. Skills.** SKILL.md და შერჩეული რესურსების გადატანა. სახელების დამთხვევაზე კონფლიქტის ჩვენება, არსებული ვერსიის შენარჩუნება.
-- [ ] **30. MCP.** გავარჩიოთ ადგილობრივი, დისტანციური და macOS-ზე დამოკიდებული სერვერები. შევქმნათ გამორთული შაბლონები. დირექტორიები, არგუმენტები და URL-ები განხილვას გადის.
-- [ ] **31. ავტორიზაცია.** თითოეული ინტეგრაციისთვის ცალკე შესვლა, საცდელი კავშირის შემოწმება და წვდომის გაუქმება. ქუქიები და საერთო ანგარიშის ტოკენები არ გადაიტანება.
-- [ ] **32. ინსტრუქციები.** AGENTS.md და CLAUDE.md ფაილების იერარქია და შიგთავსი შენარჩუნებულია. იმპორტამდე ხილულია განსხვავებები.
-- [ ] **33. Hooks და ბრძანებები.** უცნობი მოქმედებები გამორთულია განხილვამდე. ტესტში იმპორტისას საცდელი სკრიპტი არ სრულდება.
-- [ ] **34. ქვეაგენტები და მეხსიერება.** შერჩეული ტექსტური აღწერების გადატანა. სრული ჩატის ისტორია, ანგარიშები და დროებითი მონაცემები გამოტოვებულია.
-- [ ] **35. ორმხრივი სინქრონიზაცია.** საერთო საწყისი ვერსიის მიხედვით ცვლილებების შედარება. ცალმხრივი ცვლილება გადადის დადასტურებით. ორმხრივი კონფლიქტი, ცვლილებების არქონა და წაშლა ცალ-ცალკე მოწმდება.
+- [ ] **28. Discovery.** List selected Claude and Codex configurations. Report formatting errors without printing file contents.
+- [ ] **29. Skills.** Transfer `SKILL.md` and selected resources. Report name conflicts and preserve the existing version.
+- [ ] **30. MCP.** Classify local, remote and macOS-dependent servers. Create disabled templates and review directories, arguments and URLs.
+- [ ] **31. Authentication.** Sign in, test the connection and revoke access separately for each integration. Exclude cookies and shared account tokens from transfers.
+- [ ] **32. Instructions.** Preserve the hierarchy and content of `AGENTS.md` and `CLAUDE.md` files. Show differences before import.
+- [ ] **33. Hooks and commands.** Keep unfamiliar actions disabled pending review. Verify that the test script never runs during import.
+- [ ] **34. Subagents and memory.** Transfer selected text descriptions. Exclude full chat histories, accounts and temporary data.
+- [ ] **35. Two-way sync.** Compare changes against a shared baseline. Apply one-sided changes after confirmation. Test conflicting edits, unchanged files and deletion separately.
 
-**მიღება** — ორი გამოგონილი პროფილის dry-run, იმპორტი, განმეორებითი იმპორტი ცვლილებების გარეშე და ხელოვნურად შექმნილი კონფლიქტის უსაფრთხო დამუშავება.
+**Acceptance** — Preview and import two synthetic profiles. Repeat the import with no changes and safely handle a deliberate conflict.
 
-## 5. ფიზიკური Android-ისთვის მომზადება · AC-36–43
+## 5. Preparation for physical Android devices · AC-36–43
 
-ფაილები — `app/build.gradle`, `lab/linux/package_runtime.py`, `app/src/main/java/dev/emocio/{DeviceCheck,DeviceReport,LocalRuntime,MainActivity,RuntimeFiles,DirectTerminal}.kt`, `app/src/test/java/dev/emocio/DeviceCheckTest.kt`, `tools/check-apk.py`.
+Files — `app/build.gradle`, `lab/linux/package_runtime.py`, `app/src/main/java/dev/emocio/{DeviceCheck,DeviceReport,LocalRuntime,MainActivity,RuntimeFiles,DirectTerminal}.kt`, `app/src/test/java/dev/emocio/DeviceCheckTest.kt`, `tools/check-apk.py`.
 
-- [ ] **36. ARM64.** ფიზიკური ტესტისთვის ცალკე build და აპის ID. ARM64, ABI, ოპერაციული სისტემა და საჭირო ფაილები მოწმდება გაშვებამდე. სატესტო გასაღებები და AVD-ის ქსელური მისამართები გამორიცხულია.
-- [ ] **37. Android ვერსიები.** SDK-ის საზღვრები, foreground service და notification პირობები. ტესტის შედეგები გავმიჯნოთ ვარაუდისგან. უცნობ მოწყობილობაზე დიაგნოსტიკა ხელმისაწვდომია.
-- [ ] **38. 4 KB და 16 KB.** ორივე NDK ბინარის ხელახალი აგება. APK-ში ყველა ELF-ის LOAD სეგმენტის გასწორების შემოწმება. 16 KB გარემოში რეალური გაშვება დამოუკიდებელი შემოწმებაა.
-- [ ] **39. რესურსები.** თავისუფალი RAM-ისა და CPU-ის მიხედვით ლიმიტები. მეხსიერების დეფიციტზე გასაგები უარი. guest-ში ვამოწმებთ არჩეულ ზომას.
-- [ ] **40. თავისუფალი სივრცე.** პირველ ინსტალაციაზე საჭირო მოცულობა და განახლების დამატებითი ხარჯი ცალ-ცალკე. დაცულია უკვე არსებული სამუშაო დისკი.
-- [ ] **41. Benchmark.** რეალური გაშვების დრო, PTY, Git მოქმედება, საცდელი გამოთვლა. ვაჩვენოთ გარემოს ტიპი და გაზომვის დრო. ემულატორის შედეგი ტელეფონის რეიტინგში არ ხვდება.
-- [ ] **42. ბატარეა და სითბო.** დამუხტვის მდგომარეობა, ბატარეის ტემპერატურა, Android-ის თერმული სტატუსი. დაკარგული სენსორი უცნობად აღინიშნება. ხანგრძლივი სტაბილურობა ამ მოკლე ცდით არ დასტურდება.
-- [ ] **43. APK.** იზოლირებული სადიაგნოსტიკო APK, ჰეში, ინსტალაციის ინსტრუქცია და პირველი გაშვების სია. მხოლოდ ტელეფონის მიღების შემდეგ — მომხმარებლის მიერ შერჩეულ მოწყობილობაზე ინსტალაცია, Linux-ის ჩატვირთვა, screen-off და გაჩერება.
+- [ ] **36. ARM64.** Use a separate build and application ID for physical testing. Check ARM64 support, ABI, OS and required files before startup. Exclude test keys and AVD network addresses.
+- [ ] **37. Android versions.** Check SDK bounds, foreground service requirements and notification permissions. Separate test results from assumptions. Keep diagnostics available on unfamiliar devices.
+- [ ] **38. 4 KB and 16 KB pages.** Rebuild both NDK binaries. Check LOAD segment alignment for every ELF file in the APK. Test actual startup in a 16 KB environment separately.
+- [ ] **39. Resources.** Set limits based on available RAM and CPU. Explain why startup stops when memory is low. Check the selected allocation inside the guest.
+- [ ] **40. Free space.** Estimate first-install space and additional upgrade space separately. Protect the existing workspace disk.
+- [ ] **41. Benchmark.** Measure actual startup, PTY, a Git operation and a sample calculation. Display the environment type and measurement time. Exclude emulator results from phone rankings.
+- [ ] **42. Battery and heat.** Show charging state, battery temperature and Android thermal status. Mark unavailable sensors as unknown. A short test cannot establish long-term stability.
+- [ ] **43. APK.** Prepare an isolated diagnostic APK, its hash, installation instructions and a first-launch checklist. Once a physical phone is available, install on the user-selected device, boot Linux, turn the screen off and test Stop.
 
-**მიღება** — ემულატორის ნაკრები გადის სრულად. ხვალ ფიზიკურ მოწყობილობაზე ვიწყებთ მხოლოდ დიაგნოსტიკით, შემდეგ სინთეზური პროექტით. მანამდე მოწყობილობას თავსებადად არ ვაცხადებთ.
+**Acceptance** — The full emulator suite passes. Start physical device testing with diagnostics, then use a synthetic project. Withhold compatibility claims until the device has been tested.
 
-## დამატებითი იდეები და მათი მიღების პირობები
+## Additional ideas and acceptance criteria
 
-1. **Project Handoff** — AC-23/27/35-ის შემდეგ Mac-ზე ხელახლა იხსნება branch, ფაილები და დავალების შეჯამება. ცოცხალი პროცესის გადატანა ცალკე პრობლემაა.
-2. **IDE კავშირი** — ავტორიზებულ კლიენტში იხსნება მხოლოდ შერჩეული პროექტი. კავშირის დახურვით წვდომა წყდება.
-3. **Live Preview** — ცალკე origin-ზე, ერთი პროექტისთვის და შეზღუდული დროით. პირადი ქსელის სხვა სერვისები მიუწვდომელია.
-4. **Agent Inbox** — ერთი მოქმედების დადასტურება მხოლოდ ერთხელ მუშაობს. უარი და ვადის გასვლა არაფერს უშვებს.
-5. **განრიგი** — დროის სარტყელი, ლიმიტი, გაშვების ისტორია და გაუქმება. პირველი ცდა ადგილობრივი, მოდელის გარეშე.
-6. **პარალელური აგენტები** — სხვადასხვა worktree, RAM-ის ზღვარი, კონფლიქტის გამოჩენა. ერთი აგენტის Stop მეორეს არ ეხება.
-7. **რამდენიმე ტელეფონი** — ორი საცდელი ჰოსტი, ერთი დავალების ერთი მფლობელი, გათიშული ჰოსტის გამოტოვება.
-8. **აღდგენის წერტილები** — საცდელი შეცდომიდან საწყისი ბაიტების დაბრუნება შუალედური ცვლილების დაკარგვის გარეშე.
-9. **Can my phone run AI agents?** — AC-41/42-ზე დაყრდნობით მოწყობილობის ანგარიში. საჯარო მონაცემების გაზიარება მხოლოდ ცალსახა თანხმობით.
+1. **Project handoff** — After AC-23/27/35, reopen the branch, files and task summary on the Mac. Moving a running process is a separate problem.
+2. **IDE connection** — Open only the selected project in an authorized client. Closing the connection ends access.
+3. **Live preview** — Use a separate origin for one project and a limited time. Keep other services on the private network inaccessible.
+4. **Agent inbox** — Each approval works once. Rejected or expired requests run nothing.
+5. **Scheduling** — Support time zones, limits, run history and cancellation. Run the first test locally without a model.
+6. **Parallel agents** — Use separate worktrees, limit RAM and surface conflicts. Stopping one agent leaves the other running.
+7. **Multiple phones** — Use two test hosts, assign one owner to each task and skip disconnected hosts.
+8. **Recovery points** — Restore the original bytes after a simulated failure while preserving intermediate changes.
+9. **Can my phone run AI agents?** — Use AC-41/42 to generate a device report. Share data publicly only with explicit consent.
 
-## გადამოწმების ბრძანებები
+## Verification commands
 
 ```sh
 ./gradlew --offline :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
@@ -105,17 +105,17 @@ python3 -B -m unittest discover -s lab/linux
 node --test tools/*.test.mjs tools/web/client.test.mjs tools/sealed/*.test.mjs app/src/test/js/terminal.test.js
 ```
 
-იზოლირებული ტესტები მხოლოდ მაშინ, როდესაც ერთადერთი სამიზნე დადასტურებული Emocio_API_36-ია და ძირითადი Linux გაჩერებულია.
+Run isolated tests only after confirming that Emocio_API_36 is the sole target and Linux in the main app has stopped.
 
 ```sh
 ./gradlew --offline -PisolatedChecks -PremoteLab :app:connectedDebugAndroidTest
 tools/check-sample.sh emulator-5580
 ```
 
-## საწყისი გაზომვა და წყაროები
+## Baseline measurements and sources
 
-ცვლილებებამდე API 36 ემულატორი ARM64, გვერდი 4096 ბაიტი, /data-ზე 2.0 GiB თავისუფალი. მთავარ აპში Linux გაჩერებულია. Codex 0.180.0-ის ლოკალური არქივის ჰეში ემთხვევა packages.lock-ს. მიმდინარე APK-ის 54 ARM64 ბიბლიოთეკიდან liblaunch.so და libandroidhost.so საჭიროებს გასწორებას. საწყისი build წარმატებულია. 120 JVM, 130 Linux, 6 ვერიფიკატორის და 100 JavaScript ტესტი გავიდა. Lint-ზე ერთი AppBundleLocaleChanges გაფრთხილებაა.
+Before the changes, the API 36 ARM64 emulator used 4096-byte pages and had 2.0 GiB free on `/data`. Linux in the main app was stopped. The local Codex 0.180.0 archive matched the hash in `packages.lock`. Of the 54 ARM64 libraries in the APK, `liblaunch.so` and `libandroidhost.so` required alignment fixes. The baseline build succeeded. Tests passed across all four suites with 120 JVM, 130 Linux, 6 verifier and 100 JavaScript tests. Lint reported one `AppBundleLocaleChanges` warning.
 
 - [Codex Remote Control](https://learn.chatgpt.com/docs/cli/reference)
 - [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control)
-- [Android 16 KB მხარდაჭერა](https://developer.android.com/guide/practices/page-sizes)
+- [Android 16 KB page size support](https://developer.android.com/guide/practices/page-sizes)

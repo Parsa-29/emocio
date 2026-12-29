@@ -7,7 +7,7 @@ This is a single-device emulator lab on macOS. The relay and the trusted browser
 ## Pair
 
 1. With the matching lab APK and both processes running, start the Linux terminal on the emulator. Open [the isolated Chrome launcher](../tools/sealed-browser.command) on the Mac.
-2. Tap **Encrypted relay** or **დაშიფრული კავშირი**. Android shows a public device address and a private QR image for up to two minutes. Scan it using an offline reader you trust. A reader on another device must transfer the scanned link privately to the Mac. Its own loopback address cannot reach the lab.
+2. Tap **Encrypted relay**. Android shows a public device address and a private QR image for up to two minutes. Scan it using an offline reader you trust. A reader on another device must transfer the scanned link privately to the Mac. Its own loopback address cannot reach the lab.
 3. Open the scanned link in that Chrome window, or paste it into the masked field at `https://127.0.0.1:19444/`. The link contains a secret. Do not upload it, save it to a file, share it, or use an online QR decoder. Keep clipboard synchronization and browser extensions in mind.
 4. Wait for **Connected** and check the prompt before typing. Run `tty` or `claude --version`. Turning off the emulator screen leaves the Linux foreground service running.
 5. Bookmark the address **without** the fragment. It stays the same through VM shutdowns, process restarts and preserving APK updates. The device ID is stored in app-private no-backup storage. Clearing app data or uninstalling removes the ID. The public address alone grants no access.
@@ -18,7 +18,7 @@ This is a single-device emulator lab on macOS. The relay and the trusted browser
 This is opt-in for up to five private browser profiles in the local emulator lab. Trust alone grants no automatic startup.
 
 1. With both local services running, use `tools/sealed-browser.command --trusted-profile` on the Mac. Follow the QR steps above and bookmark the address after the fragment disappears.
-2. Choose **Trust device** on the connected page. On Android open **Trusted devices** (სანდო მოწყობილობები) and refresh if needed. Compare all 12 hexadecimal characters, then approve within two minutes. Anyone with the profile can operate the shell and use its signed-in accounts when remote access is enabled. Cancel if the codes differ.
+2. Choose **Trust device** on the connected page. On Android open **Trusted devices** and refresh if needed. Compare all 12 hexadecimal characters, then approve within two minutes. Anyone with the profile can operate the shell and use its signed-in accounts when remote access is enabled. Cancel if the codes differ.
 3. Wait for the browser to confirm. If interrupted, check Android for the displayed code and revoke any unused entry before pairing again.
 4. After a Linux restart, start **Linux terminal**, enable **Encrypted relay**, and open the bookmark in the same profile. Select **Reconnect** within two minutes. A different profile needs its own QR and approval. Only one profile at a time can attach. Old Linux jobs and scrollback do not survive a VM restart.
 5. To revoke access even with Linux stopped or the browser offline, choose **Trusted devices → Revoke** for the matching code and confirm. Any current encrypted connection ends, including an offer or session with another profile. Re-enable the relay for remaining devices. A previously trusted profile may still display a local record but cannot use it to enter a new session.

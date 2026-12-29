@@ -2,8 +2,8 @@
 
 ## Android server
 
-1. Start **Linux terminal** in Emocio and finish any pending shell input. Tap **Enable Web Terminal** (ჩართე ვებტერმინალი). This reserves keyboard control for the web browser. The guest and the server remain in the foreground service while the app is in the background.
-2. Tap **Open in browser** (გახსენი ბრაუზერში), or visit `http://127.0.0.1:18787/` in a browser on this Android device. Enter the ten digits shown in Emocio. Do not share that code. It is valid for two minutes, five guesses and one pairing. Check for any unfinished command before typing. Old native scrollback stays private.
+1. Start **Linux terminal** in Emocio and finish any pending shell input. Tap **Enable Web Terminal**. This reserves keyboard control for the web browser. The guest and the server remain in the foreground service while the app is in the background.
+2. Tap **Open in browser**, or visit `http://127.0.0.1:18787/` in a browser on this Android device. Enter the ten digits shown in Emocio. Do not share that code. It is valid for two minutes, five guesses and one pairing. Check for any unfinished command before typing. Old native scrollback stays private.
 3. Use `tty`, `stty size` or `claude`. Login and billing are separate from browser pairing. Stopping Linux clears the temporary Claude login. Avoid keeping secrets in terminal history.
 4. If a connection drops, return to the **same tab** within two minutes and use **Reconnect** or reload. Output replay is limited to 128 KiB. Lost keystrokes are never retried. To switch browsers, disable and re-enable Web Terminal for a fresh code.
 5. **Stop web access** in the browser or **Disable Web Terminal** in Emocio closes the server and invalidates the browser session. Linux keeps running. The native terminal is available again.
@@ -28,11 +28,11 @@ This debug feature shares the same interactive Linux PTY with one browser on the
 
 ### Connect
 
-1. In Emocio, start **Linux terminal**. If already using the native terminal, finish or cancel any pending input before leaving it. Return to the main screen and tap **Connect Mac via ADB** (Mac-თან დაკავშირება ADB-ით). That reserves keyboard input for web until disabled. Switching to Home and turning off the emulator display are fine.
+1. In Emocio, start **Linux terminal**. If already using the native terminal, finish or cancel any pending input before leaving it. Return to the main screen and tap **Connect Mac via ADB**. That reserves keyboard input for web until disabled. Switching to Home and turning off the emulator display are fine.
 2. On this Mac double-click **tools/web-terminal.command** in Finder. Alternatively run `node tools/web-terminal.mjs` in the repository. Keep the local process running. With `--no-open` open the private HTML launcher printed by the process in your browser. Never share that file. A plain HTTP URL alone does not grant access.
 3. When **Connected** appears, the shell may already be running something. Earlier output is deliberately hidden. On a fresh shell, try `tty`, `stty size`, `claude --version` and `claude`. Use the official Claude login flow. Everyone controlling this terminal can read output and act with your guest permissions. Treat the paired computer and browser profile as trusted.
 4. Reload the tab to reconnect. The relay replays up to 128 KiB of output from this connection, including any login prompts. It never retries keystrokes. Check the last command before sending more input. For full-screen programs a resize can help redraw.
-5. **Stop relay** or Ctrl+C in the Mac launcher closes browser access. Closing the last tab starts a two-minute timeout. Neither stops a running guest task. Tap **Disable Web Terminal** (გამორთე ვებტერმინალი) on Android to revoke the socket and restore the native terminal. Stopping Linux also revokes it and clears the temporary Claude login.
+5. **Stop relay** or Ctrl+C in the Mac launcher closes browser access. Closing the last tab starts a two-minute timeout. Neither stops a running guest task. Tap **Disable Web Terminal** on Android to revoke the socket and restore the native terminal. Stopping Linux also revokes it and clears the temporary Claude login.
 
 ### Relay transport and checks
 

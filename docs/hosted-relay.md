@@ -6,7 +6,7 @@ The hosted debug build pairs one enrolled Android emulator with one browser tab.
 
 ## Start a session
 
-1. Start the Linux terminal on Emocio_API_36. Tap **Encrypted relay** (დაშიფრული კავშირი). Keep the VM running. Only start sharing when you are ready to pair.
+1. Start the Linux terminal on Emocio_API_36. Tap **Encrypted relay**. Keep the VM running. Only start sharing when you are ready to pair.
 2. Within two minutes, open the QR link in a trusted browser. Use a trusted offline scanner. If you already have the [terminal site](https://emocio.example.invalid/) open, paste the complete link into its masked field. Check the exact HTTPS origin before pasting. Never use online QR decoding, shared clipboards, screenshots or cloud link previews. Whoever claims the link first can control the guest shell.
 3. Wait for **Connected**, verify the prompt and run `claude --version` or `claude`. Claude needs a valid account for model tasks. You can switch off the Android display. The emulator host must stay awake and connected.
 4. Bookmark only the public address without the fragment. It identifies an installation and grants no access on its own. The same tab can reconnect within 15 minutes of disconnection. A missing tab can hold a lease for 90 seconds. A session lasts at most eight hours. Inspect the prompt before repeating interrupted input.
