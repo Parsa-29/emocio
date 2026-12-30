@@ -7,7 +7,20 @@ const minute = 60_000;
 const pulseTimeout = 50_000;
 const token = () => randomBytes(32).toString('base64url');
 const maxAutoOffer = 32 * (1 + 5); // Nonce and up to five trusted proofs.
-const maxLabOffer = 32 + maxAutoOffer; // Manual pairing also includes a QR proof.
+const maxManualOffer = 32 + maxAutoOffer; // Manual pairing also includes a QR proof.
+const productionOrigin='https://app.emocio.dev';
+
+// A revoked device has no channel. Return the same preflight as a live route
+// so the trusted app can see the refusal and stop trying to reconnect.
+export function browserCors(req,res,origin=productionOrigin) {
+  if (req.headers.origin!==origin) return false;
+  res.setHeader('Access-Control-Allow-Origin',origin);
+  if (req.method==='OPTIONS') {
+    res.setHeader('Access-Control-Allow-Methods','POST');
+    res.setHeader('Access-Control-Allow-Headers','Authorization, X-Client-Id, Content-Type, Cache-Control');
+  }
+  return true;
+}
 
 function frame(kind, payload) {
   const data=Buffer.allocUnsafe(5+payload.length);
@@ -60,14 +73,17 @@ export function registration(deviceId,publicKey,now,relayHost) {
     issued.set(value,now()+minute);
     return value;
   }
-  function authorize(headers,proof) {
+  function authorize(headers,proof,operation) {
     const value=headers['x-device-challenge'];
     const signature=headers['x-device-signature'];
     const until=issued.get(value);
     if (!issued.delete(value) || until<=now() || !signature || signature.length>96) return false;
     const bytes=Buffer.from(signature,'base64url');
     if (bytes.toString('base64url')!==signature) return false;
-    const message=['Emocio/open/v1',relayHost,deviceId,value,proof.toString('base64url')].join('\n');
+    const fields=operation ?
+      ['Emocio/open/v2',relayHost,deviceId,value,operation,createHash('sha256').update(proof).digest('base64url')] :
+      ['Emocio/open/v1',relayHost,deviceId,value,proof.toString('base64url')];
+    const message=fields.join('\n');
     if (!verify('sha256',Buffer.from(message),key,bytes)) return false;
     issued.clear();
     return true;
@@ -89,9 +105,11 @@ export function createSealedRelay({cert,key,hosted=false,deviceId,publicKey,now=
 }
 
 // Each channel owns its challenge pool, timers, browser lease and Android stream.
-export function createChannel({hosted=true,deviceId,publicKey,now=()=>performance.now(),production=false}) {
+export function createChannel({hosted=true,deviceId,publicKey,now=()=>performance.now(),production=false,managed=false}) {
+  if (production && !hosted) throw Error('Production channels require device registration');
+  if (managed && !production) throw Error('Managed openings require a production channel');
   const relayHost=production?'relay.emocio.dev':exampleHost;
-  const origin=production?'https://app.emocio.dev':
+  const origin=production?productionOrigin:
     hosted?'https://emocio.example.invalid':'https://127.0.0.1:19444';
   const auth=hosted ? registration(deviceId,publicKey,now,relayHost) : null;
   let current;
@@ -105,22 +123,22 @@ export function createChannel({hosted=true,deviceId,publicKey,now=()=>performanc
     if (!s || s!==current) return;
     current=undefined;
     // An auto client retries lost connections, but an explicit stop ends both peers.
-    const stop=reason==='stop';
+    const stop=reason==='stop' || reason==='revoked';
     const retry=s.auto ? !stop : reason==='expired';
     const finalFrame=frame(6,Buffer.of(retry?1:0));
     if (s.stopping) {
-      s.stopping(stop ? 204 : 504);
+      s.stopping(reason==='stop' ? 204 : 504);
       s.android.end();
     } else s.android.end(finalFrame);
     s.browser?.end(s.auto && stop ? finalFrame : undefined);
     s.offer=s.device=s.token=s.client=undefined;
   }
   let closed=false;
-  function close() {
+  function close(reason) {
     closed=true;
     clearInterval(timer);
     clearInterval(heartbeat);
-    end(current);
+    end(current,reason);
   }
   function check() {
     const s=current;
@@ -177,21 +195,21 @@ export function createChannel({hosted=true,deviceId,publicKey,now=()=>performanc
     const parts=/^\/d\/([A-Za-z0-9_-]{22})\/(challenge|open|auto|pulse|output|close|nonce|claim|stream|send|alive|detach|stop)$/.exec(req.url);
     if (!parts || !decode(parts[1],16)) return reply(404);
     const [,id,op]=parts;
-    if (hosted ? ['nonce','auto','pulse'].includes(op) : op==='challenge') return reply(404);
+    if (!hosted && op==='challenge') return reply(404);
+    if (hosted && !managed && ['nonce','auto','pulse'].includes(op)) return reply(404);
     if (['challenge','open','auto','pulse','output','close'].includes(op)) {
       if ((!hosted && h.host!=='10.0.2.2:19443') || h.origin!==undefined) return reply(403);
     } else {
-      if ((!hosted && h.host!=='127.0.0.1:19443') || h.origin!==origin) return reply(403);
-      res.setHeader('Access-Control-Allow-Origin',origin);
-      if (req.method==='OPTIONS') {
-        res.setHeader('Access-Control-Allow-Methods','POST');
-        res.setHeader('Access-Control-Allow-Headers','Authorization, X-Client-Id, Content-Type, Cache-Control');
-        return reply(204);
-      }
+      if ((!hosted && h.host!=='127.0.0.1:19443') || !browserCors(req,res,origin)) return reply(403);
+      if (req.method==='OPTIONS') return reply(204);
     }
     if (hosted && id!==deviceId) return reply(403);
     if (req.method!=='POST') return reply(405);
-    const limit=op==='output'?16429:op==='send'?16413:op==='open'?(hosted?32:maxLabOffer):
+    // Only a managed v2 signature can authorize a trusted or automatic hosted offer.
+    const protocol=h['x-device-protocol'];
+    const v2=managed && protocol==='2';
+    if (hosted && !v2 && (op==='auto' || (op==='open' && protocol!==undefined))) return reply(403);
+    const limit=op==='output'?16429:op==='send'?16413:op==='open'?(hosted && !v2?32:maxManualOffer):
       op==='auto'?maxAutoOffer:0;
     if ((!hosted && h['transfer-encoding']) || Number(h['content-length'])>limit) return reply(413);
     const before=current;
@@ -221,7 +239,7 @@ export function createChannel({hosted=true,deviceId,publicKey,now=()=>performanc
       const auto=op==='auto';
       const offer=parseOffer(data,auto);
       if (!offer) return reply(400);
-      if (hosted && !auth.authorize(h,data)) return reply(403);
+      if (hosted && !auth.authorize(h,data,v2?op:undefined)) return reply(403);
       const start=now(), absolute=start+480*minute;
       const next=current={id,offer,auto,android:res,device:token(),absolute,
         deadline:auto?absolute:start+2*minute,pulseDeadline:auto?start+pulseTimeout:Infinity};

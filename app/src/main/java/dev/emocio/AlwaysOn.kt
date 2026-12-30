@@ -10,23 +10,34 @@ import android.os.Handler
 import android.os.Looper
 import java.io.Closeable
 
-/** Credential-encrypted app storage. Only the local emulator build may opt in. */
+/** Separate lab and enrolled-device opt-ins in credential-encrypted app storage. */
 internal object AlwaysOn {
-    private const val FLAG = "auto_terminal_v1"
+    private val flag = if (BuildConfig.DEVICE_ENROLLMENT) "managed_auto_terminal_v1" else "auto_terminal_v1"
+    fun supported(context: Context) = context.resources.getBoolean(R.bool.server_boot)
     private fun prefs(context: Context) = context.getSharedPreferences("runtime", Context.MODE_PRIVATE)
 
-    fun enabled(context: Context) = context.resources.getBoolean(R.bool.sealed_lab) &&
-        prefs(context).getBoolean(FLAG, false)
+    fun enabled(context: Context) = supported(context) &&
+        prefs(context).getBoolean(flag, false)
+
+    // Input worker only. Browser Stop must not report success before the disk write.
+    @android.annotation.SuppressLint("ApplySharedPref")
+    fun stopWriter(context: Context): () -> Boolean {
+        check(supported(context))
+        val preferences = prefs(context.applicationContext)
+        return { preferences.edit().putBoolean(flag, false).commit() }
+    }
 
     fun set(context: Context, enabled: Boolean) {
-        check(context.resources.getBoolean(R.bool.sealed_lab))
-        prefs(context).edit().putBoolean(FLAG, enabled).apply()
+        check(supported(context))
+        prefs(context).edit().putBoolean(flag, enabled).apply()
     }
 }
 
 class RuntimeBoot : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED || !AlwaysOn.enabled(context) ||
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED ||
+            !context.getSystemService(android.os.UserManager::class.java).isUserUnlocked ||
+            !AlwaysOn.enabled(context) ||
             !LocalRuntime.available(context)) return
         val pending = goAsync()
         LocalRuntime.resumeAfterBoot(context.applicationContext) { pending.finish() }

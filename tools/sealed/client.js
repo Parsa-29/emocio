@@ -39,6 +39,7 @@
   const trust = byId('trust');
   const pairAgain = byId('pair-again');
   const lab = ui === 'https://127.0.0.1:19444';
+  const managedSite = lab || ui === 'https://app.emocio.dev';
   const stop = byId('stop');
   const upload = byId('upload');
   const picker = byId('upload-folder');
@@ -97,8 +98,10 @@
   function approved(id, record) {
     if (record?.approved !== true || record.key?.extractable !== false ||
         record.key.algorithm?.name !== 'HMAC' || record.key.algorithm.hash?.name !== 'SHA-256') return;
+    const managed = record.managed === true;
+    if (managed ? !managedSite || record.origin !== ui : !lab) return;
     decode(record.digest, 32);
-    return { id, digest: record.digest };
+    return { id, digest: record.digest, managed };
   }
 
   function discardRequest({ id, digest }) {
@@ -139,7 +142,7 @@
       const stored = await withRecord(name, (store, record) => {
         if (active !== session) return false;
         // A fresh QR can renew a revoked pairing. Keep the previous key until approval.
-        const candidate = { key, digest, approved: false };
+        const candidate = { key, digest, approved: false, managed: session.managed, origin: ui };
         store.put(record?.approved ? { ...record, candidate } : candidate, name);
         return true;
       });
@@ -168,7 +171,7 @@
     });
     if (session !== active) return;
     if (!stored) throw new ProtocolError();
-    trusted = { id: request.id, digest };
+    trusted = { id: request.id, digest, managed: session.managed };
     pending = null;
     await saveTrustedSession(session);
   }
@@ -252,7 +255,7 @@
       access = tab.token ? tab : globalThis.indexedDB && await restoreSaved(tab.id).catch(() => null);
       // A QR tab or a manually remembered session is independent of any old
       // trust record, including one that Android has since revoked.
-      if (lab && globalThis.indexedDB && (!access || access.trustedDigest))
+      if (managedSite && globalThis.indexedDB && (!access || access.trustedDigest))
         trusted = await withRecord(trustKey(tab.id), (_, record) => approved(tab.id, record)).catch(() => null);
       if (access?.trustedDigest && trusted?.digest !== access.trustedDigest) forget();
       bookmark = access?.saved && tab.marker !== access.saved;
@@ -293,7 +296,7 @@
     screen.inert = keys.disabled = !live;
     reconnect.disabled = !(access?.token || access?.saved || trusted) || !!active || !!recovery || label === 'Stopping' || saving;
     pairAgain.hidden = !trusted || !!active || !!recovery || label === 'Stopping';
-    trust.hidden = !lab || (!trusted && !active?.qr);
+    trust.hidden = !trusted && !(active?.qr && (lab || active.managed));
     trust.disabled = trust.hidden || saving || !!pending || label === 'Stopping' ||
       (trusted ? !!active && !live && !recovery : !live || !!active.requested);
     trust.dataset.state = pending ? 'pending' : trusted ? 'trusted' : 'new';
@@ -301,11 +304,20 @@
     trust.title = trusted ? 'Forget this profile locally. Revoke access on Android to remove the device.' :
       'Allow this private profile to reconnect after Linux restarts. Approve on Android.';
     stop.disabled = !live;
-    dashboard.hidden = !lab || !live;
-    if (!live) resetDashboard();
-    if (!live) { clearUpload(); clearSnapshot(); }
-    upload.hidden = !lab;
-    upload.disabled = !lab || !live || !!handoff;
+    const managed = live && active.managed;
+    const labTools = lab && live && !managed;
+    dashboard.hidden = !labTools && !managed;
+    dashboard.onclick = dashboard.hidden ? undefined : openDashboard;
+    byId('lab-tools').hidden = !labTools;
+    byId('server-status').hidden = !managed;
+    if (!dashboard.hidden) {
+      byId('dashboard-mode').textContent = labTools ? 'Emocio / Local lab' : 'Emocio / Server status';
+      byId('session-kind').textContent = 'Encrypted session · ' +
+        (trusted ? 'Trusted device' : 'Paired browser') + (active.alwaysOn ? ' · Always-on' : '');
+    }
+    if (!live) { resetDashboard(); clearUpload(); clearSnapshot(); }
+    upload.hidden = !labTools;
+    upload.disabled = !labTools || !!handoff;
     const saved = !!access?.saved;
     remember.hidden = !!(trusted || pending);
     remember.disabled = remember.hidden || saving || (!live && (!saved || reconnect.disabled));
@@ -570,13 +582,13 @@
         used = 0;
         if (part === header) {
           const size = new DataView(header.buffer).getUint32(1);
-          if (header[0] === 5 || (lab && header[0] === 6)) {
+          if (header[0] === 5 || (managedSite && header[0] === 6)) {
             if (size !== 1) throw new ProtocolError();
           } else if (header[0] !== 8 || size < 29 || size > maxPacket) throw new ProtocolError();
           part = new Uint8Array(size);
         } else {
           // Proxy keepalives are outside the encrypted stream and never reach the terminal.
-          if (header[0] === 5 || (lab && header[0] === 6)) {
+          if (header[0] === 5 || (managedSite && header[0] === 6)) {
             if (part[0] !== 0) throw new ProtocolError();
             // This untrusted relay hint can only stop recovery.
             if (header[0] === 6) yield null;
@@ -674,8 +686,55 @@
     if (previewFrame.srcdoc) previewFrame.removeAttribute('srcdoc');
     byId('preview-source').textContent = '';
   }
+  function openDashboard() {
+    if (!active || keys.disabled || dashboard.hidden) return;
+    overview.showModal();
+  }
+  byId('overview-close').onclick = () => overview.close();
+
+  const reportLifetime = 90000;
+  const reportMetrics = ['uptime', 'cpu', 'agents', 'memory', 'disk', 'battery', 'temperature', 'thermal'];
+  let reportTimer;
+  function clearReport(state) {
+    clearTimeout(reportTimer);
+    dashboard.dataset.report = byId('report-time').dataset.report = state;
+    for (const name of reportMetrics) byId('server-' + name).textContent = '—';
+    byId('report-time').textContent = state === 'waiting' ? 'Waiting for Android to report…' :
+      'Stale or unavailable report. Check the connection and both device clocks.';
+  }
+
+  // Status uses a dedicated encrypted frame. Never parse a PTY report on a managed session.
+  function serverReport(bytes) {
+    let row;
+    try {
+      if (bytes.length <= 512) row = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    } catch { /* A malformed report cannot affect terminal access. */ }
+    if (!Number.isSafeInteger(row?.time)) return clearReport('stale');
+    const age = Date.now() - row.time;
+    if (age < -5000 || age >= reportLifetime) return clearReport('stale');
+    clearTimeout(reportTimer);
+    dashboard.dataset.report = byId('report-time').dataset.report = 'fresh';
+    byId('report-time').textContent = 'Android report · ' + new Date(row.time).toLocaleTimeString();
+    // Expire from sampling time, including on repeated or delayed delivery.
+    reportTimer = setTimeout(() => clearReport('stale'), reportLifetime - Math.max(0, age));
+    function metric(name, value, max, format, min = 0) {
+      byId('server-' + name).textContent =
+        Number.isSafeInteger(value) && value >= min && value <= max ? format(value) : '—';
+    }
+    metric('uptime', row.uptimeSec, 2147483647, n => Math.floor(n / 3600) + 'h ' + Math.floor(n / 60) % 60 + 'm');
+    metric('cpu', row.cpu, 100, n => n + '%');
+    metric('agents', row.agents, 3, n => ['None detected', 'Claude', 'Codex', 'Claude · Codex'][n]);
+    metric('memory', row.availableMiB, 2147483647, n => n + ' MiB');
+    metric('disk', row.diskMiB, 2147483647, n => n + ' MiB');
+    metric('battery', row.level, 100, n => n + '%' + (row.charging === true ? ' · Charging' : ''));
+    metric('temperature', row.temperature, 1500, n => (n / 10).toFixed(1) + ' °C', -1000);
+    metric('thermal', row.thermal, 6, n => ['Normal', 'Light', 'Moderate', 'Severe', 'Critical', 'Emergency', 'Shutdown'][n]);
+  }
+
   function resetDashboard() {
     if (overview.open) overview.close();
+    clearReport('waiting');
+    byId('session-kind').textContent = '';
     closePreview();
     for (const name of ['project', 'uptime', 'memory', 'disk']) byId('metric-' + name).textContent = '—';
     byId('last-sample').textContent = 'Check that the shell is idle before requesting a report.';
@@ -727,13 +786,6 @@
   }
 
   if (lab) {
-    dashboard.onclick = () => {
-      if (!active || keys.disabled) return;
-      byId('session-kind').textContent = 'Encrypted session · ' +
-        (trusted ? 'Trusted device' : 'Paired browser') + (active.alwaysOn ? ' · Always-on' : '');
-      overview.showModal();
-    };
-    byId('overview-close').onclick = () => overview.close();
     for (const [id, action] of Object.entries({
       'refresh-guest': 'overview', 'guest-list': 'list', 'guest-diff': 'diff',
       'guest-tools': 'tools', 'guest-agents': 'health',
@@ -741,7 +793,7 @@
       byId(id).onclick = () => {
         const session = active;
         const command = 'emocio ' + action;
-        if (!session || keys.disabled || !overview.open ||
+        if (!session || session.managed || keys.disabled || !overview.open ||
             !confirm('Only run at an empty Linux shell prompt. Run ' + command + ' now?')) return;
         if (active !== session || keys.disabled) return;
         input(encoder.encode(command + '\r'));
@@ -749,7 +801,7 @@
       };
     }
     term.parser.registerOscHandler(7719, value => {
-      if (!active || keys.disabled || value.length > 512) return true;
+      if (!active || active.managed || keys.disabled || value.length > 512) return true;
       try {
         const { project, freeMiB, diskMiB, uptime } = JSON.parse(value);
         if (typeof project !== 'string' || !/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,63}$/.test(project) ||
@@ -758,7 +810,7 @@
         byId('metric-memory').textContent = freeMiB + ' MiB';
         byId('metric-disk').textContent = diskMiB + ' MiB';
         byId('metric-uptime').textContent = Math.floor(uptime / 3600) + 'h ' + Math.floor(uptime / 60) % 60 + 'm';
-        byId('last-sample').textContent = 'Guest report from terminal output · Received ' + new Date().toLocaleTimeString();
+        byId('last-sample').textContent = 'Unverified terminal report · Received ' + new Date().toLocaleTimeString();
       } catch { /* Ignore unrelated terminal sequences. */ }
       return true;
     });
@@ -780,7 +832,7 @@
   }
 
   async function receiveSnapshot(value, session) {
-    if (!session || keys.disabled) return;
+    if (!session || session.managed || keys.disabled) return;
     clearSnapshot(true);
     try {
       if (value.length > 393216 + 65 || !/^[a-f0-9]{64};/.test(value)) return;
@@ -845,7 +897,7 @@
     picker.value = '';
     if (review.open) review.close();
     byId('upload-files').textContent = byId('upload-summary').textContent = '';
-    upload.disabled = !lab || !active || keys.disabled;
+    upload.disabled = !lab || !active || active.managed || keys.disabled;
   }
 
   if (lab) {
@@ -872,7 +924,7 @@
       clearSnapshot();
     };
     upload.onclick = () => {
-      if (!active || upload.disabled) return;
+      if (!active || active.managed || upload.disabled) return;
       picking = active;
       picker.click();
     };
@@ -969,11 +1021,12 @@
       refreshSaved();
       writeTab();
     }
-    const hint = lab && session.qr ?
+    const hint = (lab || session.managed) && session.qr ?
       'Remember browser for 15 minutes, or choose Trust device to reconnect after Linux restarts.' :
       'End-to-end encrypted. Check the prompt before pressing Enter.';
     show('Connected', session.alwaysOn ?
       'Always-on · This tab retries for 15 minutes. Check the last command before typing.' : session.trustHint || hint);
+    if (session.managed) reportTimer = setTimeout(() => clearReport('stale'), reportLifetime);
     const timer = setInterval(() => {
       if (active === session) post(session, '/alive').then(() => {
         if (active === session) refreshSaved();
@@ -996,6 +1049,18 @@
   addEventListener('pageshow', event => {
     if (event.persisted && access?.token) connect();
   });
+
+  // Only an authenticated Android ready packet can advertise managed access.
+  // Legacy lab auto is 1. Managed offers set both trust (2) and status (4).
+  function acceptReady(session, plain) {
+    const flags = plain[1];
+    session.managed = managedSite && (flags === 6 || flags === 7);
+    session.alwaysOn = flags === 1 || flags === 7;
+    if (plain.length > 2 || (plain.length === 2 && !session.managed && !(lab && flags === 1)))
+      throw new ProtocolError();
+    if (session.alwaysOn && (!trusted || session.qr)) throw new ProtocolError();
+    if (trusted && trusted.managed !== session.managed) throw new ProtocolError();
+  }
 
   async function connect() {
     if (active || (!access && !trusted)) return;
@@ -1067,14 +1132,15 @@
         const plain = await session.box.open(packet);
         if (active !== session) return;
         if (!live && plain[0] === 0) {
-          session.alwaysOn = lab && !!trusted && !session.qr && plain.length === 2 && plain[1] === 1;
-          if (plain.length !== 1 && !session.alwaysOn) throw new ProtocolError();
+          acceptReady(session, plain);
           clearRecovery();
           clearTimeout(deadline);
           live = true;
           if (session.trustClaim) await saveTrustedSession(session);
           if (active !== session) return;
           ready(session);
+        } else if (live && session.managed && plain[0] === 7) {
+          serverReport(plain.subarray(1));
         } else if (live && plain[0] === 5 && plain.length === 33) {
           await acceptTrust(session, encode(plain.subarray(1)));
         } else if (plain[0] === (live ? 3 : 4) && plain.length > 1) {

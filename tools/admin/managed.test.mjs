@@ -20,7 +20,7 @@ async function fixture(t,selfService=false){
  let svc,cookie='',now=Date.now();
  async function start(){
    svc?.close();
-   svc=managedRelay({...config,now:()=>now});
+   svc=managedRelay({...config,now:()=>now,channelClock:()=>now});
    await new Promise(ok=>svc.server.listen(0,'127.0.0.1',ok));
  }
  t.after(()=>{svc?.close();rmSync(directory,{recursive:true,force:true})});
@@ -28,7 +28,7 @@ async function fixture(t,selfService=false){
  function call(path,data,headers={},method='POST'){
    return new Promise((ok,fail)=>{
      const req=request({host:'127.0.0.1',port:svc.server.address().port,path,method,headers:{host,'x-forwarded-proto':'https',...headers}},res=>{
-       if(path.endsWith('/open') && res.statusCode===200)return ok(res);
+       if(/\/(open|auto|stream)$/.test(path) && res.statusCode===200)return ok(res);
        const chunks=[];
        res.on('data',b=>chunks.push(b));
        res.on('end',()=>ok({status:res.statusCode,headers:res.headers,text:Buffer.concat(chunks).toString()}));
@@ -53,6 +53,143 @@ async function fixture(t,selfService=false){
  const enroll=(code,d)=>call('/enroll',d.deviceId+'\n'+d.publicKey,{authorization:'Bearer '+code});
  return {config,api,ticket,access,login,start,call,enroll,pilot,lab,other,advance:ms=>now+=ms,lookup:id=>svc.lookupDevice(id)};
 }
+async function enrolled(t){
+ const f=await fixture(t,true);
+ await f.login();
+ const {lab:d,call,api}=f;
+ const invite=async options=>JSON.parse((await api('invite',{minutes:10,...options})).text).code;
+ assert.equal((await f.enroll(await invite(),d)).status,204);
+ const post=(op,...args)=>call('/d/'+d.deviceId+'/'+op,...args);
+ const revoke=async()=>assert.equal((await api('revoke',{deviceId:d.deviceId})).status,200);
+ async function signed(op,body,key=d.privateKey){
+   const challenge=await post('challenge');
+   assert.equal(challenge.status,200);
+   const digest=createHash('sha256').update(body).digest('base64url');
+   const msg=['Emocio/open/v2',host,d.deviceId,challenge.text,op,digest].join('\n');
+   return {'x-device-protocol':'2','x-device-challenge':challenge.text,
+     'x-device-signature':sign('sha256',Buffer.from(msg),key).toString('base64url')};
+ }
+ function offer(){
+   const nonce=randomBytes(32),ticket=randomBytes(32);
+   const body=Buffer.concat([nonce,createHash('sha256').update(ticket).digest()]);
+   const web={origin:'https://app.emocio.dev','x-client-id':token(16)};
+   const claim=()=>post('claim','',{...web,authorization:'Bearer '+ticket.toString('base64url')});
+   return {body,web,nonce:nonce.toString('base64url'),claim};
+ }
+ async function attach(o,previous){
+   const phone=await post('auto',o.body,await signed('auto',o.body));
+   assert.equal(phone.statusCode,200);
+   assert.equal((await post('pulse','',bearer(phone))).status,204);
+   assert.equal((await post('nonce','',{...o.web,origin:'https://127.0.0.1:19444'})).status,403);
+   assert.equal((await post('nonce','',o.web)).text,o.nonce);
+   assert.equal((await post('claim','',{...o.web,authorization:'Bearer '+token(32)})).status,403);
+   if(previous)assert.equal((await previous.claim()).status,403);
+   const claim=await o.claim();
+   assert.equal(claim.status,200);
+   o.web.authorization='Bearer '+claim.text;
+   const browser=await post('stream','',o.web);
+   assert.equal(browser.statusCode,200);
+   return {phone,browser};
+ }
+ return {...f,revoke,invite,post,signed,offer,attach};
+}
+const bearer=stream=>({authorization:'Bearer '+stream.headers['x-device-token']});
+const attached=o=>Buffer.concat([Buffer.of(4,0,0,0,17),Buffer.from(o.web['x-client-id'],'base64url'),Buffer.of(1)]);
+const stop=Buffer.of(6,0,0,0,1,0);
+async function drain(stream){
+ const chunks=[];
+ for await(const chunk of stream)chunks.push(chunk);
+ return Buffer.concat(chunks);
+}
+test('managed openings bind the enrolled key, mode and complete offer to a one-use challenge', {timeout:5000},async t=>{
+ const {post,signed,offer,other,advance}=await enrolled(t);
+ const {body,web,nonce}=offer();
+ const both=Buffer.concat([randomBytes(32),body]);
+ assert.equal((await post('auto',body)).status,403);
+ assert.equal((await post('auto',body,{'x-device-protocol':'2'})).status,403);
+ assert.equal((await post('auto',body.subarray(0,32),{'x-device-protocol':'2'})).status,400);
+ assert.equal((await post('open',both)).status,413);
+ const downgraded=await signed('open',both.subarray(0,32));
+ delete downgraded['x-device-protocol'];
+ assert.equal((await post('open',both.subarray(0,32),downgraded)).status,403);
+ assert.equal((await post('auto',body,await signed('auto',body,other.privateKey))).status,403);
+ assert.equal((await post('auto',both,await signed('open',both))).status,403);
+ assert.equal((await post('open',both,await signed('open',randomBytes(both.length)))).status,403);
+ assert.equal((await post('auto',body,{...await signed('auto',body),origin:web.origin})).status,403);
+ const expired=await signed('auto',body);
+ advance(60000);
+ assert.equal((await post('auto',body,expired)).status,403);
+ for(const payload of [randomBytes(32),both]){
+   const headers=await signed('open',payload);
+   const phone=await post('open',payload,headers);
+   assert.equal(phone.statusCode,200);
+   const response=await post('nonce','',web);
+   if(payload===both)assert.equal(response.text,nonce);
+   else assert.equal(response.status,410);
+   assert.equal((await post('close','',bearer(phone))).status,204);
+   await drain(phone);
+   assert.equal((await post('open',payload,headers)).status,403);
+ }
+});
+
+test('managed automatic link recovers from a silent phone without replaying input or accepting stale sessions',
+ {timeout:5000},async t=>{
+ const {post,offer,attach,advance,revoke,start}=await enrolled(t);
+ const first=offer(),next=offer();
+ const old=await attach(first);
+ const command=randomBytes(29);
+ assert.equal((await post('send',command,first.web)).status,204);
+ advance(50000);
+ assert.equal((await post('alive','',first.web)).status,410);
+ assert.equal((await drain(old.browser)).length,0);
+ assert.deepEqual(await drain(old.phone),Buffer.concat([attached(first),Buffer.of(8,0,0,0,29),command,Buffer.of(6,0,0,0,1,1)]));
+ const fresh=await attach(next,first);
+ assert.equal((await post('send',command,first.web)).status,403);
+ assert.equal((await post('pulse','',bearer(old.phone))).status,403);
+ await revoke();
+ assert.deepEqual(await drain(fresh.phone),Buffer.concat([attached(next),stop]));
+ assert.deepEqual(await drain(fresh.browser),stop);
+ await start();
+ assert.equal((await post('challenge')).status,403);
+ const cors=await post('nonce','',next.web,'OPTIONS');
+ assert.equal(cors.status,204);
+ assert.equal(cors.headers['access-control-allow-origin'],next.web.origin);
+ const refused=await post('stream','',next.web);
+ assert.equal(refused.status,403);
+ assert.equal(refused.headers['access-control-allow-origin'],next.web.origin);
+});
+
+test('managed transport loss permits a fresh signed connection, browser Stop waits for Android', {timeout:5000},async t=>{
+ const {post,offer,attach}=await enrolled(t);
+ const first=offer(),next=offer();
+ const old=await attach(first);
+ old.phone.destroy();
+ assert.equal((await drain(old.browser)).length,0);
+ const {phone,browser}=await attach(next,first);
+ const stopping=post('stop','',next.web);
+ const frames=[];
+ for await(const chunk of phone.iterator({destroyOnReturn:false})){
+   frames.push(chunk);
+   if(Buffer.concat(frames).length>=attached(next).length+stop.length)break;
+ }
+ assert.deepEqual(Buffer.concat(frames),Buffer.concat([attached(next),stop]));
+ assert.equal((await post('send',randomBytes(29),next.web)).status,410);
+ assert.equal((await post('close','',bearer(phone))).status,204);
+ assert.equal((await stopping).status,204);
+ assert.deepEqual(await drain(browser),stop);
+ assert.equal((await post('stream','',next.web)).status,410);
+});
+
+test('offline revocation invalidates a pending signed opening even after targeted re-enrollment',async t=>{
+ const {post,signed,offer,revoke,enroll,invite,lab}=await enrolled(t);
+ const {body}=offer();
+ const pending=await signed('auto',body);
+ await revoke();
+ assert.equal((await post('auto',body,pending)).status,403);
+ assert.equal((await enroll(await invite({deviceId:lab.deviceId}),lab)).status,204);
+ assert.equal((await post('auto',body,pending)).status,403);
+});
+
 test('single AVD, one-time admin session, invite, restart, disconnect, invalidation',async t=>{
  const {api,ticket,access,login,start,call,enroll,pilot,lab,other,advance}=await fixture(t);
  assert.equal((await api('state')).status,401);

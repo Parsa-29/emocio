@@ -4,6 +4,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AlwaysOnPolicyTest {
+    @get:org.junit.Rule val folder = org.junit.rules.TemporaryFolder()
+
+    @Test fun unattendedManagedStartCannotBeAnInstallationOrEnrollment() {
+        val dir = folder.newFolder()
+        val runtime = dir.resolve("runtime").apply { mkdir() }
+        fun ready(setup: Boolean = false) = managedRuntimeReady(dir, setup)
+        assertFalse(ready())
+        runtime.resolve("active").writeText("catalog")
+        runtime.resolve("terminal.ext4").writeBytes(byteArrayOf(1))
+        assertFalse(ready())
+        dir.resolve("device-enrolled-v1").createNewFile()
+        assertTrue(ready())
+        assertFalse(ready(true))
+        runtime.resolve("agents-ready-v1").createNewFile()
+        assertTrue(ready(true))
+        runtime.resolve("terminal.ext4").delete()
+        assertFalse(ready(true))
+    }
+
     @Test fun offlineWaitsAndRecoveryHasOneAttemptAtATime() {
         val policy = AlwaysOnPolicy()
         assertFalse(policy.begin())

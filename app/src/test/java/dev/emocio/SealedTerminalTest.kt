@@ -34,6 +34,9 @@ class SealedTerminalTest {
     private var challenge = SealedCrypto.encode(ByteArray(32) { 3 })
     private var challengeStatus = 200
     private var openStatus = 200
+    private var expireFirstChallenge = false
+    private var persistStop: () -> Boolean = { error("unexpected managed Stop") }
+    private val streamClosed = CountDownLatch(1)
     private var deviceToken = token
     @Volatile private var time = 0L
 
@@ -41,7 +44,10 @@ class SealedTerminalTest {
         val body = ByteArrayOutputStream()
         val length get() = fixedContentLength
         override fun connect() {}
-        override fun disconnect() { if (url.path.endsWith("/open")) source.close() }
+        override fun disconnect() {
+            if (url.path.endsWith("/open")) source.close()
+            if (url.path.endsWith("/auto")) streamClosed.countDown()
+        }
         override fun usingProxy() = false
         override fun getCipherSuite() = error("unused")
         override fun getLocalCertificates() = error("unused")
@@ -61,6 +67,11 @@ class SealedTerminalTest {
             requests.add(this)
             return when {
                 url.path.endsWith("/challenge") -> challengeStatus
+                url.path.endsWith("/auto") && expireFirstChallenge -> {
+                    expireFirstChallenge = false
+                    challenge = SealedCrypto.encode(ByteArray(32) { 8 })
+                    403
+                }
                 url.path.endsWith("/open") || url.path.endsWith("/auto") -> openStatus
                 else -> 204
             }
@@ -283,15 +294,18 @@ class SealedTerminalTest {
     private val relayHost = if (BuildConfig.PRODUCTION_RELAY) "relay.emocio.dev" else "emocio-relay.example.invalid"
     private val browserHost = if (BuildConfig.PRODUCTION_RELAY) "app.emocio.dev" else "emocio.example.invalid"
 
-    private fun startHosted(): Request {
+    private fun startHosted(managed: Boolean = false, automatic: Boolean = false): Request {
         val signer = KeyPairGenerator.getInstance("EC").apply {
             initialize(ECGenParameterSpec("secp256r1"))
         }.generateKeyPair()
         hostedPublicKey = signer.public
-        endpoint = SealedTerminal(id, states::add, states::add, { time }, ::Request, HostedRelay(signer.private))
+        endpoint = SealedTerminal(id, states::add, states::add, { time }, ::Request, HostedRelay(signer.private),
+            trustKeys = { listOf(trustedKey) }, automatic = automatic, managed = managed,
+            serverStatus = { """{"time":42}""".toByteArray() }, persistStop = persistStop)
         endpoint.start()
         val req = checkNotNull(requests.poll(2, TimeUnit.SECONDS))
-        assertEquals("https://$relayHost/d/$id/challenge", req.url.toString())
+        val origin = if (managed && BuildConfig.ENROLLMENT_LAB) "http://127.0.0.1:19446" else "https://$relayHost"
+        assertEquals("$origin/d/$id/challenge", req.url.toString())
         assertEquals("POST", req.requestMethod)
         assertEquals(0, req.length)
         assertFalse(req.instanceFollowRedirects || req.useCaches)
@@ -302,6 +316,137 @@ class SealedTerminalTest {
     }
 
     private lateinit var hostedPublicKey: java.security.PublicKey
+
+    private fun managedOffer(automatic: Boolean): ByteArray {
+        startHosted(managed = true, automatic = automatic)
+        state(BrowserStatus.PAIR)
+        val open = checkNotNull(requests.poll(2, TimeUnit.SECONDS))
+        val path = if (automatic) "auto" else "open"
+        val body = open.body.toByteArray()
+        assertEquals(if (automatic) 64 else 96, body.size)
+        assertTrue(open.url.path == "/d/$id/$path")
+        assertEquals(challenge, open.getRequestProperty("X-Device-Challenge"))
+        assertEquals("2", open.getRequestProperty("X-Device-Protocol"))
+        val signature = Base64.getUrlDecoder().decode(open.getRequestProperty("X-Device-Signature"))
+        val digest = MessageDigest.getInstance("SHA-256").digest(body)
+        val fields = listOf("Emocio/open/v2", "relay.emocio.dev", id, challenge, path, SealedCrypto.encode(digest))
+        val verifier = Signature.getInstance("SHA256withECDSA")
+        verifier.initVerify(hostedPublicKey)
+        verifier.update(fields.joinToString("\n").toByteArray())
+        assertTrue(verifier.verify(signature))
+        return body
+    }
+
+    @Test fun managedAutomaticOfferSignsEverySlotAndRejectsQr() {
+        managedOffer(true)
+        assertNull(endpoint.pairingUrl)
+        send(4, ByteArray(16))
+        state(BrowserStatus.FAILED)
+    }
+
+    @Test fun permanentVmExitClosesAutomaticOfferWithTheDeviceToken() {
+        managedOffer(true)
+        TerminalIO.bind { _, _ -> }
+        assertTrue(TerminalIO.enableWeb(endpoint))
+        TerminalIO.bind(null)
+        state(BrowserStatus.OFF)
+        val close = checkNotNull(requests.poll(2, TimeUnit.SECONDS))
+        assertTrue(close.url.path == "/d/$id/close")
+        assertTrue(close.getRequestProperty("Authorization") == "Bearer $token")
+    }
+
+    @Test fun recoveryDetachesAnAutomaticOfferWithoutSendingStop() {
+        managedOffer(true)
+        TerminalIO.bind { _, _ -> }
+        assertTrue(TerminalIO.enableWeb(endpoint))
+        endpoint.networkLost()
+        TerminalIO.bind(null)
+        state(BrowserStatus.FAILED)
+        assertNull(requests.poll(200, TimeUnit.MILLISECONDS))
+    }
+
+    @Test fun automaticOfferRetriesOnceWithFreshAuthorizationAndNonce() {
+        val original = challenge
+        expireFirstChallenge = true
+        startHosted(managed = true, automatic = true)
+        state(BrowserStatus.PAIR)
+        val first = requests.remove()
+        assertEquals(original, first.getRequestProperty("X-Device-Challenge"))
+        assertEquals("/d/$id/challenge", requests.remove().url.path)
+        val retry = requests.remove()
+        assertEquals("/d/$id/auto", retry.url.path)
+        assertNotEquals(original, retry.getRequestProperty("X-Device-Challenge"))
+        assertEquals(challenge, retry.getRequestProperty("X-Device-Challenge"))
+        assertFalse(first.body.toByteArray().contentEquals(retry.body.toByteArray()))
+        assertNull(endpoint.pairingUrl)
+    }
+
+    @Test fun repeatedAutomaticAuthorizationDenialStopsAfterOneRetry() {
+        openStatus = 403
+        startHosted(managed = true, automatic = true)
+        state(BrowserStatus.OFF)
+        assertEquals(listOf("auto", "challenge", "auto"), requests.map { it.url.path.substringAfterLast('/') })
+    }
+
+    @Test fun browserStopKeepsStreamOpenUntilDurableOptOutThenAcknowledges() {
+        persistStop = {
+            waiting.countDown()
+            resume.await(3, TimeUnit.SECONDS)
+        }
+        managedOffer(true)
+        send(6, byteArrayOf(0))
+        assertTrue(waiting.await(2, TimeUnit.SECONDS))
+        assertTrue(requests.isEmpty())
+        assertEquals(1L, streamClosed.count)
+        resume.countDown()
+        state(BrowserStatus.OFF)
+        assertTrue(streamClosed.await(2, TimeUnit.SECONDS))
+        assertEquals("/d/$id/close", requests.remove().url.path)
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test fun failedDurableOptOutDoesNotConfirmBrowserStop() {
+        persistStop = { false }
+        managedOffer(true)
+        send(6, byteArrayOf(0))
+        state(BrowserStatus.OFF)
+        assertTrue(streamClosed.await(2, TimeUnit.SECONDS))
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test fun managedAuthorizationFailureCancelsAutomaticReconnect() {
+        challengeStatus = 403
+        startHosted(managed = true, automatic = true)
+        state(BrowserStatus.OFF)
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test fun managedStatusIsEncryptedAfterAuthenticationAndUploadsRemainDisabled() {
+        TerminalIO.bind { kind, bytes -> keys.add(kind to bytes) }
+        managedOffer(false)
+        assertTrue(TerminalIO.enableWeb(endpoint))
+        key = Base64.getUrlDecoder().decode(checkNotNull(endpoint.pairingUrl).substringAfterLast('.'))
+        val client = ByteArray(16)
+        fun receive(): ByteArray {
+            val out = checkNotNull(requests.poll(2, TimeUnit.SECONDS))
+            assertTrue(out.url.path == "/d/$id/output")
+            return out.body.toByteArray().drop(16).toByteArray()
+        }
+        send(4, client)
+        val browser = SealedCrypto(id, key, client, receive())
+        assertTrue(requests.isEmpty())
+        send(8, browser.input.seal(0))
+        state(BrowserStatus.CONNECTED)
+        assertArrayEquals(byteArrayOf(0, 6), browser.output.open(receive()))
+        assertArrayEquals(byteArrayOf(7) + """{"time":42}""".toByteArray(), browser.output.open(receive()))
+        send(8, browser.input.seal(5, seed))
+        send(8, browser.input.seal(1, byteArrayOf(33)))
+        assertNotNull(keys.poll(2, TimeUnit.SECONDS))
+        assertNotNull(endpoint.trustRequest)
+        send(8, browser.input.seal(6, ByteArray(41)))
+        state(BrowserStatus.FAILED)
+        assertTrue(keys.isEmpty())
+    }
 
     @Test fun hostedOpenSignsTheTicketDigestAndFreshChallengeForTheRelayOnly() {
         startHosted()

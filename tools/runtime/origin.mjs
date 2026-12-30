@@ -8,7 +8,7 @@ import {pipeline} from 'node:stream';
 import {pathToFileURL} from 'node:url';
 
 // Retained signed repair objects, oldest first. Only the last catalog is advertised.
-export const releaseCatalogs=Object.freeze([1,2,3,4]);
+export const releaseCatalogs=Object.freeze([1,2,3,4,5]);
 
 const names=['Image','initrd','linux.ext4','workspace.ext4','terminal.ext4'];
 async function metadata(root,name){

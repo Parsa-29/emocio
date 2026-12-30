@@ -7,6 +7,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.KeyPairGenerator
 import java.security.KeyStore
+import java.security.MessageDigest
 import java.security.PrivateKey
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
@@ -56,6 +57,18 @@ internal class HostedRelay(private val key: PrivateKey) {
                 host == "download.emocio.dev"))
         require(SealedCrypto.canonical(id, 16) && SealedCrypto.canonical(challenge, 32) && digest.size == 32)
         val message = "Emocio/open/v1\n$host\n$id\n$challenge\n${SealedCrypto.encode(digest)}"
+        return signature(message)
+    }
+
+    /** Bind the full offer and its purpose. A QR proof cannot authorize unattended access. */
+    fun signOffer(id: String, challenge: String, path: String, body: ByteArray): String {
+        require(SealedCrypto.canonical(id, 16) && SealedCrypto.canonical(challenge, 32))
+        require(path == "open" || path == "auto")
+        val digest = SealedCrypto.encode(MessageDigest.getInstance("SHA-256").digest(body))
+        return signature("Emocio/open/v2\nrelay.emocio.dev\n$id\n$challenge\n$path\n$digest")
+    }
+
+    private fun signature(message: String): String {
         val signer = Signature.getInstance("SHA256withECDSA")
         signer.initSign(key)
         signer.update(message.toByteArray())

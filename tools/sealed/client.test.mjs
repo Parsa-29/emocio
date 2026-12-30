@@ -15,6 +15,9 @@ const origin = 'https://127.0.0.1:19444';
 const relay = 'https://127.0.0.1:19443/d/' + id;
 const hostedUI = 'https://emocio.example.invalid';
 const hostedRelay = 'https://emocio-relay.example.invalid/d/' + id;
+// Only the mock fetch in page() sees these URLs.
+const production = 'https://app.emocio.dev';
+const managedRelay = 'https://relay.emocio.dev/d/' + id;
 const url = origin + '/d/' + id;
 const link = url + '#' + ticket + '.' + secret.toString('base64url');
 
@@ -496,13 +499,14 @@ test('lost input drops queued bytes, allows manual reconnect, and never repeats 
   await until(() => p.storage.size === 0);
 });
 
-async function requestTrust() {
+async function requestTrust(managed = false) {
   const indexedDB = database();
-  const p = page({ indexedDB });
+  const p = page({ indexedDB, ...(managed ? { href: link.replace(origin, production), target: managedRelay } : {}) });
   await p.prove();
   assert.equal(p.el('trust').disabled, true);
-  p.stream.enqueue(p.output(0, 0));
-  await until(() => p.sends().length === 2);
+  p.stream.enqueue(p.output(0, 0, managed ? [6] : []));
+  await until(() => p.sends().length === 2 || p.el('pairing').open);
+  assert.equal(p.el('trust').disabled, false);
   await p.el('trust').onclick();
   await until(() => p.sends().length === 3);
   const control = packet(p.client(), 'input', 2, p.sends()[2].body);
@@ -521,8 +525,8 @@ async function requestTrust() {
   return { p, indexedDB, digest, seed };
 }
 
-async function trusted() {
-  const { p, indexedDB, digest, seed } = await requestTrust();
+async function trusted(managed = false) {
+  const { p, indexedDB, digest, seed } = await requestTrust(managed);
   p.stream.enqueue(p.output(1, 5, digest));
   await until(() => p.el('trust').dataset.state === 'trusted');
   assert.equal(indexedDB.records.get('trust:' + id).approved, true);
@@ -533,7 +537,8 @@ async function trusted() {
 
   const nonce = Buffer.alloc(32, 17).toString('base64url');
   const derive = purpose => createHmac('sha256', seed).update('Emocio/trust/v1/' + id + '/' + nonce + '/' + purpose).digest();
-  return { indexedDB, nonce, master: derive('key'), proof: derive('ticket').toString('base64url'), href: url };
+  return { indexedDB, nonce, master: derive('key'), proof: derive('ticket').toString('base64url'),
+    href: p.href, target: managed ? managedRelay : relay };
 }
 
 test('only explicit Android approval of the matching request establishes trust', async () => {
@@ -694,15 +699,15 @@ test('trust approval upgrades a previously saved short session and scopes the wr
   assert.equal(q.r.length, 0);
 });
 
-async function alwaysOn(options = {}) {
-  const opts = await trusted();
+async function alwaysOn(options = {}, managed = false) {
+  const opts = await trusted(managed);
   opts.indexedDB.records.delete(id); // New trusted claim after reboot.
   const p = page({ ...opts, ...options });
   await until(() => p.el('status').textContent === 'Trusted device');
   assert.equal(p.r.length, 0);
   p.el('reconnect').onclick();
   await p.prove();
-  p.stream.enqueue(p.output(0, 0, [1]));
+  p.stream.enqueue(p.output(0, 0, [managed ? 7 : 1]));
   await until(() => p.el('status').dataset.alwaysOn === 'true');
   await until(() => p.sends().length === 2);
   assert.equal(p.el('keys').disabled, false);
@@ -1061,4 +1066,224 @@ test('dashboard actions require confirmation for a specific fixed command on a l
   await p.el('stop').onclick();
   p.el('guest-list').onclick();
   assert.equal(p.sends().length, 3);
+});
+
+test('managed trust requires Android approval and a new proof after expiry, revocation stops the claim', async () => {
+  const opts = await trusted(true);
+  opts.indexedDB.records.delete(id);
+  const p = page({ ...opts, claimStatus: 403 });
+  await until(() => p.el('status').textContent === 'Trusted device');
+  assert.equal(p.r.length, 0);
+  p.el('reconnect').onclick();
+  await until(() => p.el('status').textContent === 'Access unavailable');
+  assert.deepEqual(p.r.map(x => x.url.slice(managedRelay.length)), ['/nonce', '/claim']);
+  assert.equal(p.r[1].headers.Authorization, 'Bearer ' + opts.proof);
+  assert.equal(p.el('keys').disabled, true);
+  p.online();
+  assert.equal(p.r.length, 2);
+  await p.el('trust').onclick();
+  assert.equal(opts.indexedDB.records.size, 0);
+  const other = page({ ...opts, indexedDB: database() });
+  await until(() => other.el('pairing').open);
+  assert.equal(other.r.length, 0);
+});
+
+test('managed Always-on reauthenticates with a new attachment after loss, never replays input and honors end', async () => {
+  const p = await alwaysOn({ sendStatus: [204, 204, 503], streamStatus: [200, 410] }, true);
+  const client = p.client();
+  p.term.input('x');
+  p.term.input('\r');
+  await retryTimer(p, 1000);
+  await until(() => p.r.at(-1).url === managedRelay + '/stream' && p.sends().length === 3 &&
+    p.r.filter(x => x.url.endsWith('/claim')).length === 2);
+  assert.notEqual(p.client(), client);
+  p.stream.enqueue(frame(challenge));
+  await until(() => p.sends().length === 4);
+  p.stream.enqueue(p.output(0, 0, [7]));
+  await until(() => p.sends().length === 5);
+  assert.equal(p.el('status').dataset.alwaysOn, 'true');
+  assert.equal(p.r.filter(x => x.url.endsWith('/nonce')).length, 2);
+  p.stream.enqueue(Buffer.of(6, 0, 0, 0, 1, 0));
+  p.stream.close();
+  await until(() => p.el('keys').disabled && p.el('cancel-retry').hidden);
+  assert.equal(p.timeouts.size, 0);
+  assert.equal(p.sends().length, 5);
+});
+
+test('managed QR rejects automatic, unknown and legacy flags and the pilot never gains managed access', async () => {
+  for (const [site, flags] of [[production, 1], [production, 7], [production, 14], [hostedUI, 6]]) {
+    const p = page({ href: link.replace(origin, site), target: site === production ? managedRelay : hostedRelay });
+    await p.prove();
+    p.stream.enqueue(p.output(0, 0, [flags]));
+    await until(() => p.el('pairing').open);
+    assert.equal(p.el('keys').disabled, true);
+    assert.equal(p.el('trust').disabled, true);
+    assert.equal(p.el('dashboard').hidden, true);
+  }
+  const old = await uploadPage({ href: link.replace(origin, production), target: managedRelay });
+  assert.equal(old.el('trust').hidden, true);
+  assert.equal(old.el('dashboard').hidden, true);
+  assert.equal(old.el('upload').hidden, true);
+});
+
+async function managedPage(site = production) {
+  const p = page({ href: link.replace(origin, site), target: site === production ? managedRelay : relay });
+  await p.prove();
+  assert.equal(p.el('dashboard').hidden, true);
+  p.stream.enqueue(p.output(0, 0, [6]));
+  await until(() => p.sends().length === 2);
+  assert.equal(p.el('dashboard').hidden, false);
+  p.el('dashboard').onclick();
+  assert.equal(p.el('overview').open, true);
+  return p;
+}
+
+test('managed dashboard uses sealed status only, never terminal output or lab actions, even on loopback', async () => {
+  for (const site of [production, origin]) {
+    const p = await managedPage(site);
+    assert.equal(p.el('lab-tools').hidden, true);
+    assert.equal(p.el('server-status').hidden, false);
+    assert.equal(p.el('upload').hidden, true);
+    assert.equal(p.el('upload').disabled, true);
+    assert.equal(p.el('dashboard').dataset.report, 'waiting');
+    p.accept = true;
+    p.el('guest-agents').onclick?.();
+    p.el('refresh-guest').onclick?.();
+    p.el('upload').onclick?.();
+    assert.ok(!p.el('upload-folder').clicked);
+    const raw = JSON.stringify([['index.html', btoa('<h1>Ignore</h1>')]]);
+    const snapshot = '\x1b]7717;' + createHash('sha256').update(raw).digest('hex') + ';' + raw + '\x07';
+    const fake = '\x1b]7719;{"project":"fake","freeMiB":1,"diskMiB":2,"uptime":3}\x07';
+    p.stream.enqueue(p.output(1, 3, fake + snapshot));
+    p.stream.enqueue(p.output(2, 7, JSON.stringify({ time: Date.now(), uptimeSec: 3661, cpu: 41,
+      agents: 3, availableMiB: 768, diskMiB: 4096, thermal: 3, level: 58, charging: true, temperature: 322 })));
+    await until(() => p.el('dashboard').dataset.report === 'fresh');
+    assert.equal(p.el('server-cpu').textContent, '41%');
+    assert.equal(p.el('server-agents').textContent, 'Claude · Codex');
+    assert.equal(p.el('server-uptime').textContent, '1h 1m');
+    assert.equal(p.el('server-memory').textContent, '768 MiB');
+    assert.equal(p.el('server-disk').textContent, '4096 MiB');
+    assert.equal(p.el('server-thermal').textContent, 'Severe');
+    assert.equal(p.el('server-temperature').textContent, '32.2 °C');
+    assert.equal(p.el('server-battery').textContent, '58% · Charging');
+    assert.equal(p.el('metric-project').textContent, '—');
+    assert.equal(p.el('snapshot-save').hidden, true);
+    assert.equal(p.el('preview-open').hidden, true);
+    assert.equal(p.sends().length, 2);
+    assert.equal(p.term.buffer.active.getLine(0).translateToString(true), '');
+    await p.el('stop').onclick();
+    assert.equal(p.el('server-cpu').textContent, '—');
+    assert.equal(p.el('overview').open, false);
+    assert.equal(p.timeouts.size, 0);
+  }
+});
+
+test('managed server readings expire by sample time, clear stale values and reject untrusted fields', async () => {
+  const p = await managedPage();
+  const report = (seq, fields) => p.stream.enqueue(p.output(seq, 7, JSON.stringify(fields)));
+  report(1, { time: Date.now() - 92000, cpu: 100 });
+  await until(() => p.el('dashboard').dataset.report === 'stale');
+  assert.equal(p.el('server-cpu').textContent, '—');
+  report(2, { time: Date.now() - 30000, cpu: 0, agents: 1, charging: 'yes', level: 101, thermal: -1,
+    temperature: null, diskMiB: '<script>', availableMiB: 1.5, uptimeSec: -1 });
+  await until(() => p.el('dashboard').dataset.report === 'fresh');
+  assert.equal(p.el('server-cpu').textContent, '0%');
+  assert.equal(p.el('server-agents').textContent, 'Claude');
+  for (const metric of ['battery', 'temperature', 'thermal', 'disk', 'memory', 'uptime'])
+    assert.equal(p.el('server-' + metric).textContent, '—');
+  const [expire] = [...p.timeouts].find(([, ms]) => ms > 55000 && ms <= 60000);
+  expire();
+  assert.equal(p.el('dashboard').dataset.report, 'stale');
+  assert.equal(p.el('server-cpu').textContent, '—');
+  report(3, { time: Date.now(), agents: 2, cpu: 200 });
+  await until(() => p.el('server-agents').textContent === 'Codex');
+  assert.equal(p.el('server-cpu').textContent, '—');
+  report(4, { time: Date.now() + 3600000, cpu: 100 });
+  await until(() => p.el('dashboard').dataset.report === 'stale');
+  assert.equal(p.el('server-cpu').textContent, '—');
+  p.stream.enqueue(p.output(5, 7, '{'));
+  report(6, { time: Date.now(), cpu: 23, data: 'x'.repeat(512) });
+  p.stream.enqueue(p.output(7, 3, 'still connected'));
+  await until(() => p.term.buffer.active.getLine(0).translateToString(true) === 'still connected');
+  assert.equal(p.el('server-cpu').textContent, '—');
+  assert.equal(p.sends().length, 2);
+});
+
+test('a status packet cannot introduce dashboard capability on a legacy session or before ready', async () => {
+  for (const live of [true, false]) {
+    const p = page({ href: link.replace(origin, production), target: managedRelay });
+    await p.prove();
+    if (live) p.stream.enqueue(p.output(0, 0));
+    p.stream.enqueue(p.output(live ? 1 : 0, 7, JSON.stringify({ time: Date.now(), cpu: 77 })));
+    await until(() => p.el('pairing').open);
+    assert.equal(p.el('dashboard').hidden, true);
+    assert.equal(p.el('keys').disabled, true);
+  }
+});
+
+test('server monitoring markup starts hidden, presents read-only fields and separates lab controls', () => {
+  const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
+  const report = /<section id="server-status" hidden[^>]*>([\s\S]+?)<\/section>/.exec(html)?.[1];
+  assert.ok(report);
+  for (const id of ['report-time', 'server-uptime', 'server-cpu', 'server-agents', 'server-battery',
+    'server-memory', 'server-disk', 'server-temperature', 'server-thermal']) assert.ok(report.includes('id="' + id + '"'));
+  assert.doesNotMatch(report, /<(?:button|input|iframe|script)\b/);
+  assert.match(html, /id="lab-tools" hidden[\s\S]*id="refresh-guest"/);
+  for (const [, id] of readFileSync(new URL('./client.js', import.meta.url), 'utf8').matchAll(/byId\('([\w-]+)'\)/g)) {
+    assert.ok(html.includes('id="' + id + '"'), id);
+  }
+});
+
+test('managed monitoring times out before a first sample and resets on disconnect', async () => {
+  const p = await managedPage();
+  const timer = [...p.timeouts].find(([, ms]) => ms === 90000);
+  assert.ok(timer);
+  timer[0]();
+  assert.equal(p.el('dashboard').dataset.report, 'stale');
+  p.stream.enqueue(p.output(1, 7, JSON.stringify({ time: Date.now(), cpu: 66 })));
+  await until(() => p.el('server-cpu').textContent === '66%');
+  p.stream.error(new TypeError('network failure'));
+  await until(() => p.el('status').textContent === 'Offline');
+  assert.equal(p.el('server-cpu').textContent, '—');
+  assert.equal(p.el('dashboard').hidden, true);
+  assert.equal(p.el('overview').open, false);
+  assert.equal(p.timeouts.size, 0);
+});
+
+test('a trusted managed bookmark accepts its wrapped session but refuses a legacy ready downgrade', async () => {
+  const opts = await trusted(true);
+  const p = page({ ...opts, master: secret });
+  await until(() => p.el('status').textContent === 'Trusted device');
+  p.el('reconnect').onclick();
+  await p.prove();
+  p.stream.enqueue(p.output(0, 0, [6]));
+  await until(() => p.sends().length === 2);
+  assert.equal(p.r[0].url, managedRelay + '/stream');
+  assert.equal(p.el('dashboard').hidden, false);
+  assert.equal(p.el('trust').textContent, 'Forget device');
+  p.hide();
+  const q = page({ ...opts, master: secret });
+  await until(() => q.el('status').textContent === 'Trusted device');
+  q.el('reconnect').onclick();
+  await q.prove();
+  q.stream.enqueue(q.output(0, 0));
+  await until(() => q.el('status').textContent === 'Trusted device');
+  assert.equal(q.el('dashboard').hidden, true);
+  assert.equal(q.el('keys').disabled, true);
+  assert.equal(q.sends().length, 1);
+});
+
+test('managed auto retry ends when registration is revoked while the browser is offline', async () => {
+  const p = await alwaysOn({ streamStatus: [200, 403], nonceStatus: [200, 403] }, true);
+  p.stream.close();
+  await retryTimer(p, 1000);
+  await until(() => p.el('status').textContent === 'Access unavailable');
+  assert.equal(p.r.at(-1).url, managedRelay + '/nonce');
+  assert.equal(p.el('keys').disabled, true);
+  assert.equal(p.timeouts.size, 0);
+  assert.equal(p.el('cancel-retry').hidden, true);
+  const count = p.r.length;
+  p.online();
+  await wait(5);
+  assert.equal(p.r.length, count);
 });

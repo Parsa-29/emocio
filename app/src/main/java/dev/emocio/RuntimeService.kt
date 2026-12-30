@@ -14,7 +14,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import java.util.Locale
 
-/** A user start or a previously approved lab boot. Never replay commands or restart on process death. */
+/** A user start or a previously approved terminal boot. Never replay commands or restart on process death. */
 class RuntimeService : Service() {
     private var status = ServiceStatus.INACTIVE
     private var observing = false

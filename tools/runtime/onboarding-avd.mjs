@@ -2,7 +2,8 @@
 import {generateKeyPairSync,randomBytes,sign} from 'node:crypto';
 import {once} from 'node:events';
 import {createReadStream,fstatSync,mkdtempSync,readFileSync,rmSync} from 'node:fs';
-import {createServer,request} from 'node:http';
+import {createServer,request,ServerResponse} from 'node:http';
+import {createServer as httpsServer} from 'node:https';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pipeline} from 'node:stream';
@@ -10,6 +11,7 @@ import {pathToFileURL} from 'node:url';
 import {managedRelay} from '../admin/managed.mjs';
 import {selfServiceGate} from '../admin/installer.mjs';
 import {origin} from './origin.mjs';
+import {labTls,prepareResources} from '../remote-lab.mjs';
 
 const loopback='127.0.0.1',host='relay.emocio.dev';
 const cut=4194304;
@@ -99,17 +101,43 @@ function local(server,domain,invitation){
   });
 }
 
-export async function startOnboarding({feed='build/onboarding-feed',relayPort=19446,downloadPort=18791,interrupt=false,interactive=false}={}){
+// Confine the origin translation to the AVD harness. The managed relay still
+// checks its normal browser origin and only the Android port can enroll.
+function browserProxy(server,tls){
+  const [route]=server.listeners('request');
+  const ui='https://127.0.0.1:19444', production='https://app.emocio.dev';
+  class LabResponse extends ServerResponse {
+    setHeader(name,value){
+      return super.setHeader(name,name.toLowerCase()==='access-control-allow-origin' && value===production?ui:value);
+    }
+  }
+  const proxy=httpsServer({...tls,ServerResponse:LabResponse,requestTimeout:10000,headersTimeout:8000},(req,res)=>{
+    const h=req.headers;
+    if(h.host!==loopback+':'+proxy.address().port || req.headersDistinct.host?.length!==1 ||
+       h.origin!==ui || !['POST','OPTIONS'].includes(req.method) ||
+       !/^\/d\/[\w-]{22}\/(nonce|claim|stream|send|alive|detach|stop)$/.test(req.url))
+      return res.writeHead(403).end();
+    h.host=host;
+    h.origin=production;
+    h['x-forwarded-proto']='https';
+    route(req,res);
+  });
+  return proxy;
+}
+
+export async function startOnboarding({feed='build/onboarding-feed',relayPort=19446,downloadPort=18791,browserPort,interrupt=false,interactive=false}={}){
   const pin=readFileSync(join(feed,'public.txt'),'utf8').trim();
   const {publicKey,privateKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
   const admin=publicKey.export({format:'der',type:'spki'}).toString('base64');
   const directory=mkdtempSync(join(tmpdir(),'emocio-onboarding-'));
-  let service,download,panel,closed=false;
+  let service,download,panel,browser,cert,closed=false;
   function close(){
     if(closed)return;
     closed=true;
     panel?.close();
     panel?.closeAllConnections();
+    browser?.close();
+    browser?.closeAllConnections();
     download?.close();
     download?.closeAllConnections();
     service?.close();
@@ -149,11 +177,18 @@ export async function startOnboarding({feed='build/onboarding-feed',relayPort=19
       panel=operator(relay);
       await listen(panel,0);
     }
-    local(relay,host,interactive?{}:await issue(relay,privateKey));
+    const invitation=interactive?{}:await issue(relay,privateKey);
+    if(browserPort!==undefined){
+      const tls=labTls();
+      cert=tls.cert;
+      browser=browserProxy(relay,tls);
+      await listen(browser,browserPort);
+    }
+    local(relay,host,invitation);
     local(download,'download.emocio.dev');
     await listen(download,downloadPort);
     await listen(relay,relayPort);
-    return {relay,download,close,login:panel?{port:panel.address().port,ticket:ticket(privateKey)}:undefined};
+    return {relay,download,browser,cert,close,login:panel?{port:panel.address().port,ticket:ticket(privateKey)}:undefined};
   } catch(err){
     close();
     throw err;
@@ -163,16 +198,19 @@ export async function startOnboarding({feed='build/onboarding-feed',relayPort=19
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
   const mode=process.argv[2], check=mode==='--check-panel';
   const interactive=mode==='--panel'||check;
-  if(process.argv.length>3 || mode && !interactive && mode!=='--interrupt-once')throw Error('Unexpected argument');
+  const browser=mode==='--browser';
+  if(process.argv.length>3 || mode && !interactive && !browser && mode!=='--interrupt-once')throw Error('Unexpected argument');
   if(interactive && ![0,1].every(fd=>fstatSync(fd).isFIFO() || fstatSync(fd).isSocket()))
     throw Error('Use the private launcher');
   const services=await startOnboarding({interactive,interrupt:mode==='--interrupt-once',
+    ...(browser?{feed:'build/runtime-feed',browserPort:19443}:{}),
     ...(check?{relayPort:0,downloadPort:0}:{})});
+  if(browser)prepareResources(services.cert);
   process.once('SIGTERM',services.close);
   process.once('SIGINT',services.close);
   if(interactive){
     process.stdin.on('end',services.close).resume();
     process.once('SIGTERM',()=>process.stdin.destroy());
     process.stdout.write(JSON.stringify(services.login)+'\n');
-  } else console.log('Both AVD listeners ready');
+  } else console.log(browser?'AVD listeners and browser relay ready':'Both AVD listeners ready');
 }

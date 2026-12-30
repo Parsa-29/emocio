@@ -2,7 +2,7 @@ import {createServer} from 'node:http';
 import {createHash,createPublicKey,randomBytes,verify} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {openRegistry} from './registry.mjs';
-import {createChannel,registration} from '../sealed-relay.mjs';
+import {browserCors,createChannel,registration} from '../sealed-relay.mjs';
 
 const HOST='relay.emocio.dev', ORIGIN='https://'+HOST;
 const token=()=>randomBytes(32).toString('base64url');
@@ -27,7 +27,7 @@ async function body(req,max){
 // An empty subject denotes an invitation issued before the device key is known.
 const unbound='';
 const maxDevices=32, maxPending=16;
-export function managedRelay({directory,admin,devices=[],selfService=false,production=false,now=Date.now}){
+export function managedRelay({directory,admin,devices=[],selfService=false,production=false,now=Date.now,channelClock}){
   const key=createPublicKey({key:Buffer.from(admin,'base64'),type:'spki',format:'der'});
   if(typeof production!=='boolean'||production && (!selfService || devices.length!==2) ||
       typeof selfService!=='boolean' || key.asymmetricKeyDetails?.namedCurve!=='prime256v1' ||
@@ -43,7 +43,7 @@ export function managedRelay({directory,admin,devices=[],selfService=false,produ
   }
   const active=d=>sql("SELECT id,registeredAt FROM grants WHERE subject=? AND status='used'").get(identityHash(d));
   const channels=new Map(),sessions=new Map(),downloads=new Map();
-  function drop(id){channels.get(id)?.close();channels.delete(id);downloads.delete(id)}
+  function drop(id,reason){channels.get(id)?.close(reason);channels.delete(id);downloads.delete(id)}
   function expire(){
     const time=now();
     for(const [id,until] of sessions)if(until<=time)sessions.delete(id);
@@ -163,7 +163,7 @@ export function managedRelay({directory,admin,devices=[],selfService=false,produ
       const subject=open?unbound:identityHash(d);
       if(url==='/admin/api/revoke'){
         if(!sql("UPDATE grants SET status='revoked',digest=NULL WHERE subject=? AND status='used'").run(subject).changes)failure(409);
-        drop(d.deviceId);
+        drop(d.deviceId,'revoked');
         return reply(200,{ok:true});
       }
       if(url!=='/admin/api/invite' || input.minutes!==10)failure(400);
@@ -215,8 +215,12 @@ export function managedRelay({directory,admin,devices=[],selfService=false,produ
       return reply(204);
     }
     const d=identities().find(d=>url.startsWith('/d/'+d.deviceId+'/'));
-    if(!d || !active(d))failure(403);
-    if(!channels.has(d.deviceId))channels.set(d.deviceId,createChannel({...d,production:true}));
+    if(!d || !active(d)){
+      if(/^\/d\/[\w-]{22}\/(nonce|claim|stream|send|alive|detach|stop)$/.test(url) &&
+          browserCors(req,res) && req.method==='OPTIONS')return reply(204);
+      failure(403);
+    }
+    if(!channels.has(d.deviceId))channels.set(d.deviceId,createChannel({...d,production:true,managed:true,now:channelClock}));
     return channels.get(d.deviceId).handle(req,res);
   }
   const server=createServer({requestTimeout:10000,headersTimeout:8000,maxHeaderSize:8192},(req,res)=>{

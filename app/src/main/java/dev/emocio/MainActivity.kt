@@ -524,7 +524,7 @@ class MainActivity : Activity() {
         readings = null
         content.removeAllViews()
         content.brand()
-        if (resources.getBoolean(R.bool.sealed_lab)) {
+        if (AlwaysOn.supported(this)) {
             val row = content.block(horizontal = true)
             row.action(R.string.trusted_devices, primary = false, compact = true, click = ::manageTrust)
                 .layoutParams = LayoutParams(0, WRAP_CONTENT, 1f)
@@ -1259,13 +1259,13 @@ class MainActivity : Activity() {
                 group.tool(id, icon, grouped = true, click = click)
             }
             connect(R.string.web_enable, R.drawable.home_web) { LocalRuntime.startBrowser(applicationContext) }
-            if (BuildConfig.PRODUCTION_RELAY) {
+            if (BuildConfig.PRODUCTION_RELAY || BuildConfig.ENROLLMENT_LAB) {
                 connect(R.string.web_sealed, R.drawable.home_relay) {
                     LocalRuntime.startSealed(applicationContext)
                 }
                 if (BuildConfig.DEVICE_ENROLLMENT) connect(R.string.relay_register, R.drawable.home_relay) { showRegistration() }
             }
-            if (BuildConfig.PHONE_PILOT || BuildConfig.PRODUCTION_RELAY) return
+            if (BuildConfig.PHONE_PILOT || BuildConfig.PRODUCTION_RELAY || BuildConfig.ENROLLMENT_LAB) return
             connect(R.string.web_sealed, R.drawable.home_relay) {
                 if (resources.getBoolean(R.bool.sealed_lab) || resources.getBoolean(R.bool.hosted_relay)) {
                     LocalRuntime.startSealed(applicationContext)
@@ -1330,7 +1330,7 @@ class MainActivity : Activity() {
         private fun showSealed(address: String) {
             val hint = when (browser) {
                 BrowserStatus.STARTING -> R.string.web_sealed_starting
-                BrowserStatus.PAIR -> if (resources.getBoolean(R.bool.hosted_relay))
+                BrowserStatus.PAIR -> if (resources.getBoolean(R.bool.hosted_relay) && !BuildConfig.DEVICE_ENROLLMENT)
                     R.string.web_hosted_pair else R.string.web_sealed_pair
                 BrowserStatus.CONNECTED -> R.string.web_sealed_connected
                 BrowserStatus.RECONNECT -> R.string.web_sealed_reconnect
