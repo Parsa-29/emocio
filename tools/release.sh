@@ -7,6 +7,7 @@ export ANDROID_HOME="$sdk"
 bt="$sdk/build-tools/36.0.0"
 mode=${1:-}
 out=build/release-candidate
+gradleMode=--offline
 mkdir -p "$out"
 case "$mode" in
   prepare)
@@ -15,9 +16,25 @@ case "$mode" in
     echo "Local release draft written to $out/draft.md"
     exit 0
     ;;
-  rehearse)
-    feed=build/runtime-feed
-    export RUNTIME_PUBLIC_KEY="$(cat "$feed/public.txt")"
+  candidate|rehearse)
+    if [ "$mode" = candidate ]; then
+        # A hosted runner starts with no cache. Local runs must have all inputs cached.
+        if [ "${2:-}" = --ci ] && [ "${GITHUB_ACTIONS:-}" = true ]; then
+            gradleMode=--no-daemon
+        fi
+        draft=$(python3 -B tools/check-apk.py --draft)
+        scratch=$(mktemp -d "$out/.rehearsal.XXXXXXXX")
+        trap 'rm -rf -- "$scratch"' EXIT
+        feed="$scratch/feed"
+        ./gradlew "$gradleMode" :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+        python3 -B tools/check-apk.py app/build/outputs/apk/debug/app-debug.apk
+        version=$(node --input-type=module -e 'import {releaseCatalogs} from "./tools/runtime/origin.mjs"; console.log(releaseCatalogs.at(-1))')
+        java tools/runtime/Catalog.java build/one-tap/assets/runtime "$feed" "$version" --lab
+    else
+        feed=build/runtime-feed
+    fi
+    RUNTIME_PUBLIC_KEY=$(cat "$feed/public.txt")
+    export RUNTIME_PUBLIC_KEY
     base=https://download.example.invalid/
     ;;
   check-feed|build|verify)
@@ -31,9 +48,9 @@ case "$mode" in
       exit 2
     fi
     ;;
-  *) echo "Use prepare, check-feed, rehearse, build or verify <signed.apk>" >&2; exit 2 ;;
+  *) echo "Use prepare, candidate, check-feed, rehearse, build or verify <signed.apk>" >&2; exit 2 ;;
 esac
-if [ "$mode" = rehearse ]; then
+if [ "$mode" = rehearse ] || [ "$mode" = candidate ]; then
     node tools/runtime/origin.mjs --check "$feed"
 else
     node tools/runtime/origin.mjs --check-release "$feed"
@@ -54,9 +71,22 @@ if [ "$mode" != verify ]; then
     if [ "$mode" = build ]; then
         set -- "$@" -PdeviceEnrollment -PselfService
     fi
-    ./gradlew --offline :app:assembleRelease :app:testReleaseUnitTest :app:lintRelease "$@"
+    ./gradlew "$gradleMode" :app:assembleRelease :app:testReleaseUnitTest :app:lintRelease "$@"
     built=app/build/outputs/apk/release/app-release-unsigned.apk
     inspect "$built"
+    if [ "$mode" = candidate ]; then
+        name=Emocio-REHEARSAL-unsigned.apk
+        cp "$built" "$scratch/$name"
+        (
+            cd "$scratch"
+            shasum -a 256 "$name" > "$name.sha256"
+            shasum -a 256 -c "$name.sha256"
+        )
+        printf '%s\n' "$draft" > "$scratch/draft.md"
+        mv "$scratch/$name" "$scratch/$name.sha256" "$scratch/draft.md" "$out/"
+        echo "Unsigned rehearsal only. Do not install, sign or distribute this APK."
+        exit 0
+    fi
     if [ "$mode" = build ]; then
         cp "$built" "$unsigned"
         shasum -a 256 "$unsigned"

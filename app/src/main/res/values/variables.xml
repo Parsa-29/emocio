@@ -1,0 +1,17 @@
+<resources>
+    <string name="vars_title">Project secrets</string>
+    <string name="vars_project">Exact project name</string>
+    <string name="vars_hint">KEY=value, one per line</string>
+    <string name="vars_save">Save</string>
+    <string name="vars_load">Load</string>
+    <string name="vars_remove">Delete</string>
+    <string name="vars_note">Save replaces all values. Leave the values blank to load or delete. Load only for a trusted project. Anyone controlling Linux can read loaded values until you delete them or stop Linux. Use emocio with-env COMMAND.</string>
+    <string name="vars_confirm">Continue for %1$s? Existing processes may keep previously loaded values.</string>
+    <string name="vars_invalid">Check the project name and KEY=value lines. Use uppercase keys without duplicates or shell settings.</string>
+    <string name="vars_error">Could not complete the operation. Check the saved project and Linux session.</string>
+    <string name="vars_saved">Encrypted on this device. Load separately to use in Linux.</string>
+    <string name="vars_loaded">Loaded for this Linux session.</string>
+    <string name="vars_removed">Deleted from this device and Linux.</string>
+    <string name="vars_partial">Deleted on Android. Stop Linux to clear temporary values.</string>
+    <string name="vars_unavailable">Disconnect remote access and start the latest Linux version before loading.</string>
+</resources>

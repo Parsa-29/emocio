@@ -98,10 +98,17 @@ def prepare(work, lock):
             root = stage / folder
             root.mkdir()
             for apk in packages[group]:
-                subprocess.run(["tar", "-xf", apk, "-C", root], env=env, check=True)
+                # APK modes belong to the guest. A private host umask would make
+                # Git and the Python stdlib root-only after the project user switch.
+                subprocess.run(["tar", "-xf", apk, "-C", root], env=env, check=True,
+                               umask=0o022 if group == "g" else -1)
         for directory in ("opt", "usr/local/bin", "dev", "proc", "sys", "tmp"):
             (stage / "guest" / directory).mkdir(parents=True, exist_ok=True)
         extract_cli(cli, stage / "guest/opt/codex-package")
+        cli_root = stage / "guest/opt/codex-package"
+        for folder in (cli_root, *cli_root.rglob("*")):
+            if folder.is_dir():
+                folder.chmod(0o755)
         (stage / "codex").symlink_to("guest/opt/codex-package/bin/codex")
         subprocess.run(["tar", "-cf", "q.tar", "-C", "q", "lib", "usr/lib",
                         "usr/bin/qemu-system-aarch64"], cwd=stage, env=env, check=True)

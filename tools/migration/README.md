@@ -93,3 +93,7 @@ migration sync "$lab/demo" "$lab/merged" --base "$lab/reviewed" \
 
 5. Compare `base_sha256` to the original export and inspect `hashes`, `from_mac`, `from_android`, `deleted` and `conflicts`. Repeat the command with `--approve APPROVAL` using the preview's `approval` value. Changed inputs invalidate the approval. Divergent edits and edit/delete conflicts block publication and leave both versions untouched. Resolve them manually before repeating. One-sided deletion omits the file from the merged copy. A missing selection, extra path or damaged snapshot is rejected.
 6. The result is a fresh Mac directory of the selected files only. Review it before uploading it under a **new** Android project name. Use the verified merged folder as the next baseline and a separate working copy on the Mac. A fully deleted selection yields an empty directory and cannot be uploaded. Additions need a new explicit baseline. This workflow never overwrites the original tree, runs imported code, synchronizes Git history or watches files in the background.
+
+## Beta.4 guest updates and restore
+
+The optional `sync --device DIR` flag creates a second reviewed folder for applying selected changes to an existing guest project. The `restore` command verifies a downloaded snapshot before publishing files to a new folder. Follow the [guest transfer guide](../../docs/portable.md) for review steps, limits and recovery.

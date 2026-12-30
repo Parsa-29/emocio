@@ -63,6 +63,9 @@ internal class SealedTerminal(
     private class Peer(val client: ByteArray, val crypto: SealedCrypto, val slot: Int) {
         var ack: ByteArray? = null
         var status: ByteArray? = null
+        var workspace = false
+        var route: ByteArray? = null
+        var reply: ByteArray? = null
         var phase = Phase.CHALLENGE
     }
 
@@ -282,6 +285,17 @@ internal class SealedTerminal(
         }
     }
 
+    override fun workspaceReply(bytes: ByteArray) {
+        lock.withLock {
+            val target = peer ?: return
+            val route = target.route ?: return
+            if (bytes.size <= 16 || !bytes.copyOfRange(0,16).contentEquals(route)) return
+            target.route = null
+            target.reply = bytes.copyOfRange(16,bytes.size)
+            available.signal()
+        }
+    }
+
     private fun receive(packet: ByteArray) {
         val current = lock.withLock { checkNotNull(peer) }
         val plain = current.crypto.input.open(packet)
@@ -302,8 +316,18 @@ internal class SealedTerminal(
             } finally { plain.fill(0) }
             return
         }
+        if (kind == 8) {
+            val route = ByteArray(16).also(random::nextBytes)
+            lock.withLock {
+                check(current === peer && current.phase == Phase.READY && current.workspace &&
+                    current.route == null && current.reply == null && plain.size in 2..3073)
+                current.route = route
+            }
+            check(live() && TerminalIO.fromWeb(this, kind, route + plain.copyOfRange(1, plain.size)))
+            return
+        }
         if (kind == 6) {
-            check(hosted == null && current.phase == Phase.READY && plain.size in 42..12041)
+            check((hosted == null || current.workspace) && current.phase == Phase.READY && plain.size in 42..12041)
         } else check(kind in 1..2 && plain.size > 1)
         if (kind == 2) {
             check(plain.size == 5)
@@ -330,7 +354,9 @@ internal class SealedTerminal(
             val chunk = replay.copyOfRange(offset, minOf(replay.size, offset + TerminalFrame.LIMIT))
             upload(current, current.crypto.output.seal(4, chunk))
         }
+        current.workspace = managed && TerminalIO.workspace
         val capabilities = when {
+            current.workspace -> byteArrayOf(if (automatic) 23 else 22)
             managed -> byteArrayOf(if (automatic) 7 else 6)
             automatic -> byteArrayOf(1)
             else -> byteArrayOf()
@@ -384,12 +410,16 @@ internal class SealedTerminal(
             while (live()) {
                 val (current, kind, bytes) = lock.withLock {
                     while (!stopped.get() && (peer?.phase != Phase.READY ||
-                            (cursor == written && peer?.ack == null && peer?.status == null))) available.await()
+                            (cursor == written && peer?.ack == null && peer?.status == null && peer?.reply == null))) available.await()
                     if (stopped.get()) return@thread
                     val target = checkNotNull(peer)
                     target.ack?.let {
                         target.ack = null
                         return@withLock Triple(target, 5, it)
+                    }
+                    target.reply?.let {
+                        target.reply = null
+                        return@withLock Triple(target, 8, it)
                     }
                     target.status?.let {
                         target.status = null

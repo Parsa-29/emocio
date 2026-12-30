@@ -65,7 +65,9 @@ mount --bind /usr/lib/python3.12 run/python/lib/python3.12
 mount -o remount,bind,ro run/python/lib/python3.12
 cp -L /usr/bin/python3.12 run/python/bin/
 cp -L /usr/lib/libpython3.12.so.1.0 run/python/lib/
-cp /opt/mcp.py /opt/container_check.py /opt/project_sync.py /opt/supervisor.py /opt/dashboard.py /opt/devtools.py /opt/project-user.py /opt/harness.py run/emocio/
+cp /opt/mcp.py /opt/container_check.py /opt/desk.py /opt/project_env.py /opt/portable.py /opt/project_sync.py /opt/supervisor.py /opt/dashboard.py /opt/devtools.py /opt/project-user.py /opt/harness.py run/emocio/
+# Verified helpers from initrd must also be readable after dropping root.
+chmod 644 run/emocio/*.py
 cat > run/emocio/python3 <<'PY'
 #!/bin/sh
 if [ -x /usr/bin/python3 ]; then exec /usr/bin/python3 "$@"; fi

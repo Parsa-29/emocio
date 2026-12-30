@@ -712,7 +712,7 @@ private class Session(private val context: android.app.Application, private val 
         val disk = if (terminal) "terminal.ext4" else "workspace.ext4"
         val boot = when {
             setup -> " emocio.terminal=1 emocio.setup=1 emocio.dashboard=1"
-            terminal -> " emocio.terminal=1 emocio.dashboard=1"
+            terminal -> " emocio.terminal=1 emocio.dashboard=1 emocio.workspace=1"
             else -> ""
         }
         val cmd = listOf(

@@ -45,7 +45,7 @@ class ManagedRecoveryTest {
         check(RelayEnrollment.registered(ctx.noBackupFilesDir) && TrustedDevices.list().isEmpty())
         check(!AlwaysOn.enabled(ctx) && !ctx.resources.getBoolean(R.bool.sealed_lab))
         val catalog = ctx.noBackupFilesDir.resolve("runtime/active").readText()
-        check(RuntimeCatalog.verify(catalog, BuildConfig.RUNTIME_KEY).version == 5L)
+        check(RuntimeCatalog.verify(catalog, BuildConfig.RUNTIME_KEY).version == 6L)
         val activity = inst.startActivitySync(Intent(ctx, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
         fun tap(id: Int, dialog: Boolean = false, vararg args: String) {
@@ -59,6 +59,23 @@ class ManagedRecoveryTest {
         try {
             inst.runOnMainSync { LocalRuntime.start(ctx, terminal = true) }
             await("live CPU") { LocalRuntime.state.phase == LocalPhase.READY && LocalRuntime.guestLoad() != null }
+            await("workspace channel") { TerminalIO.workspace }
+            val sample = "EMOCIO_FIXTURE=synthetic".toByteArray()
+            val second = "OTHER=fixture".toByteArray()
+            ProjectVariables.record(ctx, "starter.tmp", second)
+            ProjectVariables.record(ctx, "starter", sample)
+            check(ProjectVariables.record(ctx, "starter.tmp").contentEquals(second))
+            ProjectVariables.record(ctx, "starter.tmp", byteArrayOf())
+            val sealed = ctx.noBackupFilesDir.resolve("emocio.variables.v1.starter").readBytes()
+            check(!sealed.toString(Charsets.UTF_8).contains("synthetic"))
+            check(ProjectVariables.record(ctx, "starter").contentEquals(sample))
+            val applied = java.util.concurrent.atomic.AtomicBoolean()
+            inst.runOnMainSync {
+                check(TerminalIO.variables("starter\n".toByteArray() + sample) { applied.set(it) })
+            }
+            await("private variable application") { applied.get() }
+            ProjectVariables.record(ctx, "starter", byteArrayOf())
+            check(runCatching { ProjectVariables.record(ctx, "starter") }.isFailure)
             inst.runOnMainSync { LocalRuntime.startSealed(ctx) }
             await("managed QR") { LocalRuntime.sealedPairingUrl != null }
             val url = checkNotNull(LocalRuntime.sealedPairingUrl)
@@ -76,6 +93,11 @@ class ManagedRecoveryTest {
                 val reader = socket.getInputStream().bufferedReader()
                 fun send(value: String) { writer.write(value + "\n"); writer.flush() }
                 send(decoded)
+                if (InstrumentationRegistry.getArguments().getString("workspaceOnly") == "true") {
+                    socket.soTimeout = 600000
+                    check(reader.readLine() == "finished")
+                    return
+                }
                 val code = reader.readLine()
                 await("matching approval") { LocalRuntime.trustRequest?.fingerprint == code && code != null }
                 tap(R.string.trusted_devices)

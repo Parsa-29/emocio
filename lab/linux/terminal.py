@@ -126,16 +126,39 @@ class Inbox:
         return len(files)
 
 
-def consume(buffer, master, pending, inbox=None, replies=None):
+def desk_request(data, proxy):
+    # The first 16 bytes are an Android-generated reply route, never shell text.
+    import re
+    try:
+        request = data[16:]
+        if not re.fullmatch(rb'[A-Za-z0-9_-]{1,4096}', request):
+            raise ValueError()
+        env = environment(proxy)
+        env['PATH'] = '/run/emocio:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'
+        result = subprocess.run(['/bin/busybox','chroot',
+            '/workspace','/run/emocio/python3','-I','-S','-B','/run/emocio/desk.py','--stdin'],
+            env=env,input=request,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=35)
+        encoded = result.stdout.strip()
+        if result.returncode or not re.fullmatch(rb'EMOCIO-DESK:[A-Za-z0-9_-]{1,16360}',encoded):
+            raise ValueError()
+        return data[:16] + encoded.split(b':',1)[1]
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return data[:16] + b'!'
+
+
+def consume(buffer, master, pending, inbox=None, replies=None, workspace=None):
     while len(buffer) >= HEADER.size:
         kind, length = HEADER.unpack_from(buffer)
         if not ((kind == INPUT and 0 < length <= LIMIT) or (kind == RESIZE and length == 4)
+                or (workspace and ((kind == 8 and 16 < length <= 4112) or (kind == 9 and 1 < length <= 8192)))
                 or (kind == 6 and inbox is not None and 40 < length <= 12040)):
             raise ValueError("invalid terminal frame")
         end = HEADER.size + length
         if len(buffer) < end:
             return
-        if kind == 6:
+        if kind in (8,9):
+            workspace(kind, bytes(buffer[HEADER.size:end]))
+        elif kind == 6:
             message = inbox.chunk(bytes(buffer[HEADER.size:end]))
             if message and len(replies) < LIMIT:
                 payload = b"\r\n" + message + b"\r\n"
@@ -260,12 +283,32 @@ class GuestLoad:
             return None
 
 
-def relay(serial, port, master, exited, dashboard=False):
+def relay(serial, port, master, exited, dashboard=False, workspace=False, proxy=None):
     for fd in (serial, port, master):
         os.set_blocking(fd, False)
     inbox = Inbox(Path("/workspace/run"))
     control = b""
     buffer, to_shell, to_android = bytearray(), bytearray(), bytearray()
+    task = None
+    def dispatch(kind, payload):
+        nonlocal task
+        if kind == 9:
+            import project_env
+            try:
+                project_env.change(Path('/workspace/run/project-env'), payload)
+                result = 1
+            except (ValueError, OSError):
+                result = 0
+            to_android.extend(HEADER.pack(9,1) + bytes([result]))
+        elif task is None:
+            task = pool.submit(desk_request, payload, proxy)
+        else:
+            to_android.extend(HEADER.pack(8,17) + payload[:16] + b'!')
+
+    if workspace:
+        from concurrent.futures import ThreadPoolExecutor
+        pool = ThreadPoolExecutor(max_workers=1)
+        to_android.extend(HEADER.pack(10, 1) + bytes([1]))
     connected = False
     retry = 0
     drain_until = None
@@ -287,6 +330,13 @@ def relay(serial, port, master, exited, dashboard=False):
         # serial and the shell pidfd even while either side is backpressured.
         reads, writes = [serial], []
         deadline = heartbeat
+        if task is not None:
+            if task.done():
+                answer = task.result()
+                task = None
+                to_android.extend(HEADER.pack(8,len(answer)) + answer)
+            else:
+                deadline = min(deadline,now+0.05)
         if dashboard:
             if now >= next_sample:
                 current = agent_snapshot(Path('/workspace'))
@@ -335,7 +385,7 @@ def relay(serial, port, master, exited, dashboard=False):
                     raise OSError(errno.EIO, "terminal port closed")
                 connected = True
                 buffer.extend(chunk)
-                consume(buffer, master, to_shell, inbox, to_android)
+                consume(buffer, master, to_shell, inbox, to_android, dispatch if workspace else None)
         except BlockingIOError:
             pass
         except OSError as error:
@@ -476,7 +526,8 @@ def run(serial, port):
                 raise RuntimeError("terminal login failed")
             exited = os.pidfd_open(pid)
             try:
-                relay(serial, port, master, exited,
+                relay(serial, port, master, exited, proxy=proxy,
+                      workspace="emocio.workspace=1" in Path("/proc/cmdline").read_text().split(),
                       dashboard="emocio.dashboard=1" in Path("/proc/cmdline").read_text().split())
             finally:
                 os.close(exited)

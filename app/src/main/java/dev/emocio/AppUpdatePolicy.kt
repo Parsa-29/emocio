@@ -14,6 +14,13 @@ internal data class UpdateIdentity(val name: String, val version: String, val co
                                    val minSdk: Int, val debug: Boolean)
 
 internal object AppUpdatePolicy {
+    fun eligible(debug: Boolean, selfService: Boolean, lab: Boolean, sdk: Int, abi: String?): Boolean =
+        !debug && selfService && !lab && sdk in 34..36 && abi == "arm64-v8a"
+
+    // Use wall time across reboots. Rebase the saved attempt if the user reset the clock.
+    fun due(enabled: Boolean, lastAttempt: Long, now: Long): Boolean =
+        enabled && (lastAttempt <= 0 || lastAttempt > now || now - lastAttempt >= 86_400_000L)
+
     private const val REPO = "Parsa-29/emocio"
     const val RELEASES = "https://api.github.com/repos/$REPO/releases?per_page=100"
     private const val NUMBER = "(0|[1-9][0-9]{0,8})"

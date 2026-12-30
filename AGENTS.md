@@ -33,3 +33,5 @@ For the one-tap flow use the debug APK on the ARM64 Emocio_API_36 emulator. Use 
 For the online debug exercise see [lab/linux/APP.md](lab/linux/APP.md). Verify the same Git workspace hash and file after Stop and after Android process death. Run connected tests before sign-in. Only the user handles their device code at OpenAI. Keep auth out of logs, screenshots, backups and the project disk. Separate TLS, account state, completed model turn, saved guest commit and host verification. Never auto-submit or retry an account-backed task. For GitHub follow the same guide. Keep tokens in session memory, use test doubles for private access, preserve the primary AVD workspace and publish changes only to a reviewed local Git head.
 
 For beta 2 setup, recovery, update and invitation checks, follow [the local validation guide](docs/beta2-local.md). Keep older signed repair catalogs available.
+
+For the Catalog 6 workspace, follow [beta.4 local checks](docs/beta4-local.md). Run the disposable workspace test before managed recovery. Verify the guest helpers after any runtime change.

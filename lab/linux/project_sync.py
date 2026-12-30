@@ -18,13 +18,13 @@ EXCLUDED = set(("node_modules venv vendor __pycache__ target build dist cache ca
                 "deriveddata pods env auth auth.json cookies cookies.sqlite logins.json chrome "
                 "chromium firefox profiles browser default sessions").split())
 SENSITIVE = re.compile(
-    r"(?i)(^|[._-])(auth|cookies?|credentials?|secrets?|passwords?|tokens?|id_(rsa|dsa|ecdsa|ed25519)|"
+    r"(?i)(^|[._-])(dotenv|env|auth|cookies?|credentials?|secrets?|passwords?|tokens?|id_(rsa|dsa|ecdsa|ed25519)|"
     r"google-services|service[-_]?account|api[-_]?keys?)([._-]|$)|"
     r"\.(pem|key|pfx|p12|p8|keystore|jks|kdbx|der|o|a|dylib|so|dll|exe|node|pyc|class|jar|apk|wasm|app|bin|zip|gz)$")
 SECRET = re.compile(
     r"(?i)-----BEGIN [^\n]*PRIVATE KEY|\bBearer\s+\S+|(?:sk-|gh[pousr]_|github_pat_|AKIA)\S{8,}|"
     r"""(?:token|secret|password|cookie|authorization|api[_-]?key)['"]?\s*[:=]\s*\S|"""
-    r"https?://[^/\s]+@|[?&](?:key|signature|token)=")
+    r"://[^/\s]+@|[?&](?:key|signature|token)=")
 
 
 def validate(path, data):

@@ -16,6 +16,7 @@ environment = {key: os.environ[key] for key in (
 environment.update(PATH="/run/emocio:/usr/local/bin:/usr/bin:/bin",
                    HOME=account.pw_dir, GIT_TERMINAL_PROMPT="0", GIT_PAGER="cat",
                    GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
-if sys.argv[1:6] == ["python3", "-I", "-S", "-B", "/run/emocio/harness.py"]:
+if (sys.argv[1:5] == ["python3", "-I", "-S", "-B"]
+        and sys.argv[5:6] in (["/run/emocio/harness.py"], ["/run/emocio/portable.py"])):
     environment["EMOCIO_SHARED_PROJECT"] = "1"
 os.execvpe(sys.argv[1], sys.argv[1:], environment)
