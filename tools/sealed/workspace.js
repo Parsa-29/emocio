@@ -193,11 +193,18 @@ globalThis.workspacePanel = function ({ byId, send, encode, decode, credential }
     return 'History refreshed';
   }
   function action(id, fn) { byId('desk-'+id).onclick = () => run(fn); }
-  open.onclick = () => {
-    if (!peer || panel.open) return;
+  function showPanel(activity = false) {
+    if (!peer || panel.open || busy) return;
     panel.showModal();
-    run(() => list());
-  };
+    run(async () => {
+      const status = await list();
+      if (!activity) return status;
+      const result = await history();
+      jobs.scrollIntoView?.({block:'nearest'});
+      return result;
+    });
+  }
+  open.onclick = () => showPanel();
   panel.oncancel = event => { event.preventDefault(); byId('desk-close').onclick(); };
   byId('desk-close').onclick = () => {
     if (busy || (dirty() && !confirm('Discard your unsaved text?'))) return;
@@ -237,5 +244,5 @@ globalThis.workspacePanel = function ({ byId, send, encode, decode, credential }
     await request('start',{kind,confirm:true});
     return history();
   });
-  return {bind,receive};
+  return {bind,receive,showPanel};
 };

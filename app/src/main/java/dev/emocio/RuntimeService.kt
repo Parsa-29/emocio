@@ -14,7 +14,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import java.util.Locale
 
-/** A user start or a previously approved terminal boot. Never replay commands or restart on process death. */
+/** Non-sticky. Only the foreground UI or a previously approved terminal boot may start the service. */
 class RuntimeService : Service() {
     private var status = ServiceStatus.INACTIVE
     private var observing = false
@@ -48,8 +48,10 @@ class RuntimeService : Service() {
                     intent.getBooleanExtra("update", false))
                 update(LocalRuntime.state)
             }
-        } else if (observing && intent?.action == STOP) {
+        } else if (intent?.action == STOP) {
+            // A notification can outlive the process that posted it.
             LocalRuntime.stop(applicationContext)
+            if (!observing) stopSelf(startId)
         } else if (!observing) {
             stopSelf(startId)
         }

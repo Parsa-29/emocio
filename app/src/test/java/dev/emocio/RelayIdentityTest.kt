@@ -22,6 +22,31 @@ class RelayIdentityTest {
         }
     }
 
+    @Test fun relayIdCannotReadAnotherPrivateFileThroughALink() {
+        val directory = folders.newFolder()
+        val other = folders.newFile().apply { writeBytes(ByteArray(16)) }
+        java.nio.file.Files.createSymbolicLink(directory.resolve("relay-id").toPath(), other.toPath())
+        assertThrows(IllegalStateException::class.java) { RelayIdentity.load(directory) }
+    }
+
+    @Test fun browserAddressRequiresACanonicalDeviceAndThePinnedLabOrigin() {
+        val base = "https://127.0.0.1:19444/d/"
+        val id = RelayIdentity.load(folders.newFolder())
+        if (BuildConfig.PRODUCTION_RELAY) {
+            assertThrows(IllegalStateException::class.java) { RelayIdentity.address(id, labBase = base) }
+            assertEquals("https://app.emocio.dev/d/$id", RelayIdentity.address(id, hosted = true, managed = true))
+        } else {
+            assertEquals(base + id, RelayIdentity.address(id, labBase = base))
+        }
+        assertThrows(IllegalArgumentException::class.java) { RelayIdentity.address("$id#extra", hosted = true) }
+        if (BuildConfig.PRODUCTION_RELAY) {
+            assertThrows(IllegalStateException::class.java) { RelayIdentity.address(id, labBase = "https://example.invalid/d/") }
+        } else {
+            assertThrows(IllegalArgumentException::class.java) { RelayIdentity.address(id, labBase = "https://example.invalid/d/") }
+        }
+        assertThrows(IllegalArgumentException::class.java) { RelayIdentity.address(id, labBase = base, managed = true) }
+    }
+
     @Test fun damagedIdentityDoesNotSilentlyReplaceTheAddress() {
         val directory = folders.newFolder()
         RelayIdentity.load(directory)

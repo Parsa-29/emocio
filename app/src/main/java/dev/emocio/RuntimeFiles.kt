@@ -22,7 +22,7 @@ class RuntimeFiles(private val root: File, private val images: File = root,
     internal var verified: ((Int, Long) -> Unit)? = null
     private data class Asset(val name: String, val bytes: Long, val digest: String)
 
-    private val reserve = 192L * 1024 * 1024
+    private val reserve = RuntimeResources.reserveBytes
     private val workspace = "workspace.ext4"
     private val terminal = "terminal.ext4"
 
@@ -79,7 +79,8 @@ class RuntimeFiles(private val root: File, private val images: File = root,
                 // Charge only allocated blocks during replacement. Keep the old image
                 // until the entire new logical image has been hashed and synced.
                 val source = java.io.DataInputStream(input)
-                var budget = if (sparse && output != null) available() - reserve else Long.MAX_VALUE
+                var budget = Long.MAX_VALUE
+                var untilRefresh = 0L
                 while (count < asset.bytes) {
                     val n = minOf(buffer.size.toLong(), asset.bytes - count).toInt()
                     source.readFully(buffer, 0, n)
@@ -90,8 +91,15 @@ class RuntimeFiles(private val root: File, private val images: File = root,
                         // Sparse holes retain future room for APK updates on the emulator.
                         output.channel.position(count)
                     } else if (output != null) {
+                        // Re-sample while extracting large images so another app cannot
+                        // silently consume the space reserved at the initial preflight.
+                        if (untilRefresh <= 0) {
+                            budget = minOf(budget, available() - reserve)
+                            untilRefresh = 4L * 1048576
+                        }
+                        if (budget < n) throw NoRuntimeSpace()
                         budget -= n
-                        if (budget < 0) throw NoRuntimeSpace()
+                        untilRefresh -= n
                         output.write(buffer, 0, n)
                     }
                     // A cached image can still fail its digest. Credit it only once validated.
@@ -120,7 +128,7 @@ class RuntimeFiles(private val root: File, private val images: File = root,
                             }
                         }
                     }
-                    if (sparse && available() < reserve) throw NoRuntimeSpace()
+                    if (available() < reserve) throw NoRuntimeSpace()
                     if (seed) {
                         // One app-private writer. Same directory, no overwrite, no hard link on Android.
                         Files.move(part.toPath(), file.toPath())

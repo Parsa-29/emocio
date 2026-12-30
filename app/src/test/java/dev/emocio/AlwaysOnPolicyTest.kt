@@ -15,12 +15,30 @@ class AlwaysOnPolicyTest {
         runtime.resolve("terminal.ext4").writeBytes(byteArrayOf(1))
         assertFalse(ready())
         dir.resolve("device-enrolled-v1").createNewFile()
+        assertFalse(ready())
+        assertFalse(dir.resolve("relay-id").exists())
+        RelayIdentity.load(dir)
         assertTrue(ready())
         assertFalse(ready(true))
         runtime.resolve("agents-ready-v1").createNewFile()
         assertTrue(ready(true))
         runtime.resolve("terminal.ext4").delete()
         assertFalse(ready(true))
+    }
+
+    @Test fun unattendedStartRefusesLinkedOrEmptyRuntimeFiles() {
+        val dir = folder.newFolder()
+        RelayIdentity.load(dir)
+        dir.resolve("device-enrolled-v1").createNewFile()
+        val runtime = dir.resolve("runtime").apply { mkdir() }
+        runtime.resolve("active").writeText("catalog")
+        val disk = runtime.resolve("terminal.ext4")
+        val other = folder.newFile().apply { writeBytes(byteArrayOf(1)) }
+        java.nio.file.Files.createSymbolicLink(disk.toPath(), other.toPath())
+        assertFalse(managedRuntimeReady(dir, false))
+        assertTrue(disk.delete())
+        disk.createNewFile()
+        assertFalse(managedRuntimeReady(dir, false))
     }
 
     @Test fun offlineWaitsAndRecoveryHasOneAttemptAtATime() {

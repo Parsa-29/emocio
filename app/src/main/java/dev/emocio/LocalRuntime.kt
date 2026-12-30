@@ -15,6 +15,16 @@ import java.util.concurrent.TimeUnit
 
 private const val TAG = "EmocioVM"
 
+private fun bootCount(context: Context) = runCatching {
+    android.provider.Settings.Global.getInt(context.contentResolver, android.provider.Settings.Global.BOOT_COUNT)
+}.getOrDefault(-1)
+
+private fun terminalDisk(root: File): TerminalDisk {
+    val stat = Os.lstat(File(root, "terminal.ext4").path)
+    check(android.system.OsConstants.S_ISREG(stat.st_mode) && stat.st_size > 0)
+    return TerminalDisk(stat.st_dev, stat.st_ino, stat.st_size)
+}
+
 /** Process-scoped to survive activity recreation. A VM starts from the UI or a previously approved terminal boot. */
 object LocalRuntime {
     private val main = Handler(Looper.getMainLooper())
@@ -47,8 +57,45 @@ object LocalRuntime {
         listeners.toList().forEach { it(snapshot) }
     }
 
-    fun start(context: Context, terminal: Boolean = false, update: Boolean = false) {
+    private var checkpoint: RuntimeCheckpoint? = null
+    private data class Resume(val mode: RecoveryMode, val disk: TerminalDisk?)
+    private var resume: Resume? = null
+
+    private fun disarm(context: Context) {
+        // A Stop action may arrive before any start in this process.
+        (checkpoint ?: RuntimeCheckpoint(context.noBackupFilesDir.resolve("runtime"))).clear()
+    }
+
+    // Only the foreground activity may consume this one-shot marker. An OS boot,
+    // foreground-service restart or plain pending-setup hint cannot start Linux.
+    internal fun recoverInterrupted(context: Context) {
+        if (state.phase != LocalPhase.IDLE || pendingAuto != null || !available(context)) return
+        val root = context.noBackupFilesDir.resolve("runtime")
+        val record = RuntimeCheckpoint(root)
+        if (!Files.isDirectory(root.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) return
+        if (AlwaysOn.enabled(context) || trustUpdates != 0 ||
+            (BuildConfig.DEVICE_ENROLLMENT && (!RelayEnrollment.registered(context.noBackupFilesDir) ||
+                !RelayIdentity.present(context.noBackupFilesDir)))) {
+            record.clear()
+            return
+        }
+        val disk = runCatching { terminalDisk(root) }.getOrNull()
+        val mode = record.take(bootCount(context), SystemClock.elapsedRealtime(), disk,
+            SetupJournal(root).pending(), installed(context)) ?: return
+        if (mode == RecoveryMode.TERMINAL && BuildConfig.SELF_SERVICE &&
+            !managedRuntimeReady(context.noBackupFilesDir, true)) return
+        requestStart(context, true, mode == RecoveryMode.UPDATE, Resume(mode, disk))
+    }
+
+    fun start(context: Context, terminal: Boolean = false, update: Boolean = false) =
+        requestStart(context, terminal, update, null)
+
+    private fun requestStart(context: Context, terminal: Boolean, update: Boolean, interrupted: Resume?) {
         if (current != null || state.serviceActive || !available(context)) return
+        disarm(context)
+        checkpoint = if (terminal && interrupted == null && auto == null)
+            RuntimeCheckpoint(context.noBackupFilesDir.resolve("runtime")) else null
+        resume = interrupted
         pendingAuto = null
         publish(LocalState(LocalPhase.INSTALLING, terminal = terminal))
         try {
@@ -64,17 +111,23 @@ object LocalRuntime {
 
     internal fun startSession(context: Context, terminal: Boolean = false, update: Boolean = false) {
         if (current != null || pendingRecovery != null || !available(context)) return
-        launchSession(context, terminal, TerminalRecovery(), null, update)
+        // An old service intent is never authorization for a fresh process to boot.
+        if (state.phase != LocalPhase.INSTALLING && state.phase != LocalPhase.STOPPING) return
+        val interrupted = resume
+        resume = null
+        launchSession(context, terminal, TerminalRecovery(), interrupted?.disk, update,
+            resumeSetup = interrupted?.mode == RecoveryMode.INSTALL || interrupted?.mode == RecoveryMode.UPDATE)
     }
 
     private fun launchSession(context: Context, terminal: Boolean, recovery: TerminalRecovery,
-                              disk: TerminalDisk?, update: Boolean = false) {
+                              disk: TerminalDisk?, update: Boolean = false, resumeSetup: Boolean = false) {
         if (state.phase == LocalPhase.STOPPING) {
             publish(LocalState(LocalPhase.STOPPED, terminal = terminal))
             return
         }
         if (terminal) latestBenchmark = null
-        val session = Session(context.applicationContext as android.app.Application, terminal, disk, update)
+        val session = Session(context.applicationContext as android.app.Application, terminal, disk, update,
+            checkpoint, resumeSetup)
         TerminalIO.bind(session.pty)
         current = session
         publish(LocalState(LocalPhase.INSTALLING, terminal = terminal))
@@ -101,6 +154,7 @@ object LocalRuntime {
                 web = null
                 TerminalIO.bind(null)
                 if (delay == null || saved == null) {
+                    checkpoint?.clear()
                     if (auto != null) disableAuto(context)
                     publish(result.copy(terminal = terminal, retryUpdate = update && !session.ready))
                     return@post
@@ -112,6 +166,7 @@ object LocalRuntime {
                         if (pendingRecovery !== this) return
                         pendingRecovery = null
                         if (!available(context)) {
+                            checkpoint?.clear()
                             if (auto != null) disableAuto(context)
                             publish(LocalState(LocalPhase.FAILED, terminal = true))
                             return
@@ -258,6 +313,7 @@ object LocalRuntime {
                     publish(state.copy(browser = status, waitingNetwork = offline,
                         webEnabled = true, sealedAddress = auto?.address))
                 }, { disableAuto(context) })
+                checkpoint?.clear()
                 auto = relay
                 AlwaysOn.set(context, true)
                 if (state.phase == LocalPhase.READY) relay.start() else start(context, terminal = true)
@@ -268,6 +324,7 @@ object LocalRuntime {
     }
 
     private fun disableAuto(context: Context) {
+        disarm(context)
         pendingAuto = null
         if (AlwaysOn.enabled(context)) AlwaysOn.set(context, false)
         val previous = auto
@@ -412,6 +469,7 @@ object LocalRuntime {
     }
 
     fun stop(context: Context, preservePreference: Boolean = false) {
+        disarm(context)
         pendingAuto = null
         if (!preservePreference && AlwaysOn.enabled(context)) AlwaysOn.set(context, false)
         auto?.let {
@@ -440,19 +498,17 @@ object LocalRuntime {
 data class BootBenchmark(val sample: GuestSample, val limits: GuestLimits, val bootMs: Long,
                          val measuredAt: Long, val virtual: Boolean)
 
-private data class TerminalDisk(val device: Long, val inode: Long, val size: Long)
-
 private class Session(private val context: android.app.Application, private val terminal: Boolean,
-                      private val expected: TerminalDisk?, private val update: Boolean) {
+                      private val expected: TerminalDisk?, private val update: Boolean,
+                      private val checkpoint: RuntimeCheckpoint?, resumeSetup: Boolean) {
     val isTerminal get() = terminal
     var disk: TerminalDisk? = null
         private set
     var acknowledged = false
         private set
 
-    private fun terminalDisk(): TerminalDisk {
-        val stat = Os.lstat(File(root, "terminal.ext4").path)
-        return TerminalDisk(stat.st_dev, stat.st_ino, stat.st_size)
+    private fun arm(mode: RecoveryMode, disk: TerminalDisk?) {
+        checkpoint?.arm(mode, bootCount(context), SystemClock.elapsedRealtime(), disk)
     }
 
     var benchmark: BootBenchmark? = null
@@ -484,7 +540,7 @@ private class Session(private val context: android.app.Application, private val 
     private val native = File(context.applicationInfo.nativeLibraryDir)
     private val journal = SetupJournal(root)
     private val agentReceipt = File(root, "agents-ready-v1")
-    private val setup = BuildConfig.SELF_SERVICE && terminal && expected == null &&
+    private val setup = BuildConfig.SELF_SERVICE && terminal && (expected == null || resumeSetup) &&
         RelayEnrollment.registered(context.noBackupFilesDir) &&
         !(agentReceipt.isFile && File(root, "terminal.ext4").isFile)
 
@@ -555,7 +611,7 @@ private class Session(private val context: android.app.Application, private val 
             Log.i(TAG, "Starting under UID ${android.os.Process.myUid()}")
             if (!root.isDirectory && !root.mkdirs()) throw IOException("Runtime storage")
             // Never let recovery create a fresh seed in place of a lost workspace.
-            if (expected != null) check(terminalDisk() == expected)
+            if (expected != null) check(terminalDisk(root) == expected)
             var last = -1
             var step = ""
             var sampled = 0L
@@ -569,13 +625,20 @@ private class Session(private val context: android.app.Application, private val 
                     report(LocalState(LocalPhase.INSTALLING, percent, kind, estimate = estimate))
                 }
             }
+            // Verifying a large installed guest can outlive the foreground process.
+            if (terminal && !update && !setup && checkpoint != null && LocalRuntime.installed(context) &&
+                root.resolve("terminal.ext4").exists()) arm(RecoveryMode.TERMINAL, terminalDisk(root))
             val prepared = if (BuildConfig.RUNTIME_BASE.isEmpty()) {
                 RuntimeFiles(root) { android.os.StatFs(root.path).availableBytes }.install(
                     text(if (terminal) "terminal.txt" else "manifest.txt"), ::asset
                 ) { progress("", it) }
                 PreparedRuntime(root) {}
             } else {
-                if (terminal && (update || setup || !root.resolve("active").isFile)) journal.begin(update)
+                if (terminal && (update || setup || !root.resolve("active").isFile)) {
+                    journal.begin(update)
+                    val previous = if (root.resolve("terminal.ext4").exists()) terminalDisk(root) else null
+                    arm(if (update) RecoveryMode.UPDATE else RecoveryMode.INSTALL, previous)
+                }
                 val feed = RuntimeFeed(root, BuildConfig.RUNTIME_BASE, BuildConfig.RUNTIME_KEY, ::checkRunning)
                 feed.install(terminal, update, ::progress)
             }
@@ -589,10 +652,14 @@ private class Session(private val context: android.app.Application, private val 
                 profiles.forEach { Files.deleteIfExists(File(root, it.socket).toPath()) }
             }
             val limits = DeviceReport.limits(context) ?: return LocalState(LocalPhase.FAILED, detail = "memory")
+            if (android.os.StatFs(root.path).availableBytes < RuntimeResources.reserveBytes) throw NoRuntimeSpace()
             val boot = SystemClock.elapsedRealtime()
             if (terminal) {
-                disk = terminalDisk()
+                disk = terminalDisk(root)
                 if (expected != null) check(disk == expected)
+                if (BuildConfig.RUNTIME_BASE.isNotEmpty() && (update || setup || !root.resolve("active").isFile))
+                    arm(if (update) RecoveryMode.UPDATE else RecoveryMode.INSTALL, disk)
+                else arm(RecoveryMode.TERMINAL, disk)
             }
             val process = launch(limits, prepared.images)
             child = process
@@ -637,6 +704,7 @@ private class Session(private val context: android.app.Application, private val 
                                 prepared.activate()
                                 // Keep the shell private until setup completes.
                                 if (events.setupFailed) {
+                                    checkpoint?.clear()
                                     setupRejected = true
                                     shutdown.stop()
                                     shutdown.ready()
@@ -644,6 +712,7 @@ private class Session(private val context: android.app.Application, private val 
                                 }
                                 if (setup) check(agentReceipt.createNewFile() || agentReceipt.isFile)
                                 if (terminal && (update || journal.pending() == RestartSetup.INSTALL)) journal.clear()
+                                if (terminal) arm(RecoveryMode.TERMINAL, disk)
                             }
                             if (terminal && phase == LocalPhase.READY) {
                                 benchmark = BootBenchmark(checkNotNull(events.sample), limits,

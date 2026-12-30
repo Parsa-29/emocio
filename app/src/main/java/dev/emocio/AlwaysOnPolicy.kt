@@ -1,12 +1,18 @@
 package dev.emocio
 
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 
 /** Never initiate enrollment or agent setup from an unattended boot. */
 internal fun managedRuntimeReady(directory: File, selfService: Boolean): Boolean {
     val root = directory.resolve("runtime")
-    return RelayEnrollment.registered(directory) && root.resolve("active").isFile &&
-        root.resolve("terminal.ext4").isFile && (!selfService || root.resolve("agents-ready-v1").isFile)
+    fun present(name: String) = root.resolve(name).let {
+        Files.isRegularFile(it.toPath(), NOFOLLOW_LINKS) && it.length() > 0
+    }
+    return RelayEnrollment.registered(directory) && RelayIdentity.present(directory) &&
+        Files.isDirectory(root.toPath(), NOFOLLOW_LINKS) && present("active") && present("terminal.ext4") &&
+        (!selfService || Files.isRegularFile(root.resolve("agents-ready-v1").toPath(), NOFOLLOW_LINKS))
 }
 
 /** One instance per running VM. All transitions are confined to the main thread. */

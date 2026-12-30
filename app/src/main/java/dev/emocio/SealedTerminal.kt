@@ -30,8 +30,8 @@ internal class SealedTerminal(
     private val trustKeys: () -> List<javax.crypto.SecretKey> = { emptyList() },
     private val automatic: Boolean = false,
     labRelay: String = BuildConfig.LAB_RELAY,
-    labBase: String = BuildConfig.LAB_BROWSER_BASE,
     private val managed: Boolean = false,
+    val address: String = RelayIdentity.address(id, hosted != null, managed = managed),
     private val serverStatus: () -> ByteArray? = { null },
     private val persistStop: () -> Boolean = { false }
 ) : WebEndpoint {
@@ -51,7 +51,6 @@ internal class SealedTerminal(
         require(!managed || hosted != null)
     }
 
-    val address = RelayIdentity.address(id, hosted != null, labBase, managed)
     private val origin = when {
         hosted == null -> "https://$labRelay"
         managed && BuildConfig.ENROLLMENT_LAB -> "http://127.0.0.1:19446"

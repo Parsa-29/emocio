@@ -92,7 +92,7 @@ private fun AlertDialog.showSecure() {
 }
 
 internal enum class StudioAction {
-    STATUS, LOGIN, LOGOUT, RUN, REMOTE, PAIR, UNPAIR, SETUP, LIST, WHERE, NEW, USE, WORKTREE, CLONE, RECEIVE, PLAN, TOOLS, SPACE, DIFF, SUPERVISE, RECONNECT, DEV, VERIFY, COMPATIBILITY, OVERVIEW, HEALTH;
+    UPGRADE_CLAUDE, STATUS, LOGIN, LOGOUT, RUN, REMOTE, PAIR, UNPAIR, SETUP, LIST, WHERE, NEW, USE, WORKTREE, CLONE, RECEIVE, PLAN, TOOLS, SPACE, DIFF, SUPERVISE, RECONNECT, DEV, VERIFY, COMPATIBILITY, OVERVIEW, HEALTH;
 
     fun command(argument: String = ""): String? {
         val valid = when (this) {
@@ -103,6 +103,7 @@ internal enum class StudioAction {
             else -> argument.isEmpty()
         }
         if (!valid) return null
+        if (this == UPGRADE_CLAUDE) return "apk add --no-cache --upgrade claude-code && claude --version"
         if (this == VERIFY) return "emocio dev verify"
         if (this == COMPATIBILITY) return "emocio harness compatibility /run/incoming"
         if (this == SETUP) return "setup-claude"
@@ -133,6 +134,7 @@ internal class StudioPalette(private val host: Activity, private val send: (Stri
     }
 
     private fun label(action: StudioAction) = when (action) {
+        StudioAction.UPGRADE_CLAUDE -> R.string.update_claude
         StudioAction.SUPERVISE -> R.string.studio_supervise
         StudioAction.RECONNECT -> R.string.studio_reconnect
         StudioAction.DEV -> R.string.studio_dev
@@ -246,12 +248,14 @@ internal class StudioPalette(private val host: Activity, private val send: (Stri
         }
     }
 
-    fun previewLogin(name: String, status: Boolean = false, setup: Boolean = false) {
-        val action = if (setup && name == "claude") StudioAction.SETUP else if (status) StudioAction.STATUS else StudioAction.LOGIN
-        action.command(if (action == StudioAction.SETUP) "" else name)?.let { confirm(it, true) }
+    fun previewAction(name: String, action: StudioAction) {
+        val command = ControlCenter.command(LocalRuntime.state, name, action) ?: return
+        confirm(command, action !in listOf(StudioAction.SETUP, StudioAction.UPGRADE_CLAUDE, StudioAction.TOOLS)) {
+            ControlCenter.command(LocalRuntime.state, name, action) == command
+        }
     }
 
-    private fun confirm(command: String, agent: Boolean) {
+    private fun confirm(command: String, agent: Boolean, current: () -> Boolean = { true }) {
         val warning = host.getString(R.string.studio_warning, command) +
             if (agent) "\n\n" + host.getString(R.string.studio_agent) else ""
         val preview = SpannableString(warning).apply {
@@ -268,7 +272,7 @@ internal class StudioPalette(private val host: Activity, private val send: (Stri
             setOnClickListener {
                 if (box === dialog && box.isShowing) {
                     dismiss()
-                    send(command)
+                    if (current()) send(command) else Toast.makeText(host, R.string.terminal_error, Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -497,9 +501,11 @@ class TerminalActivity : Activity() {
                     replaying = true
                     TerminalIO.attach(output, ::showPrivateOutput)
                     replaying = false
-                    intent.getStringExtra("previewLogin")?.let {
-                        intent.removeExtra("previewLogin")
-                        studio.previewLogin(it, intent.getBooleanExtra("status", false), intent.getBooleanExtra("setup", false))
+                    intent.getStringExtra("agentName")?.let { name ->
+                        val requested = intent.getStringExtra("agentAction")
+                        intent.removeExtra("agentName")
+                        intent.removeExtra("agentAction")
+                        StudioAction.entries.firstOrNull { it.name == requested }?.let { studio.previewAction(name, it) }
                     }
                 }
                 TerminalIO.resize(cols, rows)

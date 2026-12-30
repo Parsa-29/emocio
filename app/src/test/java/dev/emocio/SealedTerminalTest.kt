@@ -79,7 +79,7 @@ class SealedTerminalTest {
     }
 
     private var endpoint = SealedTerminal(id, states::add, states::add, { time }, ::Request, labRelay = "10.0.2.2:19443",
-            labBase = "https://127.0.0.1:19444/d/")
+            address = "https://127.0.0.1:19444/d/$id")
     private lateinit var key: ByteArray
 
     @After fun stop() {
@@ -228,7 +228,7 @@ class SealedTerminalTest {
     @Test fun trustedSessionPinsTheFirstProvenSlotAndDoesNotShareReplay() {
         val master = javax.crypto.spec.SecretKeySpec(seed, "HmacSHA256")
         endpoint = SealedTerminal(id, states::add, states::add, { time }, ::Request, labRelay = "10.0.2.2:19443",
-            labBase = "https://127.0.0.1:19444/d/", trustKeys = { listOf(master) })
+            address = "https://127.0.0.1:19444/d/$id", trustKeys = { listOf(master) })
         endpoint.start()
         state(BrowserStatus.PAIR)
         val offer = request("open")
@@ -252,7 +252,7 @@ class SealedTerminalTest {
 
     private fun automated(keys: List<javax.crypto.SecretKey> = listOf(trustedKey)) {
         endpoint = SealedTerminal(id, states::add, states::add, { time }, ::Request, labRelay = "10.0.2.2:19443",
-            labBase = "https://127.0.0.1:19444/d/",
+            address = "https://127.0.0.1:19444/d/$id",
             trustKeys = { keys }, automatic = true)
         endpoint.start()
     }

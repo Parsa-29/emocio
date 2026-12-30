@@ -2,6 +2,20 @@
 
 Run these commands from the Emocio repository on a trusted Mac. Use Python 3.11 or later, local Git for the optional state test and an existing OpenSSL 3 with CMS AES-GCM support for the disposable vault check. The CLI reuses the repository's GitHub and harness checks. It never signs in, starts an agent, fetches dependencies or runs imported commands. Select only synthetic test data in the emulator lab.
 
+## Move a workspace from a Mac
+
+1. Pause editors and agents. In Finder, double-click **Move workspace.command** in this directory. Choose one reviewed project and a private location outside it. Use a stable parent directory that only you can write to.
+2. Read the Terminal list, exclusions and SHA-256 values. Inspect the source text for private data or unsafe instructions. Type `yes` to create a new local copy or press Return to cancel. Keep the report open for comparison. This step does not connect to Android.
+3. In a paired Catalog 6 browser, open **Dashboard → Move from Mac**. Select the entire new `Emocio-…` folder. Check the file list and compare the project SHA-256 with Terminal. Choose **Send files**. Compare the Linux **Ready** digest too. Run `emocio inbox` and then `emocio receive NAME` with a new project name.
+4. If the browser offers **Continue with skills**, finish the project import first. Check `emocio where`. Select that button and review the destination paths and second SHA-256 before sending. Compare the Linux digest. Run `emocio portable harness` to see changes, missing tools and conflicts. Repeat with `--approve APPROVAL` only after reviewing the guest plan. Run `emocio discard --confirm` after verifying the import. The [transfer guide](../../docs/portable.md) covers recovery and conflict handling.
+5. **Dashboard → Open files** opens the active project. **View activity** checks job history without starting a task. The dashboard flags low battery, low free space or high heat from the current Android report. Process labels alone cannot verify sign-in.
+
+The guest has one inbox, so the project and optional assistant files require separate consent. A disconnect or a new selection clears the pending second step. Check the inbox before retrying. Use **Upload reviewed folder** with just the `project` or `assistant` subfolder to retry a single stage. Compare the corresponding digest. The local `workspace.json` receipt helps detect changed files. It cannot authenticate the source.
+
+The copy is plaintext. It includes eligible working files, including untracked and ignored files. The [harness rules](../harness/README.md) select project instructions, supported skills and their direct references separately. MCP settings become disabled review records. Commands, launch arguments, configuration values and sign-ins are excluded. Check for secrets embedded in other text yourself. The launcher never searches your home profile for skills, enables an integration or runs project code. Imported instructions may influence future agent sessions.
+
+For the same workflow without Finder, run `tools/migration/emocio workspace SOURCE NEW_FOLDER --review`. Omit `--review` for a JSON preview. Repeat with `--approve PREVIEW_DIGEST` from its `approval` field to create the reviewed copy. The preview binds both selections and the destination. Keep the original Mac project unchanged until review finishes.
+
 ## Mac project handoff
 
 Run the local launcher in this checkout. No npm install is needed. For a synthetic rehearsal, create a disposable example project, review its working tree and stage a private folder.

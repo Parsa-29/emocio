@@ -110,3 +110,24 @@
 #desk-jobs { white-space:pre-wrap; margin-block:16px; font:13px/1.6 var(--mono); overflow-wrap:anywhere; }
 #desk-jobs div, #workspace details { padding-block:12px; border-top:1px solid var(--line); }
 #workspace summary { cursor:pointer; }
+
+#overview { width: min(740px, 100% - 20px); }
+#dashboard-actions details { margin: 14px 0 18px; line-height: 1.55; color: #c6d4e7; font-size: 13px; }
+#dashboard-actions summary { cursor: pointer; }
+#dashboard-actions li { margin-bottom: 8px; }
+#dashboard-actions code { display:inline; padding: 1px 4px; border-radius: 4px; }
+.shortcuts { display:grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.shortcuts button { text-align:left; padding: 14px; font-size: 15px; font-weight: 650; border-radius: 10px; }
+.shortcuts span { display:block; margin-top: 5px; color:#c6d4e7; font-size: 12px; font-weight: 400; }
+#dashboard-import, #workspace-next { color:var(--mint); border-color:#417e77; background:#132e30; }
+#dashboard-import:hover:enabled, #workspace-next:hover:enabled { background:#204445; }
+#dashboard-tip:not(:empty) { padding: 12px; color:#ffe5af; border-left:3px solid #efc887; background:#312b25; }
+@media (min-width: 640px) {
+  #server-status .metrics { grid-template-columns:repeat(3, minmax(0, 1fr)); }
+  #server-status .metrics > div:last-child { grid-column:auto; }
+}
+@media (max-width: 639px) {
+  .shortcuts { grid-template-columns:1fr; gap:6px; }
+  .shortcuts button { padding: 10px 14px; }
+  .shortcuts span { margin-top:2px; }
+}
