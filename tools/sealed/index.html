@@ -42,31 +42,52 @@
   <dialog id="overview" class="panel" aria-labelledby="overview-title">
     <div class="panel-heading">
       <div>
-        <div class="eyebrow">Emocio / Local lab</div>
+        <div class="eyebrow" id="dashboard-mode">Emocio</div>
         <h2 id="overview-title">Dashboard</h2>
       </div>
       <button id="overview-close" autofocus>Back to terminal</button>
     </div>
     <div id="session-kind"></div>
-    <dl class="metrics">
-      <div><dt>Active project</dt><dd id="metric-project">—</dd></div>
-      <div><dt>Linux uptime</dt><dd id="metric-uptime">—</dd></div>
-      <div><dt>Available RAM</dt><dd id="metric-memory">—</dd></div>
-      <div><dt>Free disk</dt><dd id="metric-disk">—</dd></div>
-    </dl>
-    <p id="last-sample" aria-live="polite"></p>
-    <button id="refresh-guest">Run emocio overview</button>
-    <h3>Project tools</h3>
-    <div class="commands">
-      <button id="guest-agents">Agent health</button>
-      <button id="guest-list">List projects</button>
-      <button id="guest-diff">Git changes</button>
-      <button id="guest-tools">Developer tools</button>
+    <section id="server-status" hidden aria-label="Server status">
+      <p id="report-time" role="status"></p>
+      <h3>Linux server</h3>
+      <dl class="metrics">
+        <div><dt>Server uptime</dt><dd id="server-uptime">—</dd></div>
+        <div><dt>CPU usage</dt><dd id="server-cpu">—</dd></div>
+        <div><dt>Agent processes</dt><dd id="server-agents">—</dd></div>
+      </dl>
+      <p>Process names are hints. They can’t confirm a sign-in or a completed task.</p>
+      <h3>Android device</h3>
+      <dl class="metrics">
+        <div><dt>Available RAM</dt><dd id="server-memory">—</dd></div>
+        <div><dt>Free storage</dt><dd id="server-disk">—</dd></div>
+        <div><dt>Battery</dt><dd id="server-battery">—</dd></div>
+        <div><dt>Battery temperature</dt><dd id="server-temperature">—</dd></div>
+        <div><dt>Thermal status</dt><dd id="server-thermal">—</dd></div>
+      </dl>
+      <p>Readings update automatically. A dash means the reading is unavailable.</p>
+    </section>
+    <div id="lab-tools" hidden>
+      <dl class="metrics">
+        <div><dt>Active project</dt><dd id="metric-project">—</dd></div>
+        <div><dt>Linux uptime</dt><dd id="metric-uptime">—</dd></div>
+        <div><dt>Available RAM</dt><dd id="metric-memory">—</dd></div>
+        <div><dt>Free disk</dt><dd id="metric-disk">—</dd></div>
+      </dl>
+      <p id="last-sample" aria-live="polite"></p>
+      <button id="refresh-guest">Run emocio overview</button>
+      <h3>Project tools</h3>
+      <div class="commands">
+        <button id="guest-agents">Agent health</button>
+        <button id="guest-list">List projects</button>
+        <button id="guest-diff">Git changes</button>
+        <button id="guest-tools">Developer tools</button>
+      </div>
+      <h3>Live preview</h3>
+      <p>Share a reviewed HTML page from the active project. Add a stylesheet before the confirmation flag if needed.</p>
+      <code>emocio preview index.html --confirm</code>
+      <p>Choose Preview when the files arrive. Press Ctrl+C in the terminal to stop sharing.</p>
     </div>
-    <h3>Live preview</h3>
-    <p>Share a reviewed HTML page from the active project. Add a stylesheet before the confirmation flag if needed.</p>
-    <code>emocio preview index.html --confirm</code>
-    <p>Choose Preview when the files arrive. Press Ctrl+C in the terminal to stop sharing.</p>
   </dialog>
   <dialog id="preview" class="panel" aria-labelledby="preview-title">
     <div class="panel-heading">

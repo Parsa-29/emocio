@@ -8,10 +8,10 @@ import java.util.Locale
 import javax.crypto.SecretKey
 import javax.crypto.spec.SecretKeySpec
 
-/** The lab's Keystore aliases are the device list, so a revoked entry has no second copy. */
+/** Keystore aliases are the device list, so a revoked entry has no second copy. */
 internal object TrustedDevices {
     const val LIMIT = 5
-    private const val PREFIX = "emocio-lab-trust-v1-"
+    private val prefix = if (BuildConfig.DEVICE_ENROLLMENT) "emocio-managed-trust-v1-" else "emocio-lab-trust-v1-"
     private val valid = Regex("[0-9A-F]{12}")
 
     fun fingerprint(seed: ByteArray): String {
@@ -24,12 +24,12 @@ internal object TrustedDevices {
 
     private fun alias(id: String): String {
         require(valid.matches(id))
-        return PREFIX + id
+        return prefix + id
     }
 
     private fun devices(store: KeyStore) = store.aliases().asSequence()
-        .filter { it.startsWith(PREFIX) }
-        .map { it.removePrefix(PREFIX) }
+        .filter { it.startsWith(prefix) }
+        .map { it.removePrefix(prefix) }
         .filter(valid::matches)
         .sorted()
         .toList()

@@ -3,6 +3,8 @@ package dev.emocio
 import android.os.SystemClock
 import java.io.DataInputStream
 import java.net.CookieHandler
+import java.net.HttpURLConnection
+import java.net.Proxy
 import java.net.URL
 import java.nio.ByteBuffer
 import java.security.MessageDigest
@@ -23,27 +25,44 @@ internal class SealedTerminal(
     private val changed: (BrowserStatus) -> Unit,
     private val ended: (BrowserStatus) -> Unit,
     private val now: () -> Long,
-    private val connection: (URL) -> HttpsURLConnection,
+    private val connection: (URL) -> HttpURLConnection,
     private val hosted: HostedRelay? = null,
     private val trustKeys: () -> List<javax.crypto.SecretKey> = { emptyList() },
     private val automatic: Boolean = false,
     labRelay: String = BuildConfig.LAB_RELAY,
-    labBase: String = BuildConfig.LAB_BROWSER_BASE
+    labBase: String = BuildConfig.LAB_BROWSER_BASE,
+    private val managed: Boolean = false,
+    private val serverStatus: () -> ByteArray? = { null },
+    private val persistStop: () -> Boolean = { false }
 ) : WebEndpoint {
     constructor(id: String, changed: (BrowserStatus) -> Unit, ended: (BrowserStatus) -> Unit, hosted: HostedRelay?,
-                automatic: Boolean = false) :
-        this(id, changed, ended, SystemClock::elapsedRealtime, { it.openConnection() as HttpsURLConnection }, hosted,
-            { TrustedDevices.list().map(TrustedDevices::key) }, automatic)
+                automatic: Boolean = false, serverStatus: () -> ByteArray? = { null },
+                persistStop: () -> Boolean = { false }) :
+        this(id, changed, ended, SystemClock::elapsedRealtime, {
+            if (BuildConfig.ENROLLMENT_LAB) it.openConnection(Proxy.NO_PROXY) as HttpURLConnection
+            else it.openConnection() as HttpsURLConnection
+        }, hosted, { TrustedDevices.list().map(TrustedDevices::key) }, automatic,
+            managed = BuildConfig.DEVICE_ENROLLMENT, serverStatus = serverStatus, persistStop = persistStop)
 
-    init { require(SealedCrypto.canonical(id, 16) && (!automatic || hosted == null)) }
+    private val trustAllowed = hosted == null || managed
 
-    val address = RelayIdentity.address(id, hosted != null, labBase)
-    private val relayHost = if (hosted == null) labRelay else HostedRelay.HOST
+    init {
+        require(SealedCrypto.canonical(id, 16) && (!automatic || trustAllowed))
+        require(!managed || hosted != null)
+    }
+
+    val address = RelayIdentity.address(id, hosted != null, labBase, managed)
+    private val origin = when {
+        hosted == null -> "https://$labRelay"
+        managed && BuildConfig.ENROLLMENT_LAB -> "http://127.0.0.1:19446"
+        else -> "https://${HostedRelay.HOST}"
+    }
 
     private enum class Phase { CHALLENGE, REPLAY, READY }
 
     private class Peer(val client: ByteArray, val crypto: SealedCrypto, val slot: Int) {
         var ack: ByteArray? = null
+        var status: ByteArray? = null
         var phase = Phase.CHALLENGE
     }
 
@@ -51,7 +70,7 @@ internal class SealedTerminal(
     private val ticket = ByteArray(32).also(random::nextBytes)
     private val key = ByteArray(32).also(random::nextBytes)
     private val token = AtomicReference<String?>()
-    private val active = ConcurrentHashMap.newKeySet<HttpsURLConnection>()
+    private val active = ConcurrentHashMap.newKeySet<HttpURLConnection>()
     private val started = AtomicBoolean()
     private val stopped = AtomicBoolean()
     private val timer = Executors.newSingleThreadScheduledExecutor()
@@ -127,44 +146,63 @@ internal class SealedTerminal(
         if (!started.compareAndSet(false, true) || stopped.get()) return
         thread(name = "SealedTerminal-input") {
             try {
-                val digest = MessageDigest.getInstance("SHA-256").digest(ticket)
-                val challenge = hosted?.let { challenge() }
-                val fresh = if (hosted == null) TrustOffer(id, trustKeys()) else null
-                lock.withLock {
-                    if (stopped.get()) {
-                        fresh?.clear()
-                        return@thread
-                    }
-                    offer = fresh
-                }
-                val payload = if (automatic) {
-                    // No QR proof at slot zero, even if every saved key has disappeared.
-                    checkNotNull(fresh).appendTo(byteArrayOf()).also { check(it.size >= 64) }
-                } else fresh?.appendTo(digest) ?: digest
-                post(if (automatic) "auto" else "open", null, payload, challenge) { request ->
-                    check(request.responseCode == 200)
-                    val secret = requireNotNull(request.getHeaderField("X-Device-Token"))
-                    check(SealedCrypto.canonical(secret, 32))
-                    token.set(secret)
-                    if (stopped.get()) return@post revoke()
-                    val opened = now()
-                    absolute = opened + 8 * 3600000L
-                    deadline = if (automatic) absolute else opened + 120000L
-                    if (automatic) timer.scheduleWithFixedDelay(::pulse, 12, 12, TimeUnit.SECONDS)
-                    timer.scheduleWithFixedDelay({
-                        if (live()) lock.withLock {
-                            if (enrollment != null && trustRequest == null) clearRequest()
-                        }
-                    }, 1, 1, TimeUnit.SECONDS)
-                    changed(BrowserStatus.PAIR)
-                    writer.start()
-                    DataInputStream(request.inputStream.buffered()).use(::read)
-                }
+                open(retryStaleChallenge = managed && automatic)
             } catch (_: Exception) {
                 // Network and authentication errors end this session. Never log payloads or keys.
                 finish(BrowserStatus.FAILED)
             }
         }
+    }
+
+    private fun open(retryStaleChallenge: Boolean) {
+        val digest = MessageDigest.getInstance("SHA-256").digest(ticket)
+        val challenge = hosted?.let { challenge() }
+        val fresh = if (trustAllowed) {
+            val keys = trustKeys()
+            if (automatic && managed && keys.isEmpty()) return finish(BrowserStatus.OFF)
+            TrustOffer(id, keys)
+        } else null
+        lock.withLock {
+            if (stopped.get()) {
+                fresh?.clear()
+                return
+            }
+            offer?.clear()
+            offer = fresh
+        }
+        val payload = if (automatic) {
+            // No QR proof at slot zero, even if every saved key has disappeared.
+            checkNotNull(fresh).appendTo(byteArrayOf()).also { check(it.size >= 64) }
+        } else fresh?.appendTo(digest) ?: digest
+        var retry = false
+        post(if (automatic) "auto" else "open", null, payload, challenge) { request ->
+            val code = request.responseCode
+            if (code == 403 && retryStaleChallenge) {
+                retry = true
+                return@post
+            }
+            checkOpening(code)
+            val secret = requireNotNull(request.getHeaderField("X-Device-Token"))
+            check(SealedCrypto.canonical(secret, 32))
+            token.set(secret)
+            if (stopped.get()) return@post revoke()
+            val opened = now()
+            absolute = opened + 8 * 3600000L
+            deadline = if (automatic) absolute else opened + 120000L
+            if (automatic) timer.scheduleWithFixedDelay(::pulse, 12, 12, TimeUnit.SECONDS)
+            if (managed) timer.scheduleWithFixedDelay(::sampleStatus, 30, 30, TimeUnit.SECONDS)
+            timer.scheduleWithFixedDelay({
+                if (live()) lock.withLock {
+                    if (enrollment != null && trustRequest == null) clearRequest()
+                }
+            }, 1, 1, TimeUnit.SECONDS)
+            changed(BrowserStatus.PAIR)
+            writer.start()
+            DataInputStream(request.inputStream.buffered()).use(::read)
+        }
+        // A relay restart or sleep can invalidate an issued challenge. Retry only the
+        // rejected automatic offer, with a fresh nonce and signature, never any input.
+        if (retry && live()) open(retryStaleChallenge = false)
     }
 
     private fun pulse() {
@@ -195,7 +233,7 @@ internal class SealedTerminal(
             val kind = input.readUnsignedByte()
             val length = input.readInt()
             when (kind) {
-                4 -> check(length == 16 || length == 1 || (length == 17 && hosted == null))
+                4 -> check(length == 16 || length == 1 || (length == 17 && trustAllowed))
                 5, 6 -> check(length == 1)
                 8 -> check(length in SealedCrypto.OVERHEAD..SealedCrypto.OVERHEAD + TerminalFrame.LIMIT)
                 else -> error("Unknown relay frame")
@@ -214,7 +252,8 @@ internal class SealedTerminal(
                 5 -> check(bytes[0].toInt() == 0)
                 6 -> {
                     check(bytes[0].toInt() in 0..1)
-                    return finish(if (bytes[0].toInt() == 0) BrowserStatus.OFF else BrowserStatus.EXPIRED)
+                    if (bytes[0].toInt() == 0) return finish(BrowserStatus.OFF, remoteStop = true)
+                    return finish(BrowserStatus.EXPIRED)
                 }
                 8 -> receive(bytes)
             }
@@ -255,7 +294,7 @@ internal class SealedTerminal(
         if (kind == 5) {
             try {
                 lock.withLock {
-                    check(plain.size == 33 && hosted == null && !stopped.get() && current.slot == 0 &&
+                    check(plain.size == 33 && trustAllowed && !stopped.get() && current.slot == 0 &&
                         current.phase == Phase.READY && !approved && trustRequest == null)
                     clearRequest()
                     enrollment = Enrollment(plain.copyOfRange(1, 33), now() + 120000L)
@@ -291,11 +330,28 @@ internal class SealedTerminal(
             val chunk = replay.copyOfRange(offset, minOf(replay.size, offset + TerminalFrame.LIMIT))
             upload(current, current.crypto.output.seal(4, chunk))
         }
-        upload(current, current.crypto.output.seal(0, if (automatic) byteArrayOf(1) else byteArrayOf()))
+        val capabilities = when {
+            managed -> byteArrayOf(if (automatic) 7 else 6)
+            automatic -> byteArrayOf(1)
+            else -> byteArrayOf()
+        }
+        upload(current, current.crypto.output.seal(0, capabilities))
         lock.withLock {
             if (!live()) return
             current.phase = Phase.READY
             changed(BrowserStatus.CONNECTED)
+            available.signal()
+        }
+        if (managed) sampleStatus()
+    }
+
+    // One replaceable sample per authenticated connection. Never copy it into terminal history.
+    private fun sampleStatus() {
+        val target = lock.withLock { peer?.takeIf { it.phase == Phase.READY } } ?: return
+        val sample = runCatching(serverStatus).getOrNull()?.takeIf { it.size in 1..512 } ?: return
+        lock.withLock {
+            if (peer !== target || stopped.get()) return
+            target.status = sample
             available.signal()
         }
     }
@@ -328,12 +384,16 @@ internal class SealedTerminal(
             while (live()) {
                 val (current, kind, bytes) = lock.withLock {
                     while (!stopped.get() && (peer?.phase != Phase.READY ||
-                            (cursor == written && peer?.ack == null))) available.await()
+                            (cursor == written && peer?.ack == null && peer?.status == null))) available.await()
                     if (stopped.get()) return@thread
                     val target = checkNotNull(peer)
                     target.ack?.let {
                         target.ack = null
                         return@withLock Triple(target, 5, it)
+                    }
+                    target.status?.let {
+                        target.status = null
+                        return@withLock Triple(target, 7, it)
                     }
                     val count = minOf(written - cursor, TerminalFrame.LIMIT.toLong()).toInt()
                     val chunk = copyBytes(cursor, count)
@@ -352,10 +412,15 @@ internal class SealedTerminal(
         post("output", checkNotNull(token.get()), current.client + bytes) { check(it.responseCode == 204) }
     }
 
+    private fun checkOpening(code: Int) {
+        if (managed && automatic && (code == 401 || code == 403)) finish(BrowserStatus.OFF)
+        check(code == 200)
+    }
+
     private fun challenge(): String {
         val bytes = ByteArray(43)
         post("challenge", null, byteArrayOf()) { request ->
-            check(request.responseCode == 200)
+            checkOpening(request.responseCode)
             DataInputStream(request.inputStream).use {
                 it.readFully(bytes)
                 check(it.read() == -1)
@@ -365,9 +430,9 @@ internal class SealedTerminal(
     }
 
     private fun post(path: String, bearer: String?, bytes: ByteArray, challenge: String? = null,
-                     receive: (HttpsURLConnection) -> Unit) {
+                     receive: (HttpURLConnection) -> Unit) {
         check(CookieHandler.getDefault() == null)
-        val request = connection(URL("https://$relayHost/d/$id/$path"))
+        val request = connection(URL("$origin/d/$id/$path"))
         if (path != "close") active.add(request)
         try {
             if (path != "close" && !live()) return
@@ -383,8 +448,11 @@ internal class SealedTerminal(
                 setRequestProperty("Content-Type", "application/octet-stream")
                 setRequestProperty("Accept-Encoding", "identity")
                 if (bearer != null) setRequestProperty("Authorization", "Bearer $bearer")
-                if (path == "open" && hosted != null) {
-                    val signature = hosted.sign(id, requireNotNull(challenge), bytes)
+                if ((path == "open" || path == "auto") && hosted != null) {
+                    val signature = if (managed) {
+                        setRequestProperty("X-Device-Protocol", "2")
+                        hosted.signOffer(id, requireNotNull(challenge), path, bytes)
+                    } else hosted.sign(id, requireNotNull(challenge), bytes)
                     setRequestProperty("X-Device-Challenge", challenge)
                     setRequestProperty("X-Device-Signature", signature)
                 }
@@ -402,7 +470,7 @@ internal class SealedTerminal(
 
     override fun close() = finish(BrowserStatus.OFF)
 
-    private fun finish(status: BrowserStatus) {
+    private fun finish(status: BrowserStatus, remoteStop: Boolean = false) {
         if (!stopped.compareAndSet(false, true)) return
         timer.shutdownNow()
         writer.interrupt()
@@ -413,6 +481,14 @@ internal class SealedTerminal(
             offer?.clear()
             history.fill(0)
             peer = null
+        }
+        if (remoteStop && managed && automatic) {
+            // The input worker owns /auto. Keep that stream open until the opt-out
+            // is durable and /close has answered. Never wait on the UI or PTY lock.
+            val saved = runCatching(persistStop).getOrDefault(false)
+            ended(status)
+            if (saved) revoke() else token.set(null)
+            return
         }
         thread(name = "SealedTerminal-stop") {
             // Transient loss must not tell the browser that its owner pressed Stop.

@@ -5,6 +5,14 @@ import org.junit.Test
 import java.nio.file.Files
 
 class PerformanceTest {
+    @Test fun statusContainsOnlyLiveNumbersAndNoDeviceOrAccountIdentity() {
+        val reading = Reading(42, 320, 91, true, 1, 1200, null, null)
+        val data = reading.serverStatus(diskMiB = 4096, uptimeSec = 30)
+        assertEquals("""{"time":42,"temperature":320,"level":91,"charging":true,"thermal":1,"availableMiB":1200,"cpu":null,"agents":null,"diskMiB":4096,"uptimeSec":30}""",
+            data.decodeToString())
+        assertTrue(data.size <= 512)
+    }
+
     private val now = 1_800_000_000_000L
     private fun sample(time: Long, temperature: Int? = 360) =
         Reading(time, temperature, 52, false, 1, 1800, 42, 2)

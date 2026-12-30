@@ -14,7 +14,7 @@ For [remote HTTPS](docs/remote-https.md) include `node --test tools/remote-gatew
 
 For the [sealed relay](docs/sealed-relay.md), run `node --test tools/*.test.mjs tools/web/client.test.mjs tools/sealed/*.test.mjs app/src/test/js/terminal.test.js` and verify both lab services with `tools/sealed-browser.command --check`. Keep the trusted UI independent of the relay. Never log a QR or its fragment. Test pairing, reload, expiry and revocation on the dedicated emulator only.
 
-For Trusted Devices use only the loopback lab and a disposable Chrome profile. Verify QR consent, Linux restart, a fresh profile, active and offline revocation, and refusal on a new offer. Never record the pairing link, enrollment key or session ticket. Keep trust controls gated to `-PremoteLab`.
+For Trusted Devices use only the loopback lab and a disposable Chrome profile. Verify QR consent, Linux restart, a fresh profile, active and offline revocation, and refusal on a new offer. Never record the pairing link, enrollment key or session ticket. Keep lab trust gated to `-PremoteLab`. For enrolled-device trust use the independent managed protocol and [beta 3 checks](docs/beta3-local.md) with a disposable local registry.
 
 For Always-on use an isolated app ID, disposable profile and local relay. Check first-unlock boot without opening the activity, rejected fresh profiles, both radios off and restored while asleep, same shell and single execution, explicit Stop, disabled boot and preservation of the primary disks. Never auto-run a model task.
 

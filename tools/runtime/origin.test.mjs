@@ -1,12 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {generateKeyPairSync, sign, createHash} from 'node:crypto';
+import {generateKeyPairSync, randomBytes, sign, createHash} from 'node:crypto';
+import {request} from 'node:https';
+import {once} from 'node:events';
 import {mkdtemp, writeFile, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {origin} from './origin.mjs';
+import {startOnboarding} from './onboarding-avd.mjs';
 
-test('serve only verified objects, support resume and reject corrupt releases', async t=>{
+async function feed(t){
   const dir=await mkdtemp(join(tmpdir(),'emocio-'));
   t.after(()=>rm(dir,{recursive:true,force:true}));
   const {publicKey,privateKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
@@ -20,6 +23,45 @@ test('serve only verified objects, support resume and reject corrupt releases', 
   const signature=sign('sha256',Buffer.from(body),privateKey).toString('base64');
   await writeFile(join(dir,'catalog.sig'),signature);
   await writeFile(join(dir,'public.txt'),pin);
+  return {dir,pin,object,signature,body};
+}
+
+test('enrollment lab accepts only browser routes from the isolated TLS origin on its browser port',async t=>{
+  const {dir}=await feed(t);
+  const service=await startOnboarding({feed:dir,relayPort:0,downloadPort:0,browserPort:0});
+  t.after(service.close);
+  assert.ok(service.browser?.listening);
+  const {publicKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
+  const id=randomBytes(16).toString('base64url');
+  const path='/d/'+id+'/';
+  const phone='http://127.0.0.1:'+service.relay.address().port;
+  const invitation=await fetch(phone+'/fixture');
+  const enrolled=await fetch(phone+'/enroll',{method:'POST',
+    headers:{authorization:'Bearer '+await invitation.text()},
+    body:id+'\n'+publicKey.export({format:'der',type:'spki'}).toString('base64')});
+  assert.equal(enrolled.status,204);
+  const ui='https://127.0.0.1:19444';
+  async function browser(path,origin=ui,method='POST'){
+    const req=request({hostname:'127.0.0.1',port:service.browser.address().port,ca:service.cert,
+      method,path,headers:{origin,'x-client-id':id}});
+    const response=once(req,'response');
+    req.end();
+    const [res]=await response;
+    res.resume();
+    return res;
+  }
+  for(const url of ['/admin/api/state','/fixture','/enroll',path+'challenge',path+'open',path+'auto'])
+    assert.equal((await browser(url)).statusCode,403);
+  assert.equal((await browser(path+'nonce','https://app.emocio.dev')).statusCode,403);
+  assert.equal((await browser(path+'nonce',ui,'OPTIONS')).statusCode,204);
+  const reply=await browser(path+'nonce');
+  assert.equal(reply.statusCode,410);
+  assert.equal(reply.headers['access-control-allow-origin'],ui);
+  assert.equal((await fetch(phone+path+'challenge',{method:'POST'})).status,200);
+});
+
+test('serve only verified objects, support resume and reject corrupt releases', async t=>{
+  const {dir,pin,object,signature,body}=await feed(t);
   const s=await origin([dir],pin);
   await new Promise(r=>s.listen(0,'127.0.0.1',r));
   t.after(()=>s.close());

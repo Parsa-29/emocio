@@ -92,6 +92,7 @@ android {
         buildConfigField 'String', 'AVD_ADDRESS', pilot ? '""' : '"10.0.2.15"'
         buildConfigField 'String', 'AVD_HOST', pilot ? '""' : '"10.0.2.2"'
         targetSdk = 36
+        resValue 'bool', 'server_boot', project.hasProperty('remoteLab') ? 'true' : 'false'
         resValue 'bool', 'hosted_relay', project.hasProperty('hostedRelay') ? 'true' : 'false'
         resValue 'bool', 'sealed_lab', project.hasProperty('remoteLab') ? 'true' : 'false'
         buildConfigField 'String', 'RUNTIME_BASE', '""'
@@ -141,6 +142,7 @@ android {
             buildConfigField 'boolean', 'PRODUCTION_RELAY', productionRelay.toString()
             buildConfigField 'boolean', 'DEVICE_ENROLLMENT', joint.toString()
             buildConfigField 'boolean', 'SELF_SERVICE', selfService.toString()
+            resValue 'bool', 'server_boot', joint.toString()
             resValue 'bool', 'hosted_relay', productionRelay.toString()
             resValue 'bool', 'sealed_lab', 'false'
             manifestPlaceholders.testNetworkPolicy = '@null'
@@ -148,7 +150,8 @@ android {
         installerLab {
             initWith release
             buildConfigField 'boolean', 'PRODUCTION_RELAY', pilotAvd.toString()
-            resValue 'bool', 'hosted_relay', pilotAvd.toString()
+            resValue 'bool', 'server_boot', (enrollmentLab || managedAvd).toString()
+            resValue 'bool', 'hosted_relay', (enrollmentLab || pilotAvd).toString()
             buildConfigField 'boolean', 'SELF_SERVICE', selfServiceLab.toString()
             buildConfigField 'boolean', 'ENROLLMENT_LAB', enrollmentLab.toString()
             buildConfigField 'boolean', 'DEVICE_ENROLLMENT', (enrollmentLab || managedAvd).toString()

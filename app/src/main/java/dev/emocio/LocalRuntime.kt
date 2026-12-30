@@ -19,7 +19,7 @@ private const val TAG = "EmocioVM"
 object LocalRuntime {
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
-    private var current: Session? = null
+    @Volatile private var current: Session? = null
     private var pendingRecovery: Runnable? = null
     private val listeners = mutableSetOf<(LocalState) -> Unit>()
     @Volatile var state = LocalState(LocalPhase.IDLE)
@@ -30,6 +30,8 @@ object LocalRuntime {
     // Process-local, numeric results from the last completed terminal boot only.
     @Volatile var latestBenchmark: BootBenchmark? = null
         private set
+
+    internal fun serverStatus() = current?.serverStatus()
 
     internal fun guestLoad() = current?.load?.fresh(SystemClock.elapsedRealtime())
 
@@ -89,14 +91,17 @@ object LocalRuntime {
                 if (current !== session) return@post
                 pendingAuto = null
                 pendingSealed = null
-                if (auto != null) disableAuto(context)
-                current = null
-                web = null
-                TerminalIO.bind(null)
                 val saved = session.disk
                 val delay = recovery.nextDelay(terminal, session.ready,
                     state.phase == LocalPhase.STOPPING || session.acknowledged || saved == null, result.phase)
+                // A permanent exit must close the offer with Stop. Only a scheduled
+                // replacement should look like transient loss to the trusted browser.
+                if (delay != null) auto?.pause()
+                current = null
+                web = null
+                TerminalIO.bind(null)
                 if (delay == null || saved == null) {
+                    if (auto != null) disableAuto(context)
                     publish(result.copy(terminal = terminal, retryUpdate = update && !session.ready))
                     return@post
                 }
@@ -107,6 +112,7 @@ object LocalRuntime {
                         if (pendingRecovery !== this) return
                         pendingRecovery = null
                         if (!available(context)) {
+                            if (auto != null) disableAuto(context)
                             publish(LocalState(LocalPhase.FAILED, terminal = true))
                             return
                         }
@@ -220,7 +226,7 @@ object LocalRuntime {
     }
 
     internal fun configureAlwaysOn(context: Context, enabled: Boolean, done: (Boolean) -> Unit) {
-        if (!context.resources.getBoolean(R.bool.sealed_lab)) return done(false)
+        if (!AlwaysOn.supported(context)) return done(false)
         if (!enabled) {
             disableAuto(context)
             return done(true)
@@ -233,18 +239,22 @@ object LocalRuntime {
         val attempt = Any()
         pendingAuto = attempt
         trustWorker.execute {
-            val id = runCatching {
+            val identity = runCatching {
                 check(TrustedDevices.list().isNotEmpty())
-                RelayIdentity.load(context.noBackupFilesDir)
+                val dir = context.noBackupFilesDir
+                if (BuildConfig.DEVICE_ENROLLMENT) {
+                    check(managedRuntimeReady(dir, BuildConfig.SELF_SERVICE))
+                    HostedRelay.prepare(dir)
+                } else RelayIdentity.load(dir) to null
             }.getOrNull()
             main.post {
                 if (pendingAuto !== attempt) return@post done(false)
                 pendingAuto = null
-                if (id == null || !canEnable() || (boot && !AlwaysOn.enabled(context))) {
-                    if (boot && id == null) AlwaysOn.set(context, false)
+                if (identity == null || !canEnable() || (boot && !AlwaysOn.enabled(context))) {
+                    if (boot && identity == null) AlwaysOn.set(context, false)
                     return@post done(false)
                 }
-                val relay = AutoRelay(context, id, { status, offline ->
+                val relay = AutoRelay(context, identity.first, identity.second, { status, offline ->
                     publish(state.copy(browser = status, waitingNetwork = offline,
                         webEnabled = true, sealedAddress = auto?.address))
                 }, { disableAuto(context) })
@@ -318,6 +328,7 @@ object LocalRuntime {
         // The VM occupies the single worker for its entire lifetime.
         kotlin.concurrent.thread(name = "RelayIdentity") {
             val identity = runCatching {
+                if (BuildConfig.DEVICE_ENROLLMENT) check(RelayEnrollment.registered(context.noBackupFilesDir))
                 if (hosted) HostedRelay.prepare(context.noBackupFilesDir)
                 else RelayIdentity.load(context.noBackupFilesDir) to null
             }.getOrNull()
@@ -353,7 +364,7 @@ object LocalRuntime {
         }
         val start: () -> Unit
         if (identity != null) {
-            val encrypted = SealedTerminal(identity.first, changed, ended, identity.second)
+            val encrypted = SealedTerminal(identity.first, changed, ended, identity.second, serverStatus = ::serverStatus)
             endpoint = encrypted
             start = encrypted::start
         } else if (origin == null) {
@@ -456,6 +467,16 @@ private class Session(private val context: android.app.Application, private val 
     val cancelled get() = shutdown.cancelled
     @Volatile var load: GuestLoad? = null
         private set
+    @Volatile private var readyAt = 0L
+
+    fun serverStatus(): ByteArray? {
+        if (!terminal || !ready || cancelled || child?.isAlive != true) return null
+        val now = SystemClock.elapsedRealtime()
+        val reading = DeviceReport.reading(context, load?.fresh(now))
+        val disk = runCatching { android.os.StatFs(root.path).availableBytes / 1048576 }.getOrNull()
+        return reading.serverStatus(disk, (now - readyAt) / 1000)
+    }
+
     @Volatile private var child: Process? = null
     @Volatile private var deadline = Long.MAX_VALUE
     @Volatile private var timedOut = false
@@ -631,6 +652,7 @@ private class Session(private val context: android.app.Application, private val 
                             }
                             if (phase == LocalPhase.READY || line == "AC ALIVE") {
                                 deadline = SystemClock.uptimeMillis() + 85_000
+                                if (!ready) readyAt = SystemClock.elapsedRealtime()
                                 ready = true
                                 shutdown.ready()
                             }

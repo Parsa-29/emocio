@@ -37,8 +37,9 @@ if [ "$mode" = rehearse ]; then
     node tools/runtime/origin.mjs --check "$feed"
 else
     node tools/runtime/origin.mjs --check-release "$feed"
-    if [ "$mode" = check-feed ]; then exit 0; fi
 fi
+python3 -I -B tools/runtime/check_guest.py "$feed"
+if [ "$mode" = check-feed ]; then exit 0; fi
 inspect() {
     "$bt/zipalign" -c -P 16 4 "$1"
     "$bt/aapt" dump badging "$1" >"$out/badging.txt"

@@ -1,5 +1,14 @@
 package dev.emocio
 
+import java.io.File
+
+/** Never initiate enrollment or agent setup from an unattended boot. */
+internal fun managedRuntimeReady(directory: File, selfService: Boolean): Boolean {
+    val root = directory.resolve("runtime")
+    return RelayEnrollment.registered(directory) && root.resolve("active").isFile &&
+        root.resolve("terminal.ext4").isFile && (!selfService || root.resolve("agents-ready-v1").isFile)
+}
+
 /** One instance per running VM. All transitions are confined to the main thread. */
 internal class AlwaysOnPolicy {
     private var cancelled = false

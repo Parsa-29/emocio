@@ -30,6 +30,10 @@ internal data class Reading(
     val thermal: Int?, val availableMiB: Int?, val cpu: Int?, val agents: Int?
 )
 
+/** Numeric and boolean fields only. Account metadata and shell output never enter a status packet. */
+internal fun Reading.serverStatus(diskMiB: Long?, uptimeSec: Long): ByteArray =
+    """{"time":$time,"temperature":$temperature,"level":$level,"charging":$charging,"thermal":$thermal,"availableMiB":$availableMiB,"cpu":$cpu,"agents":$agents,"diskMiB":$diskMiB,"uptimeSec":$uptimeSec}""".toByteArray()
+
 internal fun List<Reading>.window(now: Long, minutes: Int) =
     filter { now - it.time in 0 until minutes * MINUTE }
 

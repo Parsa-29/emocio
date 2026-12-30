@@ -5,7 +5,7 @@ import {request} from 'node:https';
 import {request as proxyRequest} from 'node:http';
 import {once} from 'node:events';
 import {labTls} from './remote-lab.mjs';
-import {createSealedRelay} from './sealed-relay.mjs';
+import {createChannel,createSealedRelay} from './sealed-relay.mjs';
 
 const tls = labTls();
 const token = n=>randomBytes(n).toString('base64url');
@@ -383,6 +383,12 @@ test('hosted mode requires one canonical device ID and one P-256 SPKI',()=>{
       {publicKey:publicKey+' '},{publicKey:spki(generateKeyPairSync('ec',{namedCurve:'secp384r1'}).publicKey)}]) {
     assert.throws(()=>createSealedRelay({...options,...invalid}));
   }
+});
+
+test('production channels reject the unsigned lab transport, and managed openings require a production channel',()=>{
+  const options={deviceId:token(16),publicKey};
+  for(const flags of [{hosted:false,production:true},{managed:true,hosted:false},{managed:true,production:false}])
+    assert.throws(()=>createChannel({...options,...flags}));
 });
 
 test('hosted relay permits only the pinned route, HTTPS proxy and trusted UI',async t=>{

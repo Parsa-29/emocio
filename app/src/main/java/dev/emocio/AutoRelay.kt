@@ -9,20 +9,37 @@ import java.io.Closeable
 internal class AutoRelay(
     context: Context,
     private val id: String,
+    private val hosted: HostedRelay?,
     private val changed: (BrowserStatus, Boolean) -> Unit,
     private val stopped: () -> Unit
 ) : Closeable {
     private val main = Handler(Looper.getMainLooper())
     private val monitor = RelayMonitor(context, ::network)
+    private val persistStop = AlwaysOn.stopWriter(context)
     private val policy = AlwaysOnPolicy()
     private val retry = Runnable { connect() }
     private var endpoint: SealedTerminal? = null
     private var started = false
     private var closed = false
-    val address = RelayIdentity.address(id)
+    private var paused = false
+    private var online = false
+    val address = RelayIdentity.address(id, hosted != null, managed = BuildConfig.DEVICE_ENROLLMENT)
+
+    /** Drop all per-session state before the VM is replaced. Keep observing network changes. */
+    fun pause() {
+        paused = true
+        disconnect()
+    }
 
     fun start() {
-        if (started || closed) return
+        if (closed) return
+        if (started) {
+            if (paused) {
+                paused = false
+                network(online)
+            }
+            return
+        }
         started = true
         changed(BrowserStatus.STARTING, true)
         try {
@@ -34,16 +51,25 @@ internal class AutoRelay(
 
     private fun network(online: Boolean) {
         if (closed) return
+        this.online = online
+        if (paused) return
+        if (online) {
+            policy.network(true)
+            return connect()
+        }
+        disconnect()
+        changed(BrowserStatus.STARTING, true)
+    }
+
+    private fun disconnect() {
         main.removeCallbacks(retry)
-        policy.network(online)
-        if (online) return connect()
+        policy.network(false)
         val old = endpoint
         endpoint = null
         if (old != null) {
             old.networkLost()
             TerminalIO.disableWeb()
         }
-        changed(BrowserStatus.STARTING, true)
     }
 
     private fun connect() {
@@ -71,7 +97,8 @@ internal class AutoRelay(
                     }
                 }
             }
-        }, hosted = null, automatic = true)
+        }, hosted = hosted, automatic = true, serverStatus = LocalRuntime::serverStatus,
+            persistStop = persistStop)
         if (!TerminalIO.enableWeb(next)) {
             next.close()
             return stopped()
