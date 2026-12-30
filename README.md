@@ -24,9 +24,11 @@
 
 ## Get started
 
-[Download the Android beta and checksum](https://github.com/Parsa-29/emocio/releases/tag/v0.1.0-beta.1) · **Invitation required** · ARM64 · Android 14–16
+[Download the Android beta and checksum](https://github.com/Parsa-29/emocio/releases/tag/v0.1.0-beta.4) · **Invitation required** · ARM64 · Android 14–16
 
 Enter your invitation and select **Install Emocio** to set up Linux, Codex and Claude Code. Keep the device online during installation. Sign in to each provider separately when you are ready. This beta has been tested on an Android 16 emulator. Physical device compatibility is still unverified.
+
+**Upgrading from beta.3?** Install the APK over your existing app and keep its data. Save your work, stop Linux and choose **Update Linux & start** to load Catalog 6. Pair with the [Dashboard](https://app.emocio.dev/) and open [Workspace](docs/desk.md) to review files and Git changes.
 
 ### Local developer setup
 
@@ -55,7 +57,7 @@ Use [Studio](docs/studio.md) to choose a project and agent. To inspect local edi
 | --- | --- |
 | Work from a browser | Choose **Enable Web Terminal** in [Server controls](docs/web-terminal.md) and enter the single-use code in the browser on the same Android device. |
 | Use an agent's own client | Follow the [Claude Code and Codex pairing guide](docs/remote-workflows.md) to start a Remote Control session. |
-| Bring a project from your Mac | [Stage a copy](tools/migration/README.md), review the files and send them through a paired browser in the local relay lab. |
+| Bring a project from your Mac | [Stage a copy](tools/migration/README.md), review the files and send them through a paired browser. Use the [transfer guide](docs/portable.md) for backups, sync and skills. |
 | Bring your coding preferences | Preview [skills and instructions](tools/harness/README.md) before applying them. Imported MCP configurations start disabled. |
 | Review a GitHub change | Open the [GitHub workspace](#run-from-the-app), run a Codex task and inspect its proposed diff before saving a local commit. |
 | Check the result | Use [development tools](docs/devtools.md) or open a [static HTML preview](docs/guest-dashboard.md) in the local browser lab. |
@@ -74,9 +76,9 @@ Use [Studio](docs/studio.md) to choose a project and agent. To inspect local edi
 The terminal runs an ARM64 Alpine guest with an interactive PTY. Try `apk add --no-cache jq` or `setup-claude`. See the [terminal guide](docs/linux-terminal.md) for network destinations and storage limits. Stop the terminal before switching to the GitHub workspace.
 
 - **Web Terminal** serves the browser client on Android at `http://127.0.0.1:18787/`. Use the [connection and revocation guide](docs/web-terminal.md). The separate **Connect Mac via ADB** option uses the [Mac launcher](tools/web-terminal.command).
-- **Encrypted relay** uses a one-time QR code. Choose the [local lab](docs/sealed-relay.md) with `-PremoteLab` or the [hosted relay](docs/hosted-relay.md) with `-PhostedRelay` and an enrolled device. The default build has no public relay configured.
+- **Encrypted relay** uses a one-time QR code. On a registered device, pair with the [web terminal](https://app.emocio.dev/) and open Dashboard to view server metrics. Developers can use the [local lab](docs/sealed-relay.md) with `-PremoteLab`.
 - **Remote HTTPS** connects to a [gateway you operate](docs/remote-https.md). Its operator has full access to the Linux terminal.
-- **Local relay lab only** — [Trusted devices](docs/sealed-relay.md#trusted-devices) can reconnect after a Linux restart. [Remember browser](docs/sealed-relay.md#return-after-quitting-chrome) lets a browser return to an active session. [Always-on](docs/sealed-relay.md#always-on) starts Linux after reboot and first unlock for approved browsers. **Stop** disables automatic startup.
+- **[Trusted devices](docs/guides/remote/relay.md)** lets you approve a browser on Android for future sessions. **Remember browser** covers up to 15 minutes in the current session. With **[Always-on](docs/guides/remote/background.md)**, Emocio starts a new shell after a reboot and the first unlock. **Stop remote access** turns off automatic reconnection.
 
 </details>
 
@@ -166,6 +168,8 @@ The negative control `python3 -I -B lab/control/verify.py lab/checkout/shipping.
 python3 -B -m unittest discover -s tools/runtime
 node --test app/src/test/js/terminal.test.js
 ```
+
+For local Catalog 6 development, see the [beta.4 workspace checks](docs/beta4-local.md), [project transfers](docs/portable.md) and [browser controls](docs/desk.md).
 
 See [the installer lab](tools/runtime/README.md) for the local catalog and download server, and [the project checks](AGENTS.md) for the browser and remote access suites.
 

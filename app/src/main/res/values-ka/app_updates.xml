@@ -15,4 +15,5 @@
     <string name="app_update_unavailable">აპიდან განახლებისთვის საჭიროა Emocio-ს ოფიციალური ვერსია და ARM64 მოწყობილობა Android 14–16-ით.</string>
     <string name="app_update_failed">განახლება ვერ შემოწმდა. გადაამოწმე ინტერნეტკავშირი და სცადე ხელახლა. არაფერი დაყენებულა.</string>
     <string name="app_update_retry">ხელახლა ცდა</string>
+    <string name="app_update_daily">Emocio-ს გახსნისას დღეში ერთხელ შეამოწმე ახალი ვერსიები GitHub-ზე, ბეტა ვერსიების ჩათვლით</string>
 </resources>

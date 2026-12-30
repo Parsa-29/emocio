@@ -97,3 +97,16 @@
 }
 #dashboard[data-report=stale] { border-color: #916d35; color: #efc887; }
 #server-status #report-time[data-report=fresh] { color: var(--mint); }
+
+#workspace { width: min(790px, 100% - 16px); color-scheme: dark; }
+#desk-controls { display:block; background: none; padding:0; border:0; min-width:0; margin:0; }
+#desk-controls label { display:block; font-size:13px; margin-block:12px; }
+#workspace :is(textarea,input) { display:block; box-sizing:border-box; width:100%; font:14px/1.5 var(--mono); color:#edf3ff; border:1px solid var(--line); border-radius:8px; background:#090d13; padding:10px; margin-top:6px; }
+#desk-editor { resize:vertical; tab-size:4; }
+#desk-files, #desk-result { max-height:30dvh; overflow:auto; margin:12px 0; }
+#desk-files button, #desk-result, #desk-project { white-space:pre-wrap; overflow-wrap:anywhere; }
+#desk-message { position:sticky; top:0; z-index:1; padding:10px; border-radius:8px; background:#162633; color:var(--mint); overflow-wrap:anywhere; }
+#desk-save, #workspace-open { color:var(--mint); border-color:#417e77; }
+#desk-jobs { white-space:pre-wrap; margin-block:16px; font:13px/1.6 var(--mono); overflow-wrap:anywhere; }
+#desk-jobs div, #workspace details { padding-block:12px; border-top:1px solid var(--line); }
+#workspace summary { cursor:pointer; }

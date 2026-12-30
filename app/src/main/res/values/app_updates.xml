@@ -15,4 +15,5 @@
     <string name="app_update_unavailable">In-app installation requires an official Emocio release on Android 14–16 with ARM64.</string>
     <string name="app_update_failed">Could not check or verify the update. Check your connection and try again. Nothing was installed.</string>
     <string name="app_update_retry">Try again</string>
+    <string name="app_update_daily">Check GitHub for releases and betas once a day when I open Emocio</string>
 </resources>

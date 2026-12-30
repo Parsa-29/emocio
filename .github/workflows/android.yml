@@ -6,7 +6,28 @@ name: Android checks
 permissions:
   contents: read
 
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  workspace:
+    # Keep the portable project checks independent of Apple Silicon runner capacity.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check project transfer, harness and release automation
+        run: |
+          python3 -B -m unittest discover -s tools/migration
+          python3 -B -m unittest discover -s tools/harness
+          python3 -B -m unittest discover -s tools/emocio-mcp
+          python3 -B -m unittest discover -s tools -p test_release_candidate.py
   check:
     # The guest image builder expects BSD tar and the macOS NDK host tools.
     runs-on: macos-15
@@ -27,7 +48,7 @@ jobs:
           python-version: '3.12'
       - name: Prepare Android SDK
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'platforms;android-36' 'build-tools;35.0.0' 'ndk;27.1.12297006'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'platforms;android-36' 'build-tools;35.0.0' 'build-tools;36.0.0' 'ndk;27.1.12297006'
           test -x "$ANDROID_HOME/platform-tools/mke2fs"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
       - name: Check host tools, guest code and loopback services
@@ -37,13 +58,8 @@ jobs:
           python3 -B -m unittest discover -s tools/runtime
           python3 -B -m unittest discover -s lab/linux
           node --test tools/*.test.mjs tools/runtime/*.test.mjs tools/admin/*.test.mjs tools/web/client.test.mjs tools/sealed/*.test.mjs app/src/test/js/terminal.test.js
-      - name: Build the debug APK and check both Android variants
-        run: |
-          ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest :app:lintDebug \
-            :app:compileReleaseKotlin :app:testReleaseUnitTest :app:lintRelease
-          python3 -B tools/check-apk.py app/build/outputs/apk/debug/app-debug.apk
+      - name: Build and inspect the debug APK and unsigned rehearsal
+        run: sh tools/release.sh candidate --ci
       - name: Prepare release notes for review
         if: github.event_name == 'workflow_dispatch'
-        run: |
-          sh tools/release.sh prepare
-          cat build/release-candidate/draft.md >> "$GITHUB_STEP_SUMMARY"
+        run: cat build/release-candidate/draft.md >> "$GITHUB_STEP_SUMMARY"

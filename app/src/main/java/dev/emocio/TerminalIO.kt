@@ -29,7 +29,7 @@ internal object TerminalFrame {
 
     fun guest(input: DataInputStream): Pair<Int, ByteArray> {
         val kind = input.readUnsignedByte()
-        if (kind !in 3..4) throw IOException("Invalid guest frame")
+        if (kind !in 3..4 && kind !in 8..10) throw IOException("Invalid guest frame")
         return kind to payload(input)
     }
 
@@ -57,17 +57,30 @@ internal fun interface TerminalSink {
 
 internal interface WebEndpoint : Closeable {
     fun output(bytes: ByteArray)
+    fun workspaceReply(bytes: ByteArray) {}
 }
 
 /** Scrollback stays on the main thread. Synchronize the web reader with writer changes. */
 internal object TerminalIO {
     private const val CAPACITY = 256 * 1024
+    @Volatile var workspace = false
+        private set
     private var web: WebEndpoint? = null
     private var active: TerminalSink? = null
     private var listener: ((ByteArray) -> Unit)? = null
     private var privateListener: ((ByteArray) -> Unit)? = null
     private val history = ArrayDeque<ByteArray>()
     private var size = 0
+
+    private var variableResult: ((Boolean) -> Unit)? = null
+
+    @Synchronized fun variables(bytes: ByteArray, callback: (Boolean) -> Unit): Boolean {
+        val sink = active ?: return false
+        if (!workspace || web != null || variableResult != null || bytes.size !in 2..8192) return false
+        variableResult = callback
+        sink.send(9, bytes)
+        return true
+    }
 
     @Synchronized fun enableWeb(endpoint: WebEndpoint): Boolean {
         if (active == null || web != null) return false
@@ -90,6 +103,9 @@ internal object TerminalIO {
     @Synchronized fun bind(connection: TerminalSink?) {
         disableWeb()
         active = connection
+        workspace = false
+        variableResult?.invoke(false)
+        variableResult = null
         listener = null
         privateListener = null
         history.clear()
@@ -99,6 +115,13 @@ internal object TerminalIO {
     fun receive(connection: TerminalSink, bytes: ByteArray, kind: Int = 3) {
         if (kind != 3) {
             try {
+                if (kind == 8 && connection === active) web?.workspaceReply(bytes)
+                if (kind == 9 && connection === active) {
+                    val callback = variableResult
+                    variableResult = null
+                    callback?.invoke(bytes.contentEquals(byteArrayOf(1)))
+                }
+                if (kind == 10 && connection === active && bytes.contentEquals(byteArrayOf(1))) workspace = true
                 if (kind == 4 && connection === active && web == null) privateListener?.invoke(bytes)
             } finally {
                 bytes.fill(0)
@@ -171,7 +194,10 @@ internal class TerminalConnection(private val path: File, private val disconnect
                     pool.execute {
                         try {
                             val out = endpoint.outputStream
-                            while (!closed.get()) out.write(outgoing.take())
+                            while (!closed.get()) {
+                                val frame = outgoing.take()
+                                try { out.write(frame) } finally { frame.fill(0) }
+                            }
                         } catch (_: InterruptedException) {
                             Thread.currentThread().interrupt()
                         } catch (_: IOException) {
@@ -226,6 +252,6 @@ internal class TerminalConnection(private val path: File, private val disconnect
             runCatching { it.shutdownOutput() }
             runCatching { it.close() }
         }
-        outgoing.clear()
+        while (true) (outgoing.poll() ?: break).fill(0)
     }
 }

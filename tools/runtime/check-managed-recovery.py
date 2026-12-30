@@ -77,20 +77,21 @@ def attach(page, bookmark):
     page.wait_for_function("() => /^\\d+%$/.test(document.querySelector('#server-cpu').textContent)", timeout=65000)
     for name in ('uptime', 'disk', 'memory', 'agents'):
         assert page.inner_text('#server-' + name) not in ('', '—')
-    for name in ('upload', 'preview-open', 'lab-tools'):
+    assert page.is_visible('#upload')
+    for name in ('preview-open', 'lab-tools'):
         assert not page.is_visible('#' + name)
     page.click('#overview-close')
     print('Trusted reconnect, managed dashboard, fresh guest CPU, RAM, disk and agent status passed', flush=True)
 
 
-def pair(page):
+def pair(page, workspace_only=False):
     with socket.socket() as server:
         server.bind(('127.0.0.1', 0))
         server.listen(1)
         server.settimeout(240)
         port = str(server.getsockname()[1])
         device('reverse', '--no-rebind', 'tcp:' + port, 'tcp:' + port)
-        proc = subprocess.Popen(ADB + ['shell', 'am', 'instrument', '-w', '-e', 'managedFixture', port,
+        proc = subprocess.Popen(ADB + ['shell', 'am', 'instrument', '-w', '-e', 'managedFixture', port, '-e', 'workspaceOnly', str(workspace_only).lower(),
             '-e', 'class', 'dev.emocio.ManagedRecoveryTest', APP + '.test/androidx.test.runner.AndroidJUnitRunner'],
             stdout=subprocess.PIPE, text=True)
         try:
@@ -107,16 +108,27 @@ def pair(page):
                 del url
                 page.click('#pair-submit')
                 page.wait_for_selector('#status[data-live=true]')
-                page.click('#trust')
-                page.wait_for_selector('#trust[data-state=pending]')
-                match = re.search(r'Compare ([A-F0-9]{12}) with Android', page.inner_text('#hint'))
-                assert match
-                conn.sendall(match[1].encode() + b'\n')
-                page.wait_for_selector('#trust[data-state=trusted]')
-                conn.sendall(b'trusted\n')
-                assert stream.readline(32) == b'ready\n'
-                attach(page, bookmark)
-                conn.sendall(b'connected\n')
+                if workspace_only:
+                    try:
+                        page.click('#remember')
+                        page.wait_for_selector('#remember[data-saved=true]')
+                        workspace_check(page,bookmark)
+                    finally:
+                        conn.sendall(b'finished\n')
+                        output, _ = proc.communicate(timeout=160)
+                        assert 'OK (1 test)' in output
+                    return bookmark
+                else:
+                    page.click('#trust')
+                    page.wait_for_selector('#trust[data-state=pending]')
+                    match = re.search(r'Compare ([A-F0-9]{12}) with Android', page.inner_text('#hint'))
+                    assert match
+                    conn.sendall(match[1].encode() + b'\n')
+                    page.wait_for_selector('#trust[data-state=trusted]')
+                    conn.sendall(b'trusted\n')
+                    assert stream.readline(32) == b'ready\n'
+                    attach(page, bookmark)
+                    conn.sendall(b'connected\n')
             output, _ = proc.communicate(timeout=150)
             assert 'OK (1 test)' in output
             return bookmark
@@ -226,6 +238,161 @@ def shutdown():
     wait_for(lambda: 'ServiceRecord{' not in shell('dumpsys', 'activity', 'services', APP), 120)
 
 
+def workspace_check(page, bookmark):
+    """Exercise the managed desk on synthetic files. No account or outbound push."""
+    import secrets
+    guard()
+    project = 'fixture_' + secrets.token_hex(4)
+    page.set_default_timeout(60000)
+    def approve(dialog):
+        allowed = (project + ' · Create ', project + ' · Replace ', project + ' · commit ',
+                   project + ' · Start check ', project + ' · branch ')
+        if dialog.type == 'confirm' and dialog.message.startswith(allowed):
+            dialog.accept()
+        elif dialog.type == 'prompt' and dialog.message.startswith('Commit message for '):
+            dialog.accept('Local fixture')
+        elif dialog.type == 'prompt' and dialog.message == 'New branch name':
+            dialog.accept('qa')
+        else:
+            dialog.dismiss()
+    page.on('dialog', approve)
+    def finish():
+        page.wait_for_function("() => !document.querySelector('#desk-controls').disabled", timeout=65000)
+    def workspace():
+        page.click('#workspace-open')
+        finish()
+        assert page.inner_text('#desk-project') == project
+    def action(label):
+        page.click('#desk-' + label)
+        finish()
+        # Only emit fixed diagnostic categories, never file content or relay metadata.
+        status = page.inner_text('#desk-message')
+        known = ('Git refused', 'Invalid request', 'Output too large', 'Git timed out', 'Sensitive output',
+                 'Operation unavailable', 'Custom Git', 'Result too large', 'Review', 'Check', 'History refreshed', 'Git · ',
+                 'Saved ', 'Download requested', 'Unable', 'File changed', 'Open and save', 'Cancelled')
+        print(label, next((word for word in known if status.startswith(word)), 'unrecognized status'), flush=True)
+    try:
+        command(page,'emocio use starter && emocio with-env printenv EMOCIO_FIXTURE | grep -qx synthetic && echo ENV$((8*7))','ENV56')
+        print('Private variable loaded for an explicit command',flush=True)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'sample.py').write_text('value = 1\n')
+            page.click('#upload')
+            page.set_input_files('#upload-folder',root)
+            page.wait_for_selector('#upload-review[open]')
+            assert 'sample.py' in page.inner_text('#upload-files')
+            page.click('#upload-send')
+            page.wait_for_function("() => document.querySelector('.xterm-rows').textContent.includes('Ready: 1 files')")
+            command(page, 'emocio receive ' + project + ' && echo IMPORT$((6*7))', 'IMPORT42')
+            print('Reviewed upload and explicit Linux import passed',flush=True)
+            workspace()
+            page.locator('#desk-files button').filter(has_text='sample.py').click()
+            finish()
+            assert page.input_value('#desk-editor') == 'value = 1\n'
+            changed = 'value = 2\n' + '# ტექსტი\n' * 120
+            page.fill('#desk-editor',changed)
+            action('save')
+            assert page.inner_text('#desk-message') == 'Saved sample.py'
+            with page.expect_download() as saved:
+                action('download')
+            assert saved.value.path().read_bytes() == changed.encode()
+            action('diff')
+            assert 'value = 2' in page.inner_text('#desk-result')
+            action('commit')
+            assert 'Committed sample.py' in page.inner_text('#desk-result')
+            action('branch')
+            assert 'Created branch' in page.inner_text('#desk-result')
+            action('status')
+            assert 'Clean working tree' in page.inner_text('#desk-result')
+            print('Read, multichunk save, download, diff, local commit and branch passed',flush=True)
+            action('check')
+            assert 'check' in page.inner_text('#desk-jobs')
+            page.click('#desk-close')
+            page.reload()
+            page.wait_for_selector('#status[data-live=true], #reconnect:enabled')
+            if not online(page):
+                page.click('#reconnect')
+            page.wait_for_selector('#status[data-live=true]')
+            workspace()
+            action('history')
+            assert 'completed' in page.inner_text('#desk-jobs')
+            page.click('#desk-close')
+            print('Offline job survived tab reload with its final state',flush=True)
+            command(page,'emocio portable backup', '"approval"')
+            # Only the known fixture is involved. Derive the expected approval locally.
+            import importlib.util
+            module = importlib.util.spec_from_file_location('guest_sync', ROOT / 'lab/linux/project_sync.py')
+            sync = importlib.util.module_from_spec(module)
+            module.loader.exec_module(sync)
+            wire = sync.encode({'sample.py':changed.encode()})
+            digest = hashlib.sha256(wire).hexdigest()
+            review = dict(project=project,sha256=digest,excluded=1,files={'sample.py':hashlib.sha256(changed.encode()).hexdigest()})
+            sys.path.insert(0,str(ROOT / 'tools/harness'))
+            import migrate
+            approval = hashlib.sha256(migrate.encoded(review)).hexdigest()
+            command(page,'emocio portable backup --approve ' + approval + ' && echo BACK$((8*9))', 'BACK72')
+            page.wait_for_selector('#snapshot-save',timeout=30000)
+            with page.expect_download() as snap:
+                page.click('#snapshot-save')
+            assert snap.value.path().read_bytes() == wire
+            restored = root / 'restored'
+            subprocess.run([sys.executable, '-I', '-B', ROOT / 'tools/migration/cli.py', 'restore',
+                            snap.value.path(), restored, '--sha256', digest], check=True, capture_output=True)
+            assert (restored / 'sample.py').read_bytes() == changed.encode()
+            print('Reviewed backup and restored bytes matched local fixture',flush=True)
+            def transfer(stage):
+                payload = {str(f.relative_to(stage)):f.read_bytes() for f in stage.rglob('*') if f.is_file()}
+                pin = migrate.digest(sync.encode(payload,upload=True))
+                page.click('#upload')
+                page.set_input_files('#upload-folder',stage)
+                page.wait_for_selector('#upload-review[open]')
+                assert pin in page.inner_text('#upload-summary')
+                page.click('#upload-send')
+                page.wait_for_function("pin => document.querySelector('.xterm-rows').textContent.includes(pin)", arg=pin)
+
+            def local(script,*args):
+                import json
+                return json.loads(subprocess.run([sys.executable,'-I','-B',ROOT/'tools'/script,*args],
+                                                 capture_output=True, check=True).stdout)
+
+            # Generate an approved Mac-to-device update using the actual guest backup.
+            host, stage = root/'host',root/'stage'
+            host.mkdir()
+            new_data = b'value = 3\n'
+            (host/'sample.py').write_bytes(new_data)
+            args = ('migration/cli.py','sync',host,root/'merged','--base',restored,'--snapshot',
+                    snap.value.path(),'--sha256',digest,'--device',stage)
+            preview = local(*args)
+            local(*args,'--approve',preview['approval'])
+            transfer(stage)
+            plan = dict(project=project, changes=['sample.py'], deleted=[], conflicts=[],
+                        previous=review['files'],merged={'sample.py':migrate.digest(new_data)})
+            token = migrate.digest(migrate.encoded(plan))
+            command(page,'emocio portable sync && echo REVIEW$((5*7))','REVIEW35')
+            command(page,'emocio portable sync --approve ' + token +
+                    ' && grep -qx "value = 3" "$(emocio where)/sample.py" && emocio discard --confirm && echo SYNC$((5*6))','SYNC30')
+            print('Host sync stage and reviewed guest update passed', flush=True)
+
+            skill = '.claude/skills/demo/SKILL.md'
+            (host/skill).parent.mkdir(parents=True)
+            (host/skill).write_text('Review only')
+            (host/'.mcp.json').write_text('{"mcpServers":{"fixture":{"command":"npx"}}}')
+            stage = root/'skills'
+            local('harness/migrate.py','stage',host,stage)
+            files = migrate.verify(stage)
+            assert len(files)==2 and skill in files and '.mcp.json' not in files
+            transfer(stage)
+            token = migrate.digest(migrate.encoded(['import','/run/incoming','/projects/'+project,'',
+                migrate.digest(migrate.manifest(files)),migrate.digest(migrate.manifest({})),None,
+                {name:'write right' for name in files}]))
+            command(page,'emocio portable harness && echo PLAN$((7*6))','PLAN42')
+            command(page,'emocio portable harness --approve '+token+
+                    ' && test ! -e "$(emocio where)/.mcp.json" && emocio discard --confirm && echo SKILL$((2*9))','SKILL18')
+            print('Guest verified imported skill and disabled MCP template', flush=True)
+    finally:
+        page.remove_listener('dialog',approve)
+
+
 def run():
     guard()
     subprocess.run(['tools/sealed-browser.command', '--check'], check=True)
@@ -238,6 +405,11 @@ def run():
         browser = launch()
         page = browser.new_page()
         print('Checking QR and browser consent', flush=True)
+        if '--workspace' in sys.argv:
+            pair(page,workspace_only=True)
+            browser.close()
+            print('Workspace test passed and Linux unmounted',flush=True)
+            return
         bookmark = pair(page)
         browser.close()
         print('Checking first unlock after reboot', flush=True)
@@ -273,7 +445,7 @@ def disabled_boot():
 
 
 if __name__ == '__main__':
-    if not __debug__ or sys.argv[1:] != ['--disposable-avd'] or Path.cwd() != ROOT or os.environ.get('DEBUG'):
+    if not __debug__ or sys.argv[1:] not in (['--disposable-avd'],['--disposable-avd','--workspace']) or Path.cwd() != ROOT or os.environ.get('DEBUG'):
         sys.exit('Run from checkout with --disposable-avd and no debug recording')
     try:
         run()

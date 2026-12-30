@@ -1,0 +1,17 @@
+<resources>
+    <string name="vars_title">პროექტის საიდუმლოებები</string>
+    <string name="vars_project">პროექტის ზუსტი სახელი</string>
+    <string name="vars_hint">KEY=value, თითო ხაზზე თითო ცვლადი</string>
+    <string name="vars_save">შენახვა</string>
+    <string name="vars_load">ჩატვირთვა</string>
+    <string name="vars_remove">წაშლა</string>
+    <string name="vars_note">შენახვა ცვლის ყველა მნიშვნელობას. ჩასატვირთად ან წასაშლელად დატოვე ველი ცარიელი. ჩატვირთე მხოლოდ სანდო პროექტისთვის. Linux-ზე წვდომის მქონე პირს ცვლადების წაკითხვა შეუძლია წაშლამდე ან Linux-ის გაჩერებამდე. გამოიყენე emocio with-env COMMAND.</string>
+    <string name="vars_confirm">გავაგრძელოთ პროექტისთვის %1$s? მიმდინარე პროცესებს შეიძლება ძველი მნიშვნელობები დარჩეს.</string>
+    <string name="vars_invalid">შეამოწმე სახელი და KEY=value ხაზები. გამოიყენე დიდი ასოები და არ გაიმეორო გასაღებები.</string>
+    <string name="vars_error">მოქმედება ვერ დასრულდა. შეამოწმე შენახული პროექტი და Linux-ის სესია.</string>
+    <string name="vars_saved">დაშიფრულია ამ მოწყობილობაზე. Linux-ში გამოსაყენებლად ცალკე ჩატვირთე.</string>
+    <string name="vars_loaded">ჩაიტვირთა Linux-ის ამ სესიისთვის.</string>
+    <string name="vars_removed">წაიშალა მოწყობილობიდან და Linux-იდან.</string>
+    <string name="vars_partial">Android-ზე წაიშალა. დროებითი ცვლადების გასასუფთავებლად გააჩერე Linux.</string>
+    <string name="vars_unavailable">გათიშე დისტანციური წვდომა და გაუშვი Linux-ის ახალი ვერსია.</string>
+</resources>

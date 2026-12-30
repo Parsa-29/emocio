@@ -24,7 +24,7 @@ class AgentRemoteAndroidTest {
             for ((index, first) in listOf(2 to R.string.studio_list, 3 to R.string.studio_diff,
                 4 to R.string.studio_health)) {
                 inst.runOnMainSync {
-                    assertEquals(5, requireNotNull(studio.dialog).listView.count)
+                    assertEquals(6, requireNotNull(studio.dialog).listView.count)
                     choose(index)
                     val menu = requireNotNull(studio.dialog)
                     assertEquals(host.getString(first), menu.listView.adapter.getItem(0))
@@ -34,8 +34,14 @@ class AgentRemoteAndroidTest {
                 inst.waitForIdleSync()
             }
             inst.runOnMainSync {
-                assertEquals(5, requireNotNull(studio.dialog).listView.count)
+                assertEquals(6, requireNotNull(studio.dialog).listView.count)
                 assertTrue(writes.isEmpty())
+                choose(5)
+                val vault = requireNotNull(studio.dialog)
+                assertTrue(requireNotNull(vault.window).attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+                vault.cancel()
+                assertTrue(writes.isEmpty())
+                studio.open()
                 choose(0)
                 choose(3)
                 val preview = requireNotNull(studio.dialog)

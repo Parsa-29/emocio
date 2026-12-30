@@ -306,6 +306,7 @@
     stop.disabled = !live;
     const managed = live && active.managed;
     const labTools = lab && live && !managed;
+    const transfer = labTools || (managed && active.workspace);
     dashboard.hidden = !labTools && !managed;
     dashboard.onclick = dashboard.hidden ? undefined : openDashboard;
     byId('lab-tools').hidden = !labTools;
@@ -316,8 +317,9 @@
         (trusted ? 'Trusted device' : 'Paired browser') + (active.alwaysOn ? ' · Always-on' : '');
     }
     if (!live) { resetDashboard(); clearUpload(); clearSnapshot(); }
-    upload.hidden = !labTools;
-    upload.disabled = !labTools || !!handoff;
+    desk.bind(managed && active.workspace ? active : null);
+    upload.hidden = !transfer;
+    upload.disabled = !transfer || !!handoff;
     const saved = !!access?.saved;
     remember.hidden = !!(trusted || pending);
     remember.disabled = remember.hidden || saving || (!live && (!saved || reconnect.disabled));
@@ -615,10 +617,11 @@
   const excluded = new Set(('node_modules venv vendor __pycache__ target build dist cache caches ' +
     'coverage deriveddata pods env auth auth.json cookies cookies.sqlite logins.json chrome chromium ' +
     'firefox profiles browser default sessions').split(' '));
-  const sensitive = /(^|[._-])(auth|cookies?|credentials?|secrets?|passwords?|tokens?|id_(rsa|dsa|ecdsa|ed25519)|google-services|service[-_]?account|api[-_]?keys?)([._-]|$)/i;
+  const sensitive = /(^|[._-])(dotenv|env|auth|cookies?|credentials?|secrets?|passwords?|tokens?|id_(rsa|dsa|ecdsa|ed25519)|google-services|service[-_]?account|api[-_]?keys?)([._-]|$)/i;
   const skipped = /\.(pem|key|pfx|p12|p8|keystore|jks|kdbx|der|o|a|dylib|so|dll|exe|node|pyc|class|jar|apk|wasm|app|bin|zip|gz)$/i;
-  const credential = /-----BEGIN [^\n]*PRIVATE KEY|\bBearer\s+\S+|\b(?:sk-|gh[pousr]_|github_pat_)\S{8,}|AKIA[A-Z0-9]{16}|(?:token|secret|password|cookie|authorization|api[_-]?key)['"]?\s*[:=]\s*\S|https?:\/\/[^/\s]+@|[?&](?:key|signature|token)=/i;
+  const credential = /-----BEGIN [^\n]*PRIVATE KEY|\bBearer\s+\S+|\b(?:sk-|gh[pousr]_|github_pat_)\S{8,}|AKIA[A-Z0-9]{16}|(?:token|secret|password|cookie|authorization|api[_-]?key)['"]?\s*[:=]\s*\S|:\/\/[^/\s]+@|[?&](?:key|signature|token)=/i;
 
+  const desk = workspacePanel({byId, encode, decode, credential, send: bytes => send(8,bytes)});
   const MiB = 1024 * 1024;
   const uploadLimits = { count: 2048, total: 8 * MiB, each: MiB };
   const snapshotLimits = { count: 64, total: 262144, each: 262144 };
@@ -832,7 +835,7 @@
   }
 
   async function receiveSnapshot(value, session) {
-    if (!session || session.managed || keys.disabled) return;
+    if (session !== active || !canTransfer()) return;
     clearSnapshot(true);
     try {
       if (value.length > 393216 + 65 || !/^[a-f0-9]{64};/.test(value)) return;
@@ -854,7 +857,7 @@
       }), snapshotLimits);
       const pages = candidates.filter(entry => entry.name.endsWith('.html'));
       const styles = candidates.filter(entry => entry.name.endsWith('.css'));
-      if (pages.length === 1 && styles.length <= 1 && rows.length === 1 + styles.length) {
+      if (lab && !session.managed && pages.length === 1 && styles.length <= 1 && rows.length === 1 + styles.length) {
         offer = { files: candidates.map(entry => entry.name).sort().join(' + '),
           html: pages[0].text, css: styles[0]?.text || '' };
         previewOpen.hidden = false;
@@ -897,10 +900,14 @@
     picker.value = '';
     if (review.open) review.close();
     byId('upload-files').textContent = byId('upload-summary').textContent = '';
-    upload.disabled = !lab || !active || active.managed || keys.disabled;
+    upload.disabled = !canTransfer();
   }
 
-  if (lab) {
+  function canTransfer() {
+    return !!active && !keys.disabled && (active.workspace || (lab && !active.managed));
+  }
+
+  if (managedSite) {
     term.parser.registerOscHandler(7717, async value => {
       await receiveSnapshot(value, active);
       return true;
@@ -924,7 +931,7 @@
       clearSnapshot();
     };
     upload.onclick = () => {
-      if (!active || active.managed || upload.disabled) return;
+      if (!canTransfer() || upload.disabled) return;
       picking = active;
       picker.click();
     };
@@ -1054,8 +1061,9 @@
   // Legacy lab auto is 1. Managed offers set both trust (2) and status (4).
   function acceptReady(session, plain) {
     const flags = plain[1];
-    session.managed = managedSite && (flags === 6 || flags === 7);
-    session.alwaysOn = flags === 1 || flags === 7;
+    session.workspace = managedSite && (flags === 22 || flags === 23);
+    session.managed = managedSite && (flags === 6 || flags === 7 || session.workspace);
+    session.alwaysOn = flags === 1 || flags === 7 || flags === 23;
     if (plain.length > 2 || (plain.length === 2 && !session.managed && !(lab && flags === 1)))
       throw new ProtocolError();
     if (session.alwaysOn && (!trusted || session.qr)) throw new ProtocolError();
@@ -1139,6 +1147,8 @@
           if (session.trustClaim) await saveTrustedSession(session);
           if (active !== session) return;
           ready(session);
+        } else if (live && session.workspace && plain[0] === 8) {
+          desk.receive(session, plain.subarray(1));
         } else if (live && session.managed && plain[0] === 7) {
           serverReport(plain.subarray(1));
         } else if (live && plain[0] === 5 && plain.length === 33) {

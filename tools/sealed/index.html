@@ -12,6 +12,7 @@
   <script defer src="/xterm.js"></script>
   <script defer src="/addon-fit.js"></script>
   <script defer src="/crypto.js"></script>
+  <script defer src="/workspace.js"></script>
 </head>
 <body>
   <dialog id="pairing" aria-labelledby="pair-title" aria-describedby="pair-info remote-help">
@@ -101,6 +102,39 @@
     <iframe id="preview-frame" title="Untrusted project preview" sandbox="" referrerpolicy="no-referrer"></iframe>
     <p>Untrusted content from the terminal. Changes to these files appear while sharing. Close this view and press Ctrl+C in the terminal to stop sharing.</p>
   </dialog>
+  <dialog class="panel" id="workspace" aria-labelledby="desk-title">
+    <div class="panel-heading">
+      <div><div class="eyebrow">Emocio / Workspace</div><h2 id="desk-title">Project <span id="desk-project"></span></h2></div>
+      <button id="desk-close">Close</button>
+    </div>
+    <p id="desk-message" role="status"></p>
+    <fieldset id="desk-controls">
+      <div class="commands"><button id="desk-refresh">Refresh files</button><button id="desk-prev" hidden>Previous</button><button id="desk-next" hidden>Next</button><button id="desk-new">New file</button></div>
+      <div id="desk-files" class="commands"></div>
+      <label>Import a text file <input type="file" id="desk-picker"></label>
+      <label>Project path <input id="desk-path" maxlength="180" placeholder="src/example.py" autocomplete="off" spellcheck="false"></label>
+      <label>Text editor · Unsaved edits are cleared on disconnect.<textarea id="desk-editor" rows="8" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"></textarea></label>
+      <div class="commands"><button id="desk-save">Save to Linux</button><button id="desk-download">Download</button></div>
+      <p>UTF-8 text up to 256 KiB. Review line endings before saving. Use Studio on Android for project secrets.</p>
+      <h3>Git</h3>
+      <div class="commands"><button id="desk-status">Status</button><button id="desk-diff">File diff</button><button id="desk-branch">New branch</button><button id="desk-commit">Commit file</button><button id="desk-push">Push</button></div>
+      <pre id="desk-result" tabindex="0"></pre>
+      <h3>Agents and background jobs</h3>
+      <p>Sign in on Android before starting a remote supervisor. Jobs continue after you close this tab while Linux stays running.</p>
+      <div class="commands"><button id="desk-claude">Start Claude</button><button id="desk-codex">Start Codex</button><button id="desk-check">Check repository</button><button id="desk-history">Refresh history</button></div>
+      <div id="desk-jobs"></div>
+    </fieldset>
+    <details><summary>Move a project, skills or backup</summary>
+      <p>Close this panel and choose Upload reviewed folder. Compare the SHA-256 in Linux, then inspect the staged files.</p>
+      <code>emocio inbox</code>
+      <p>For a new project or a restored folder, pick an unused name.</p>
+      <code>emocio receive NAME</code>
+      <p>For a skill bundle or a sync stage, preview before applying to the active project. Repeat with --approve and the reviewed digest.</p>
+      <code>emocio portable harness<br>emocio portable sync</code>
+      <p>To back up eligible project files, review the list and repeat with --approve and the digest. Choose Save snapshot. Keep this unencrypted file private. Use --harness for a separate skill backup.</p>
+      <code>emocio portable backup</code>
+    </details>
+  </dialog>
   <header>
     <h1><svg aria-hidden="true" viewBox="0 0 28 28" width="28" height="28">
       <rect width="28" height="28" rx="7" fill="#65f3ca"/>
@@ -108,6 +142,7 @@
     </svg>Emocio <span id="mode">Encrypted Terminal</span></h1>
     <div id="status" role="status">Offline</div>
     <div class="actions">
+      <button id="workspace-open" hidden>Workspace</button>
       <button id="dashboard" hidden>Dashboard</button>
       <button id="preview-open" hidden>Preview</button>
       <button id="snapshot-save" hidden>Save snapshot</button>

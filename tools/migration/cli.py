@@ -30,6 +30,7 @@ EXCLUDE = {"node_modules", "venv", "vendor", "__pycache__", "target", "build", "
            "cookies", "cookies.sqlite", "logins.json", "chrome", "chromium", "firefox",
            "profiles", "browser", "default", "local storage", "login data", "sessions"}
 BINARY = re.compile(r"\.(o|a|dylib|so|dll|exe|node|pyc|class|jar|apk|wasm|app|bin|zip|gz)$", re.I)
+DOTENV = re.compile(r"(?:^|[._-])(?:dotenv|env)(?:[._-]|$)", re.I)
 PART = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*")
 ENV = {"PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
        "GIT_ALLOW_PROTOCOL": "", "GIT_TERMINAL_PROMPT": "0", "GIT_NO_LAZY_FETCH": "1",
@@ -52,7 +53,8 @@ def digest(data):
 def safe(name):
     return (0 < len(name) <= 180 and not SECRET.search(name.encode("utf-8", "replace"))
             and all(PART.fullmatch(p) and not p.endswith(".") and p.lower() not in EXCLUDE
-                    and not SENSITIVE.search(p) and not BINARY.search(p) for p in name.split("/")))
+                    and not DOTENV.search(p) and not SENSITIVE.search(p)
+                    and not BINARY.search(p) for p in name.split("/")))
 
 
 def check_names(names, limit=256):
@@ -69,7 +71,8 @@ def check_text(data):
     except UnicodeError:
         raise Refused("binary") from None
     require(not SECRET.search(data) and not ASSIGNMENT.search(data)
-            and not harness.SECRET.search(text), "possible credential")
+            and not harness.SECRET.search(text) and not re.search(rb"://[^/\s]+@", data),
+            "possible credential")
 
 
 def read(root, name, limit=MIB):
@@ -351,13 +354,9 @@ def migrate(args):
     return report
 
 
-def sync(args):
-    """A reviewed, fresh copy of the shared selection. Both source trees stay intact."""
-    for source in (args.base, args.source):
-        require(source.is_dir() and not source.is_symlink(), "choose two stable project directories")
-        require(not args.destination.resolve().is_relative_to(source.resolve()), "use a separate destination")
-    raw = read(args.snapshot.parent, args.snapshot.name, 393216)
-    require(digest(raw) == args.sha256, "snapshot digest mismatch")
+def snapshot_files(snapshot, pin):
+    raw = read(snapshot.parent, snapshot.name, 393216)
+    require(digest(raw) == pin, "snapshot digest mismatch")
     rows = json.loads(raw)
     require(isinstance(rows, list) and 1 <= len(rows) <= 64)
     remote = {}
@@ -368,6 +367,42 @@ def sync(args):
         remote[name] = None if encoded is None else base64.b64decode(encoded, validate=True)
     check_names(list(remote))
     require(raw == project_sync.encode(remote), "invalid snapshot")
+
+    return remote
+
+
+def restore(args):
+    files = snapshot_files(args.source, args.sha256)
+    require(None not in files.values(), "a restore cannot include deletions")
+    for data in files.values():
+        check_text(data)
+    publish_tree(args.destination, {"work/" + k: v for k, v in files.items()}, False)
+    return {"sha256": args.sha256, "files": sorted(files)}
+
+
+def device_stage(remote, merged):
+    """Pin every guest file to its reviewed snapshot, including unchanged paths."""
+    rows, files = {}, {}
+    for name, data in sorted(remote.items()):
+        before = digest(data) if data is not None else None
+        after = digest(merged[name]) if name in merged else None
+        rows[name] = [before, after]
+        if after is not None:
+            files["payload/" + after + ".txt"] = merged[name]
+    files["sync.json"] = harness.encoded({"version": 1, "files": rows})
+    return files
+
+
+def sync(args):
+    """A reviewed, fresh copy of the shared selection. Both source trees stay intact."""
+    for source in (args.base, args.source):
+        require(source.is_dir() and not source.is_symlink(), "choose two stable project directories")
+        require(not args.destination.resolve().is_relative_to(source.resolve()), "use a separate destination")
+    remote = snapshot_files(args.snapshot, args.sha256)
+    if args.device is not None:
+        for path in (args.source, args.base, args.destination):
+            harness.separate(args.device.resolve(), path.resolve())
+        new_target(args.device)
 
     # Every missing file needs an explicit tombstone. A truncated selection cannot delete files.
     baseline = {}
@@ -411,11 +446,17 @@ def sync(args):
         result["sha256"] = digest(project_sync.encode(merged))
     if not result["conflicts"]:
         paths = [str(path.resolve()) for path in (args.source, args.base, args.destination)]
+        if args.device is not None:
+            paths.append(str(args.device.resolve()))
+            stage = device_stage(remote, merged)
+            result["device_sha256"] = digest(project_sync.encode(stage, upload=True))
         result["approval"] = digest(json.dumps([paths, result], sort_keys=True).encode())
     if args.approve is not None:
         require(not result["conflicts"], "conflicts remain, both versions preserved")
         require(args.approve == result["approval"], "review expired, compare files again")
         publish_tree(args.destination, {"work/" + k: v for k, v in merged.items()}, False)
+        if args.device is not None:
+            publish_tree(args.device, {"work/" + k: v for k, v in stage.items()}, False)
     return result
 
 
@@ -523,14 +564,14 @@ def vault_demo():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
-    for cmd in ("scan", "plan", "migrate", "sync", "export", "verify", "transfer", "import", "demo", "vault-demo"):
+    for cmd in ("scan", "plan", "migrate", "sync", "restore", "export", "verify", "transfer", "import", "demo", "vault-demo"):
         p = sub.add_parser(cmd)
         if cmd == "demo":
             p.add_argument("action", choices=("init", "validate"))
             p.add_argument("--approve", action="store_true")
         if cmd != "vault-demo":
             p.add_argument("source", type=Path)
-        if cmd in ("migrate", "sync", "export", "transfer", "import"):
+        if cmd in ("migrate", "sync", "restore", "export", "transfer", "import"):
             p.add_argument("destination", type=Path)
         if cmd == "migrate":
             p.add_argument("--include", action="append", required=True, metavar="FILE_OR_TREE",
@@ -540,6 +581,7 @@ def main():
         if cmd == "sync":
             p.add_argument("--base", type=Path, required=True)
             p.add_argument("--snapshot", type=Path, required=True)
+            p.add_argument("--device", type=Path, help="new folder for a guest-side reviewed sync")
             p.add_argument("--approve", metavar="PREVIEW_DIGEST")
         if cmd == "export":
             p.add_argument("--file", action="append", default=[])
@@ -547,7 +589,7 @@ def main():
             p.add_argument("--git-state", action="store_true")
             p.add_argument("--compare-git", action="store_true")
             p.add_argument("--harness", action="store_true")
-        if cmd in ("sync", "verify", "transfer", "import"):
+        if cmd in ("sync", "restore", "verify", "transfer", "import"):
             p.add_argument("--sha256", required=True)
         if cmd == "transfer":
             p.add_argument("--max-chunks", type=int)
@@ -562,6 +604,8 @@ def main():
         return plan(args.source)
     if args.cmd == "migrate":
         return migrate(args)
+    if args.cmd == "restore":
+        return restore(args)
     if args.cmd == "sync":
         return sync(args)
     if args.cmd == "export":

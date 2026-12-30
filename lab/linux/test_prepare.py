@@ -1,6 +1,7 @@
 """Exercise the preparation step using small archives and no network."""
 import hashlib
 import io
+import os
 import tarfile
 import tempfile
 import unittest
@@ -55,6 +56,18 @@ class PrepareTest(unittest.TestCase):
                 else "https://dl-cdn.alpinelinux.org/alpine/v3.22/")
         self.assertTrue(url.startswith(base))
         dest.write_bytes(self.files[url[len(base):]])
+
+    def test_host_private_umask_does_not_break_guest_tools(self):
+        old = os.umask(0o077)
+        try:
+            prepare.prepare(self.work, self.lock)
+            self.assertEqual(os.umask(old), 0o077)
+        finally:
+            os.umask(old)
+        guest = self.work / "guest"
+        self.assertEqual((guest / "lib/common").stat().st_mode & 0o777, 0o644)
+        for folder in ("lib", "opt/codex-package", "opt/codex-package/bin"):
+            self.assertEqual((guest / folder).stat().st_mode & 0o777, 0o755)
 
     def test_prepare_and_rebuild_from_cache(self):
         for _ in range(2):

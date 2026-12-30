@@ -6,6 +6,7 @@ const term='../app/src/main/assets/term/';
 const routes=[
   ['/','sealed/index.html','text/html; charset=utf-8'],
   ['/client.js','sealed/client.js','text/javascript'],
+  ['/workspace.js','sealed/workspace.js','text/javascript'],
   ['/crypto.js','sealed/crypto.js','text/javascript'],
   ['/sealed.css','sealed/sealed.css','text/css'],
   ['/style.css','web/style.css','text/css'],

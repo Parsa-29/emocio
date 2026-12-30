@@ -66,4 +66,30 @@ class AppUpdatePolicyTest {
         }
         assertFalse(AppUpdatePolicy.accept(installed.copy(debug = true), next, apk, 36))
     }
+
+    @Test fun automaticChecksRequireOptInAndLimitAttemptsEvenWhenTheClockChanges() {
+        val day = 86_400_000L
+        val now = 9 * day
+        assertFalse(AppUpdatePolicy.due(false, 0, now))
+        assertTrue(AppUpdatePolicy.due(true, 0, now))
+        assertFalse(AppUpdatePolicy.due(true, now, now))
+        assertFalse(AppUpdatePolicy.due(true, now - day + 1, now))
+        assertTrue(AppUpdatePolicy.due(true, now - day, now))
+        assertTrue(AppUpdatePolicy.due(true, now + day, now))
+    }
+
+    @Test fun onlyCompatibleSelfServiceReleasesCanOfferAnAutomaticUpdate() {
+        fun allowed(debug: Boolean = false, self: Boolean = true, lab: Boolean = false,
+                    sdk: Int = 34, abi: String? = "arm64-v8a") =
+            AppUpdatePolicy.eligible(debug, self, lab, sdk, abi)
+        assertTrue(allowed())
+        assertTrue(allowed(sdk = 36))
+        assertFalse(allowed(debug = true))
+        assertFalse(allowed(self = false))
+        assertFalse(allowed(lab = true))
+        assertFalse(allowed(sdk = 33))
+        assertFalse(allowed(sdk = 37))
+        assertFalse(allowed(abi = null))
+        assertFalse(allowed(abi = "x86_64"))
+    }
 }

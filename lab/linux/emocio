@@ -65,6 +65,8 @@ emocio snapshot FILE ... [--confirm] | container --confirm
 emocio worktree NAME | network [only HOST ... | off | default]
 emocio restore MANAGER --confirm | harness --help
 emocio inbox | receive NAME | discard --confirm
+emocio portable harness|sync|backup [--approve SHA256]
+emocio with-env COMMAND [ARG ...]
 Use Ctrl+C to stop a foreground session. Project selection survives restart.
 HELP
         exit;;
@@ -156,6 +158,13 @@ valid "$name" && [ ! -L "$root/$name" ] || fail 'Invalid project'
 cd "$root/$name"
 case "$cmd" in
     where) pwd;;
+    with-env) exec python3 -I -S -B /run/emocio/project_env.py "$name" "$@";;
+    portable)
+        if [ -d /run/incoming ] && [ ! -L /run/incoming ]; then
+            chgrp -R acwork /run/incoming
+            chmod -R g+rX,o-rwx /run/incoming
+        fi
+        projectuser python3 -I -S -B /run/emocio/portable.py "$@";;
     dev) projectuser python3 -I -S -B /run/emocio/devtools.py "$@";;
     overview) projectuser python3 -I -S -B /run/emocio/dashboard.py overview;;
     preview) projectuser python3 -I -S -B /run/emocio/dashboard.py preview "$@";;

@@ -201,9 +201,10 @@ internal class StudioPalette(private val host: Activity, private val send: (Stri
             R.string.studio_system to listOf(StudioAction.HEALTH, StudioAction.OVERVIEW, StudioAction.DEV,
                 StudioAction.TOOLS, StudioAction.SPACE)
         )
-        val items = listOf(R.string.home_codex, R.string.home_claude) + sections.map { it.first }
+        val items = listOf(R.string.home_codex, R.string.home_claude) + sections.map { it.first } + R.string.vars_title
         menu(R.string.studio_title, items, root = true) { index ->
-            if (index < 2) agent(index == 0)
+            if (index == items.lastIndex) dialog = ProjectVariables.dialog(host)
+            else if (index < 2) agent(index == 0)
             else {
                 val (title, actions) = sections[index - 2]
                 menu(title, actions.map(::label)) { selected ->

@@ -36,7 +36,7 @@ test('trusted page masks the link and uses only local scripts and styles', () =>
   assert.match(html, /<input id="pin" type="password"[^>]*autocomplete="off"/);
   assert.match(html, /<meta name="referrer" content="no-referrer">/);
   assert.deepEqual([...html.matchAll(/(?:src|href)="([^"]+)"/g)].map(m => m[1]),
-    ['/client.js', '/xterm.css', '/style.css', '/sealed.css', '/xterm.js', '/addon-fit.js', '/crypto.js']);
+    ['/client.js', '/xterm.css', '/style.css', '/sealed.css', '/xterm.js', '/addon-fit.js', '/crypto.js','/workspace.js']);
   assert.match(html, /<script src="\/client.js"><\/script>/);
 });
 
@@ -147,6 +147,7 @@ function page({ href = link, storage = new Map(), streamStatus = [], sendStatus 
     },
   };
   load('crypto.js', context);
+  load('workspace.js', context);
   load('client.js', context);
   return p;
 }
@@ -895,11 +896,12 @@ test('upload refuses unsafe paths, mismatched roots, credentials, extra files an
   const p = await uploadPage();
   const many = Array.from({ length: 2049 }, (_, i) => selected('dir/file' + i));
   const invalid = ['a', 'dir//x', 'dir/../x', 'dir/.env', 'dir/.git/config', 'dir/test key',
-    'dir/credentials.json', 'dir/node_modules/a', 'dir/app.node', 'dir/Cookies', 'dir/id_rsa',
+    'dir/credentials.json', 'dir/prod.env.local', 'dir/node_modules/a', 'dir/app.node', 'dir/Cookies', 'dir/id_rsa',
     'dir/HISTORY/secret.txt', 'dir/' + 'a'.repeat(181)].map(path => [selected(path)]);
   for (const files of [...invalid, many, [selected('dir/a'), selected('other/b')],
     [selected('dir/file'), selected('dir/FILE')], [selected('dir/a'), selected('dir/a/b')],
     [selected('dir/a', 'x'.repeat(1048577))], [selected('dir/a', 'key\x00')],
+    [selected('dir/a','postgres://demo:synthetic@db.invalid/test')],
     [selected('dir/a', 'token=fixture-private')], [selected('dir/a', Uint8Array.of(255))]]) {
     await p.select(files);
     assert.ok(!p.el('upload-review').open);
@@ -1286,4 +1288,74 @@ test('managed auto retry ends when registration is revoked while the browser is 
   p.online();
   await wait(5);
   assert.equal(p.r.length, count);
+});
+
+test('Catalog 6 permits reviewed uploads on a paired managed browser, without typing a shell command', async () => {
+  const p = page({href:link.replace(origin,production),target:managedRelay});
+  await p.prove();
+  p.stream.enqueue(p.output(0,0,[22]));
+  await until(()=>p.sends().length===2);
+  assert.equal(p.el('upload').hidden,false);
+  p.el('upload').onclick();
+  const picker=p.el('upload-folder');
+  picker.files=[selected('reviewed/sample.py','print(42)')];
+  await picker.onchange();
+  assert.equal(p.el('upload-review').open,true);
+  assert.equal(p.sends().length,2);
+  await p.el('upload-send').onclick();
+  assert.equal(p.sends().length,3);
+  assert.equal(p.el('preview-open').hidden,true);
+});
+
+test('workspace opens only with the new capability and requests files on a dedicated channel', async () => {
+  const old = await managedPage();
+  assert.equal(old.el('workspace-open').hidden,true);
+  const p = page({href:link.replace(origin,production),target:managedRelay});
+  await p.prove();
+  p.stream.enqueue(p.output(0,0,[22]));
+  await until(()=>p.sends().length===2);
+  assert.equal(p.el('workspace-open').hidden,false);
+  p.el('workspace-open').onclick();
+  await until(()=>p.sends().length===3);
+  const frame = packet(p.client(),'input',2,p.sends()[2].body);
+  assert.equal(frame[0],8);
+  const q = JSON.parse(Buffer.from(frame.subarray(1).toString(),'base64url').toString());
+  assert.equal(q.op,'list');
+  p.stream.close();
+  await until(()=>p.el('workspace-open').hidden);
+  assert.equal(p.el('workspace').open,false);
+});
+
+test('workspace preserves CRLF and commits only the saved path and content hash',async()=>{
+  const nodes = {}, requests = [], session = {};
+  const byId = key => nodes[key] ??= {value:'',showModal(){this.open=true;},close(){this.open=false;},
+    append(child){this.child=child;}};
+  const area=byId('desk-editor');
+  Object.defineProperty(area,'value',{get(){return this.text??'';},set(s){this.text=s.replace(/\r\n/g,'\n');}});
+  const context={...primitives,setTimeout,clearTimeout,confirm:()=>true,prompt:()=>'reviewed',document:{createElement:()=>({})}};
+  load('workspace.js',context);
+  const encode = data=>Buffer.from(data).toString('base64url');
+  const decode = data=>Buffer.from(data,'base64url');
+  let file=Buffer.from('abc\r\n');
+  const sha=()=>createHash('sha256').update(file).digest('hex');
+  const panel=context.workspacePanel({byId,encode,decode,credential:/secret/,send(bytes){
+    const q=JSON.parse(decode(Buffer.from(bytes).toString()).toString());
+    requests.push(q);
+    if(q.op==='write')file=decode(q.content);
+    const data={files:['demo.py'],project:'demo',sha:sha(),size:file.length,content:encode(file)};
+    panel.receive(session,Buffer.from(encode(Buffer.from(JSON.stringify({ok:true,id:q.id,data})))));
+  }});
+  panel.bind(session);
+  byId('workspace-open').onclick();
+  await until(()=>!byId('desk-controls').disabled);
+  await byId('desk-files').child.onclick();
+  area.value='test\n';
+  await byId('desk-save').onclick();
+  assert.equal(file.toString(),'test\r\n');
+  byId('desk-path').value='unseen.py';
+  await byId('desk-commit').onclick();
+  assert.equal(requests.filter(q=>q.op==='commit').length,0);
+  byId('desk-path').value='demo.py';
+  await byId('desk-commit').onclick();
+  assert.equal(requests.at(-1).base,sha());
 });

@@ -149,6 +149,7 @@ class MainActivity : Activity() {
         LocalRuntime.observe(::showRuntime)
         showRuntime(LocalRuntime.state)
         if (localAvailable) refreshStorage()
+        AppUpdates.offerIfDue(this) { track(it) }
     }
 
     override fun onStop() {

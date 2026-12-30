@@ -22,7 +22,13 @@ def check_guest(feed, source):
 
     # Read the newc payload in memory. Never extract paths or execute the guest.
     pos = 0
-    matches = []
+    sources = {'terminal.py':source}
+    if rows[0] == 'emocio-1 6':
+        for name in ('terminal.sh','desk.py','project_env.py','portable.py','emocio',
+                     'project-user.py','project_sync.py','supervisor.py'):
+            sources[name] = source.parent / name
+        sources['harness.py'] = source.parents[2] / 'tools/harness/migrate.py'
+    matches = {name:[] for name in sources}
     while True:
         header = data[pos:pos+110]
         if len(header) != 110 or header[:6] != b'070701':
@@ -36,13 +42,15 @@ def check_guest(feed, source):
             raise ValueError('Truncated newc archive')
         if name == b'TRAILER!!!\0':
             break
-        if name == b'terminal.py\0':
-            matches.append(data[start:start+file_size])
+        key = name[:-1].decode('utf-8')
+        if key in matches:
+            matches[key].append(data[start:start+file_size])
         pos = (start + file_size + 3) & ~3
-    if matches != [source.read_bytes()]:
-        raise ValueError('Stale or missing terminal.py in runtime, rebuild before signing')
+    for name, path in sources.items():
+        if matches[name] != [path.read_bytes()]:
+            raise ValueError(f'Stale or missing {name} in runtime, rebuild before signing')
 
 
 if __name__ == '__main__':
     check_guest(Path(sys.argv[1]), Path(__file__).resolve().parents[2] / 'lab/linux/terminal.py')
-    print('Guest terminal.py matches this checkout')
+    print('Guest monitor and required helpers match this checkout')

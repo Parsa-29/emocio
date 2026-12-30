@@ -12,7 +12,7 @@ export function filesFor(role) {
   if (role==='relay') return ['tools/sealed-relay.mjs'];
   if (role!=='ui') throw Error('Expected ui or relay');
   return ['tools/sealed-ui.mjs','tools/web/style.css',
-    ...['index.html','client.js','crypto.js','sealed.css'].map(f=>'tools/sealed/'+f),
+    ...['index.html','client.js','workspace.js','crypto.js','sealed.css'].map(f=>'tools/sealed/'+f),
     ...['xterm.js','xterm.css','addon-fit.js','xterm-6.0.0.LICENSE','addon-fit-0.11.0.LICENSE'].map(f=>term+f)];
 }
 
