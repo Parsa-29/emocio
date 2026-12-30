@@ -44,7 +44,8 @@
   const upload = byId('upload');
   const picker = byId('upload-folder');
   const review = byId('upload-review');
-  let picking, handoff;
+  const nextStage = byId('workspace-next');
+  let picking, handoff, queuedStage;
   const status = byId('status');
   const encoder = new TextEncoder();
   let active, access, recovery, saving = false, expiryTimer;
@@ -311,6 +312,7 @@
     dashboard.onclick = dashboard.hidden ? undefined : openDashboard;
     byId('lab-tools').hidden = !labTools;
     byId('server-status').hidden = !managed;
+    byId('dashboard-actions').hidden = !(managed && active.workspace);
     if (!dashboard.hidden) {
       byId('dashboard-mode').textContent = labTools ? 'Emocio / Local lab' : 'Emocio / Server status';
       byId('session-kind').textContent = 'Encrypted session · ' +
@@ -691,15 +693,27 @@
   }
   function openDashboard() {
     if (!active || keys.disabled || dashboard.hidden) return;
+    byId('dashboard-import').disabled = upload.disabled;
     overview.showModal();
   }
   byId('overview-close').onclick = () => overview.close();
+
+  function useDashboard(action) {
+    return () => {
+      if (!overview.open || !active?.workspace || keys.disabled) return;
+      overview.close();
+      action();
+    };
+  }
+  byId('dashboard-files').onclick = useDashboard(() => desk.showPanel());
+  byId('dashboard-history').onclick = useDashboard(() => desk.showPanel(true));
 
   const reportLifetime = 90000;
   const reportMetrics = ['uptime', 'cpu', 'agents', 'memory', 'disk', 'battery', 'temperature', 'thermal'];
   let reportTimer;
   function clearReport(state) {
     clearTimeout(reportTimer);
+    byId('dashboard-tip').textContent = '';
     dashboard.dataset.report = byId('report-time').dataset.report = state;
     for (const name of reportMetrics) byId('server-' + name).textContent = '—';
     byId('report-time').textContent = state === 'waiting' ? 'Waiting for Android to report…' :
@@ -732,6 +746,12 @@
     metric('battery', row.level, 100, n => n + '%' + (row.charging === true ? ' · Charging' : ''));
     metric('temperature', row.temperature, 1500, n => (n / 10).toFixed(1) + ' °C', -1000);
     metric('thermal', row.thermal, 6, n => ['Normal', 'Light', 'Moderate', 'Severe', 'Critical', 'Emergency', 'Shutdown'][n]);
+    const tips = [];
+    const valid = name => byId('server-' + name).textContent !== '—';
+    if (valid('thermal') && row.thermal >= 3) tips.push('Pause demanding tasks and let Android cool down.');
+    if (valid('battery') && row.level <= 20 && row.charging === false) tips.push('Connect a charger before a long task.');
+    if (valid('disk') && row.diskMiB < 1024) tips.push('Free up Android storage before moving files.');
+    byId('dashboard-tip').textContent = tips.join(' ');
   }
 
   function resetDashboard() {
@@ -893,7 +913,67 @@
     return result;
   }
 
+  // A Mac export contains two independent inbox payloads and a local-only receipt.
+  // Never upload the wrapper, trust its labels as commands or select the next task from PTY output.
+  async function macWorkspace(files, current) {
+    const groups = { project: [], assistant: [] };
+    let root, receipt;
+    for (const file of files) {
+      const [folder, group, ...tail] = file.webkitRelativePath.split('/');
+      root ??= folder;
+      if (!root || root.startsWith('.') || root !== folder) throw Error();
+      if (group === 'workspace.json' && !tail.length && !receipt && file.size <= 512) {
+        receipt = file;
+      } else {
+        if (group !== 'project' && group !== 'assistant') throw Error();
+        const path = tail.join('/');
+        if (group === 'assistant' && !/^(harness\.json|payload\/[0-9a-f]{64}\.txt)$/.test(path)) throw Error();
+        groups[group].push({webkitRelativePath: group + '/' + path, size: file.size,
+          arrayBuffer: () => file.arrayBuffer()});
+      }
+    }
+    if (!receipt) throw Error();
+    const reader = new TextDecoder('utf-8',{fatal:true});
+    const pins = JSON.parse(reader.decode(await receipt.arrayBuffer()));
+    if (pins.version !== 1 || current !== handoff) throw Error();
+    const project = await bundle(groups.project, current);
+    if (hex(project.hash) !== pins.project) throw Error();
+    if (!groups.assistant.length) {
+      if (pins.assistant !== null) throw Error();
+      return {...project, stage:'project'};
+    }
+    const assistant = await bundle(groups.assistant, current);
+    if (hex(assistant.hash) !== pins.assistant) throw Error();
+    const rows = JSON.parse(reader.decode(assistant.bytes));
+    if (rows[0][0] !== 'harness.json') throw Error();
+    const manifest = JSON.parse(reader.decode(Uint8Array.from(atob(rows[0][1]), c => c.charCodeAt(0))));
+    const names = Object.keys(manifest.files);
+    const payloads = new Set(Object.values(manifest.files).map(hash => 'payload/' + hash + '.txt'));
+    if (manifest.version !== 1 || !names.length || names.length > 255 || payloads.size !== rows.length - 1 ||
+        rows.slice(1).some(([path]) => !payloads.has(path)) ||
+        names.some(name => !name || name.length > 180 || credential.test(name) || /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(name)))
+      throw Error();
+    assistant.destinations = names.sort();
+    return {...project, stage:'project', next:{...assistant,stage:'assistant',session:current.session}};
+  }
+
+  function reviewFiles(current) {
+    const {names, size, hash, stage, destinations} = current;
+    byId('upload-files').textContent = destinations ? 'Destinations\n' + destinations.join('\n') +
+      '\n\nTransfer files\n' + names.join('\n') : names.join('\n');
+    byId('upload-summary').textContent = names.length + ' selected · ' + size + ' bytes · SHA-256 ' + hex(hash);
+    byId('upload-title').textContent = stage === 'assistant' ? 'Send skills and setup?' :
+      stage === 'project' ? 'Send the project files?' : 'Send these files to Linux?';
+    byId('upload-note').textContent = stage === 'assistant' ?
+      'Finish importing your project first. Check emocio where. Skip emocio receive for skills, even if the terminal suggests it. Compare this digest with your Mac. Linux will ask you to review changes separately. MCP connections stay disabled.' :
+      'Compare the digest with your Mac report. After sending, check Ready and confirm the import in Linux.' +
+      (current.next ? ' Then choose Continue with skills.' : '');
+    review.showModal();
+  }
+
   function clearUpload() {
+    nextStage.hidden = true;
+    queuedStage = null;
     handoff?.resume?.(null);
     byId('upload-repair').checked = false;
     picking = handoff = null;
@@ -930,30 +1010,40 @@
       setTimeout(() => URL.revokeObjectURL(link.href), 10000);
       clearSnapshot();
     };
-    upload.onclick = () => {
+    function pick(mac) {
       if (!canTransfer() || upload.disabled) return;
-      picking = active;
+      picking = {session:active, mac};
       picker.click();
+    }
+    upload.onclick = () => pick(false);
+    byId('dashboard-import').onclick = useDashboard(() => pick(true));
+    nextStage.onclick = () => {
+      if (!canTransfer() || !queuedStage || queuedStage.session !== active || handoff) return;
+      handoff = queuedStage;
+      queuedStage = null;
+      nextStage.hidden = upload.disabled = true;
+      reviewFiles(handoff);
     };
     picker.onchange = async () => {
-      const session = picking;
+      const {session, mac} = picking || {};
       const files = Array.from(picker.files);
       picker.value = '';
       picking = null;
       if (!session || session !== active || upload.disabled || !files.length) return;
+      clearUpload();
       upload.disabled = true;
       const current = handoff = { session };
       try {
-        const result = await bundle(files, current);
+        const result = await (mac ? macWorkspace(files, current) : bundle(files, current));
         if (current !== handoff || session !== active) return;
         Object.assign(current, result);
-        byId('upload-files').textContent = result.names.join('\n');
-        byId('upload-summary').textContent = result.names.length + ' selected · ' + result.size + ' bytes · SHA-256 ' + hex(result.hash);
-        review.showModal();
+        reviewFiles(current);
       } catch {
         if (current !== handoff) return;
         clearUpload();
-        byId('hint').textContent = 'Select a reviewed --plain folder with up to 2,048 safe text files, 1 MiB each and 8 MiB total.';
+        byId('hint').textContent = mac ?
+          'Choose the complete, unchanged folder created by Move workspace.command. Review and export it again if files changed.' :
+          'Select a reviewed --plain folder with up to 2,048 safe text files, 1 MiB each and 8 MiB total.';
       }
     };
     review.oncancel = byId('upload-cancel').onclick = clearUpload;
@@ -985,7 +1075,12 @@
         if (current !== handoff || session !== active || keys.disabled) return;
       }
       clearUpload();
-      hint.textContent = 'Look for Ready in the terminal. Review with emocio inbox. Import with emocio receive NAME. To resume, reselect the folder.';
+      queuedStage = current.next;
+      nextStage.hidden = !queuedStage;
+      hint.textContent = current.stage === 'assistant' ?
+        'Compare Ready with your Mac. Skip emocio receive for skills. Check emocio where, review emocio portable harness and repeat with --approve APPROVAL. After verification, use emocio discard --confirm.' :
+        'Look for Ready in the terminal. Review with emocio inbox. Import with emocio receive NAME.' +
+        (queuedStage ? ' Then choose Continue with skills.' : ' To resume, reselect the folder.');
     };
   }
 

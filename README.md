@@ -24,11 +24,13 @@
 
 ## Get started
 
-[Download the Android beta and checksum](https://github.com/Parsa-29/emocio/releases/tag/v0.1.0-beta.4) · **Invitation required** · ARM64 · Android 14–16
+[Download the Android beta and checksum](https://github.com/Parsa-29/emocio/releases/tag/v0.1.0-beta.5) · **Invitation required** · ARM64 · Android 14–16
 
 Enter your invitation and select **Install Emocio** to set up Linux, Codex and Claude Code. Keep the device online during installation. Sign in to each provider separately when you are ready. This beta has been tested on an Android 16 emulator. Physical device compatibility is still unverified.
 
-**Upgrading from beta.3?** Install the APK over your existing app and keep its data. Save your work, stop Linux and choose **Update Linux & start** to load Catalog 6. Pair with the [Dashboard](https://app.emocio.dev/) and open [Workspace](docs/desk.md) to review files and Git changes.
+**Upgrading from beta.4?** Save your work and stop Linux. Install the new APK over the existing app and keep its data. If Update center shows Catalog 6, start Linux with your existing disk.
+
+**Moving a project from your Mac?** Follow the [workspace transfer guide](tools/migration/README.md) to review the files and create a local export. Pair with the [Dashboard](https://app.emocio.dev/), choose **Move from Mac** and import the project before approving optional skills.
 
 ### Local developer setup
 
@@ -169,7 +171,7 @@ python3 -B -m unittest discover -s tools/runtime
 node --test app/src/test/js/terminal.test.js
 ```
 
-For local Catalog 6 development, see the [beta.4 workspace checks](docs/beta4-local.md), [project transfers](docs/portable.md) and [browser controls](docs/desk.md).
+For local Catalog 6 development, see the [beta.5 checks](docs/beta5-local.md), [beta.4 workspace checks](docs/beta4-local.md), [project transfers](docs/portable.md) and [browser controls](docs/desk.md).
 
 See [the installer lab](tools/runtime/README.md) for the local catalog and download server, and [the project checks](AGENTS.md) for the browser and remote access suites.
 

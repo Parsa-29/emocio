@@ -7,6 +7,29 @@ import java.security.KeyStore
 import java.io.File
 
 class ClaudeVaultAndroidTest {
+    @Test fun copiedShellLoginCannotRestoreIntoTheStudioClaudeProfile() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        check(context.packageName.endsWith(".uitest"))
+        val shell = LoginProfile.SHELL
+        val studio = LoginProfile.STUDIO_CLAUDE
+        val sample = "synthetic-login".toByteArray()
+        val profiles = listOf(shell, studio)
+        check(profiles.all { ClaudeVault.status(context, it) == ClaudeStatus.OFF })
+        try {
+            for (profile in profiles) assertTrue(ClaudeVault.configure(context, true, profile))
+            assertTrue(ClaudeVault.begin(context, shell)!!.isEmpty())
+            assertTrue(ClaudeVault.store(context, sample, shell))
+            assertTrue(ClaudeVault.finish(context, shell))
+            val root = context.noBackupFilesDir
+            root.resolve("claude.v1").copyTo(root.resolve("studio-claude.v1"), overwrite = true)
+            assertNull(ClaudeVault.begin(context, studio))
+            assertEquals(ClaudeStatus.ERROR, ClaudeVault.status(context, studio))
+            assertArrayEquals(sample, ClaudeVault.load(context, shell))
+        } finally {
+            for (profile in profiles) assertTrue(ClaudeVault.configure(context, false, profile))
+        }
+    }
+
     @Test fun studioProfilesRequireIndependentConsentAndFinalCheckpoints() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         check(context.packageName.endsWith(".uitest"))

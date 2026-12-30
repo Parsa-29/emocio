@@ -6,6 +6,7 @@ import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import android.view.WindowManager
 import android.content.Context
 import android.content.pm.PackageManager
@@ -90,6 +91,13 @@ class MainActivity : Activity() {
         private set
     private var screen = Screen.INTRO
     private var stage = Stage.EMPTY
+    private var foreground = false
+    private var checkedRecovery = false
+    private fun checkRecovery() {
+        if (!foreground || checkedRecovery || busy || !localAvailable || error != null) return
+        checkedRecovery = true
+        LocalRuntime.recoverInterrupted(applicationContext)
+    }
     private var busy = false
     private var error: Int? = null
     private val ka get() = resources.configuration.locales[0].language == "ka"
@@ -145,6 +153,8 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        foreground = true
+        checkRecovery()
         PerformanceMonitor.watch(application, ::powerChanged)
         LocalRuntime.observe(::showRuntime)
         showRuntime(LocalRuntime.state)
@@ -153,6 +163,7 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+        foreground = false
         registrationGeneration++
         registration?.dialog?.dismiss()
         overlay?.dismiss()
@@ -292,11 +303,23 @@ class MainActivity : Activity() {
         render()
     }
 
-    private fun previewLogin(agent: String, status: Boolean = false, setup: Boolean = false) {
-        val state = LocalRuntime.state
-        if (!state.terminal || state.phase != LocalPhase.READY || state.webEnabled || state.alwaysOn) return
-        startActivity(Intent(this, TerminalActivity::class.java).putExtra("previewLogin", agent)
-            .putExtra("status", status).putExtra("setup", setup))
+    private fun previewAgent(agent: String, action: StudioAction) {
+        if (ControlCenter.command(LocalRuntime.state, agent, action) == null) return
+        startActivity(Intent(this, TerminalActivity::class.java)
+            .putExtra("agentName", agent).putExtra("agentAction", action.name))
+    }
+
+    private fun agentMenu(agent: String) {
+        val choices = listOf(StudioAction.STATUS to R.string.studio_status, StudioAction.LOGIN to R.string.studio_login,
+            StudioAction.RUN to R.string.studio_run, StudioAction.REMOTE to R.string.studio_remote,
+            StudioAction.PAIR to R.string.studio_pair, StudioAction.UNPAIR to R.string.studio_unpair,
+            StudioAction.LOGOUT to R.string.studio_logout)
+            .filter { ControlCenter.command(LocalRuntime.state, agent, it.first) != null }
+        if (choices.isEmpty()) return
+        track(AlertDialog.Builder(this).setTitle(if (agent == "codex") R.string.home_codex else R.string.home_claude)
+            .setItems(choices.map { getString(it.second) }.toTypedArray()) { _, index ->
+                previewAgent(agent, choices[index].first)
+            }.setNegativeButton(android.R.string.cancel, null).show())
     }
 
     private fun openTerminal() {
@@ -386,6 +409,7 @@ class MainActivity : Activity() {
                 installed = installed || hasMarker
                 stage = next
                 error = if (stage == Stage.CONFLICT) R.string.conflict else message
+                if (action == Action.READ) checkRecovery()
                 screen = when {
                     error != null -> Screen.REPORT
                     target == Screen.SAMPLE && stage == Stage.EMPTY -> Screen.REPORT
@@ -502,10 +526,68 @@ class MainActivity : Activity() {
                         .putString(LOCALE, if (choice == 0) "ka" else "en").apply()
                     recreate()
                 }
-            }.setNeutralButton(R.string.app_update_check) { _, _ ->
-                track(AppUpdates.show(this@MainActivity))
+            }.setNeutralButton(R.string.updates) { _, _ ->
+                updates()
             }.setNegativeButton(android.R.string.cancel, null).show()
         track(dialog)
+    }
+
+    internal fun updates(): AlertDialog {
+        val state = LocalRuntime.state
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(20.dp, 8.dp, 20.dp, 8.dp)
+        }
+        val box = track(AlertDialog.Builder(this).setTitle(R.string.updates)
+            .setView(ScrollView(this).apply { addView(panel) })
+            .setNegativeButton(android.R.string.cancel, null).show())
+        with(panel) {
+            label("Emocio " + BuildConfig.VERSION_NAME, 16, bold = true)
+            tool(R.string.app_update_check, R.drawable.home_update, true) {
+                box.dismiss()
+                track(AppUpdates.show(this@MainActivity))
+            }
+            divider()
+            label(getString(R.string.update_runtime), 16, top = 12, bold = true)
+            if (installed && runtimeInstaller) {
+                val catalog = label("", 13, ACCENT, top = 5)
+                val active = noBackupFilesDir.resolve("runtime/active")
+                worker.execute {
+                    val version = runCatching {
+                        require(active.length() in 1..4096L)
+                        RuntimeCatalog.verify(active.readText(), BuildConfig.RUNTIME_KEY).version
+                    }.getOrNull()
+                    runOnUiThread {
+                        if (box.isShowing) catalog.text = if (version == null) getString(R.string.installer_integrity)
+                            else getString(R.string.update_catalog, version)
+                    }
+                }
+                label(getString(R.string.update_catalog_note), 14, GRAY, top = 5)
+                if (ControlCenter.canUpdateLinux(state, installed, runtimeInstaller)) {
+                    tool(R.string.installer_update, R.drawable.home_update, true) {
+                        box.dismiss()
+                        if (ControlCenter.canUpdateLinux(LocalRuntime.state, installed, runtimeInstaller))
+                            startMode(true, update = true)
+                    }
+                }
+            } else label(getString(if (runtimeInstaller) R.string.installer_setup else R.string.shell_start), 14, GRAY, top = 5)
+            divider()
+            label(getString(R.string.home_claude), 16, top = 12, bold = true)
+            val action = if (state.dashboard?.claude?.installed == false) StudioAction.SETUP else StudioAction.UPGRADE_CLAUDE
+            if (ControlCenter.command(state, "claude", action) != null) {
+                label(getString(R.string.update_stop), 14, GRAY, top = 5)
+                tool(if (action == StudioAction.SETUP) R.string.dashboard_setup else R.string.update_claude,
+                    R.drawable.agent_claude, true) { box.dismiss(); previewAgent("claude", action) }
+            } else label(getString(if (ControlCenter.occupied(state.dashboard))
+                R.string.update_stop else R.string.update_local), 14, GRAY, top = 5)
+            val provider = if (state.dashboard?.codex?.installed == true) "codex" else "claude"
+            if (ControlCenter.command(state, provider, StudioAction.TOOLS) != null)
+                tool(R.string.studio_tools, R.drawable.home_checks, true) {
+                    box.dismiss()
+                    previewAgent(provider, StudioAction.TOOLS)
+                }
+        }
+        return box
     }
 
     private fun LinearLayout.guideLink() {
@@ -652,7 +734,43 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun LinearLayout.recommendation() {
+        val state = LocalRuntime.state
+        val repair = ControlCenter.repair(report, state, installed)
+        label(getString(R.string.fix_title), 17, bold = true)
+        val advice = when (repair) {
+            Repair.CLEAR -> R.string.fix_clear
+            Repair.COOL -> R.string.fix_cool
+            Repair.NOTIFICATIONS -> R.string.check_notify
+            Repair.NETWORK -> R.string.fix_network
+            Repair.MEMORY -> R.string.check_low
+            Repair.SPACE -> R.string.installer_space
+            Repair.REVIEW, Repair.RETRY -> if (state.phase == LocalPhase.FAILED)
+                SupportReport.failureMessage(state) else R.string.fix_review
+        }
+        label(getString(advice), 14, if (repair == Repair.CLEAR) GRAY else ALERT, top = 6)
+        fun settings(title: Int, page: String) {
+            tool(title, R.drawable.home_settings, true) {
+                val intent = Intent(page).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                try { startActivity(intent) } catch (_: ActivityNotFoundException) { deviceReport() }
+            }
+        }
+        when (repair) {
+            Repair.SPACE -> settings(R.string.fix_storage, Settings.ACTION_INTERNAL_STORAGE_SETTINGS)
+            Repair.NOTIFICATIONS -> settings(R.string.fix_notifications, Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            Repair.NETWORK -> settings(R.string.fix_wifi, Settings.ACTION_WIFI_SETTINGS)
+            Repair.RETRY -> tool(R.string.local_retry, R.drawable.home_update, true) {
+                if (LocalRuntime.state === state && ControlCenter.repair(report, state, installed) == Repair.RETRY)
+                    startMode(true, state.retryUpdate)
+                else deviceReport()
+            }
+            else -> Unit
+        }
+        divider()
+    }
+
     private fun LinearLayout.diagnostics() {
+        recommendation()
         val current = report
         val target = current.target
         val unknown = getString(R.string.unknown)
@@ -1305,21 +1423,28 @@ class MainActivity : Activity() {
                     ).joinToString(" · ") { getString(it) }
                     card.label(details, 13, GRAY, top = 5)
                     when {
-                        agent?.installed == false && name == "claude" ->
-                            card.tool(R.string.dashboard_setup, icon, true) { previewLogin(name, setup = true) }
-                        agent?.credentials == true ->
-                            card.tool(R.string.dashboard_check, icon, true) { previewLogin(name, status = true) }
-                        else -> card.tool(login, icon, true) { previewLogin(name) }
+                        agent == null || ControlCenter.occupied(snapshot) -> Unit
+                        !agent.installed && name == "claude" ->
+                            card.tool(R.string.dashboard_setup, icon, true) { previewAgent(name, StudioAction.SETUP) }
+                        !agent.installed -> card.tool(R.string.updates, R.drawable.home_update, true) { updates() }
+                        else -> {
+                            card.tool(if (agent.credentials) R.string.dashboard_check else login, icon, true) {
+                                previewAgent(name, if (agent.credentials) StudioAction.STATUS else StudioAction.LOGIN)
+                            }
+                            card.tool(R.string.agent_manage, R.drawable.home_manage, true) { agentMenu(name) }
+                        }
                     }
                 }
                 row("claude", snapshot?.claude, R.string.onboard_login_claude, R.drawable.agent_claude)
                 row("codex", snapshot?.codex, R.string.onboard_login_codex, R.drawable.agent_openai)
+                if (ControlCenter.occupied(snapshot)) body.label(getString(R.string.agent_busy), 14, ALERT, top = 8)
                 if (snapshot != null) body.label(getString(R.string.dashboard_note), 12, GRAY, top = 8)
             }
             body.action(R.string.shell_open, 16, click = ::openTerminal).apply {
                 setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.home_shell, 0, R.drawable.home_forward, 0)
                 compoundDrawablePadding = 6.dp
             }
+            body.tool(R.string.updates, R.drawable.home_update) { updates() }
             body.guideLink()
         }
 
@@ -1414,6 +1539,7 @@ class MainActivity : Activity() {
                 }
             }
             body.label(getString(R.string.home_tools), 13, GRAY, top = 22)
+            body.tool(R.string.updates, R.drawable.home_update) { updates() }
             if (offerUpdate && runtimeInstaller && installed) {
                 body.tool(R.string.installer_update, R.drawable.home_update) { startMode(true, update = true) }
             }
@@ -1537,6 +1663,13 @@ class MainActivity : Activity() {
                 LocalPhase.NO_SPACE -> title.setText(R.string.local_no_space)
             }
             val shellDetails = if (runtimeInstaller) R.string.installer_disk else R.string.shell_details
+            if (BuildConfig.SELF_SERVICE) {
+                val enrolled = installed || RelayEnrollment.registered(noBackupFilesDir)
+                FirstRun.next(state, installed, enrolled, readiness)?.let { step ->
+                    body.label(getString(R.string.path_title, step.index), 13, ACCENT, top = 12, bold = true)
+                    body.label(getString(step.advice), 14, WHITE, top = 5)
+                }
+            }
             when {
                 idle -> {
                     val setup = runtimeInstaller && !installed
@@ -1552,7 +1685,7 @@ class MainActivity : Activity() {
                             return
                         }
                     }
-                    if (setup) body.label(getString(if (BuildConfig.SELF_SERVICE) R.string.onboard_detail else R.string.installer_intro), 14, GRAY, top = 14, center = true)
+                    if (setup && !BuildConfig.SELF_SERVICE) body.label(getString(R.string.installer_intro), 14, GRAY, top = 14, center = true)
                     body.action(when {
                         setup && BuildConfig.SELF_SERVICE && !RelayEnrollment.registered(noBackupFilesDir) -> R.string.onboard_enter
                         resume == RestartSetup.INSTALL -> R.string.resume_install

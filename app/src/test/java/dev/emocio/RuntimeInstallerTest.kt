@@ -57,6 +57,16 @@ class RuntimeInstallerTest {
         }
     }
 
+    @Test fun reserveIncludesThePackedFileWhileItsImageIsBeingExpanded() {
+        val reserve = 192L * 1024 * 1024
+        // Room for the four expanded files, but no room for the compressed transfer.
+        val tight = RuntimeInstaller(root, key, { remote }, { error("unsafe download") },
+            { reserve + 4 * plain.size })
+        assertThrows(NoRuntimeSpace::class.java) { tight.prepare(true, false) {} }
+        assertFalse(root.resolve("active").exists())
+        assertFalse(root.resolve("terminal.ext4").exists())
+    }
+
     @Test fun existingProjectDiskIsNotPartOfRemainingNetworkBudget() {
         prepare().activate()
         remote = signed(catalog(2))

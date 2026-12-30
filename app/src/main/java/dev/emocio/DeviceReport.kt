@@ -28,9 +28,16 @@ data class DeviceReport(
         }
 
         fun limits(context: Context): GuestLimits? {
-            if (!BuildConfig.PHONE_PILOT) return GuestLimits(1536, 2)
             val info = memory(context)
-            return GuestLimits.choose(info.availMem, Runtime.getRuntime().availableProcessors(), info.lowMemory)
+            val power = reading(context, null, info.availMem)
+            return profile(info, Runtime.getRuntime().availableProcessors(), power, StatFs(context.filesDir.path).availableBytes)
+        }
+
+        private fun profile(info: ActivityManager.MemoryInfo, cores: Int, power: Reading, free: Long?): GuestLimits? {
+            val base = if (BuildConfig.PHONE_PILOT)
+                GuestLimits.choose(info.availMem, cores, info.lowMemory) ?: return null
+            else GuestLimits(1536, 2)
+            return RuntimeResources.profile(base, power, free)
         }
 
         fun target(context: Context): RuntimeTarget {
@@ -95,7 +102,7 @@ data class DeviceReport(
             return DeviceReport(target.virtual, Build.VERSION.RELEASE, target.abi,
                 info.totalMem.takeIf { it > 0 }, free, LinuxLabReport.read(context.filesDir, target.debug, target.virtual),
                 target, info.availMem.takeIf { it > 0 }, cores,
-                if (BuildConfig.PHONE_PILOT) GuestLimits.choose(info.availMem, cores, info.lowMemory) else limits(context),
+                profile(info, cores, power, free),
                 power.charging, power.temperature, power.thermal,
                 context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true,
                 estimate("terminal.txt"), estimate("manifest.txt"), storage?.totalBytes,

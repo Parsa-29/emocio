@@ -49,8 +49,25 @@
       <button id="overview-close" autofocus>Back to terminal</button>
     </div>
     <div id="session-kind"></div>
+    <section id="dashboard-actions" hidden aria-label="Workspace actions">
+      <div class="shortcuts">
+        <button id="dashboard-import">Move from Mac<span>Choose a reviewed workspace</span></button>
+        <button id="dashboard-files">Open files<span>Edit your active project</span></button>
+        <button id="dashboard-history">View activity<span>Check tasks and results</span></button>
+      </div>
+      <details>
+        <summary>How to move a workspace</summary>
+        <ol>
+          <li>On your Mac, double-click <b>Move workspace.command</b> in tools/migration. Choose one project, check the files and approve the copy.</li>
+          <li>Select <b>Move from Mac</b> and choose the entire new folder. Match its SHA-256 with the Mac report before sending.</li>
+          <li>Compare the Ready digest in Linux. Use <code>emocio inbox</code> to check the files, then <code>emocio receive NAME</code> with an unused project name.</li>
+          <li>If included, select <b>Continue with skills</b> after importing the project. Check the next digest and <code>emocio where</code>. Skip the terminal’s <code>emocio receive</code> suggestion for skills. Review <code>emocio portable harness</code> and repeat with <code>--approve APPROVAL</code> only if you trust every change. MCP connections stay disabled. After verifying the import, clear the inbox with <code>emocio discard --confirm</code>.</li>
+        </ol>
+      </details>
+    </section>
     <section id="server-status" hidden aria-label="Server status">
       <p id="report-time" role="status"></p>
+      <p id="dashboard-tip" role="status"></p>
       <h3>Linux server</h3>
       <dl class="metrics">
         <div><dt>Server uptime</dt><dd id="server-uptime">—</dd></div>
@@ -146,6 +163,7 @@
       <button id="dashboard" hidden>Dashboard</button>
       <button id="preview-open" hidden>Preview</button>
       <button id="snapshot-save" hidden>Save snapshot</button>
+      <button id="workspace-next" hidden>Continue with skills</button>
       <button id="upload" title="Select a plain export with up to 2,048 files and 8 MiB" hidden disabled>Upload reviewed folder</button>
       <button id="trust" title="Allow this private profile to connect after Linux restarts. Approve on Android." hidden disabled>Trust device</button>
       <button id="pair-again" hidden>Use QR</button>

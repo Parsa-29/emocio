@@ -313,14 +313,70 @@ def export(args):
     return report
 
 
+def workspace_material(root):
+    """Prepare an inert harness independently of the ordinary project selection."""
+    files, info = harness.discover(harness.root(root), [], with_references=True)
+    require(not info["errors"], "check skills, linked resources and configuration with the harness scan")
+    if not files:
+        return {}, None
+    stage = {"harness.json": harness.manifest(files)}
+    stage.update({"payload/" + digest(data) + ".txt": data for data in files.values()})
+    for data in stage.values():
+        check_text(data)
+    return stage, {"sha256": digest(project_sync.encode(stage, upload=True)),
+                   "files": info["files"], "integrations": info["integrations"]}
+
+
+def workspace_excluded(name):
+    # Keep assistant files out of the project even if the harness did not select them.
+    parts = name.lower().split("/")
+    return (parts[0] in {"skills", "emocio-review"}
+            or parts[-1] in {"agents.md", "claude.md", "memory.md", "mcp.json",
+                             "claude_desktop_config.json", "skill.md"}
+            or parts[-1].endswith((".log", ".jsonl"))
+            or any(p in harness.IGNORED for p in parts))
+
+
+def review_workspace(dest, report):
+    def show(text):
+        print(text, file=sys.stderr)
+
+    show("Review the files below. The original project will stay on your Mac.")
+    for name in report["files"]:
+        show("  " + name)
+    show(f"Project · {len(report['files'])} files · {report['bytes']} bytes")
+    show("SHA-256 " + report["sha256"])
+    show("Omitted files or folders by reason " + json.dumps(report["skipped"], sort_keys=True))
+    if assistant := report["assistant"]:
+        show("Assistant instructions, skills and disabled connections")
+        for name in assistant["files"]:
+            show("  " + ascii(name))
+        for row in assistant["integrations"]:
+            show(f"  {row['id']} · disabled · {row['status']}")
+        show("SHA-256 " + assistant["sha256"])
+    show("Check for private text and unsafe instructions. No scanner can detect every secret.")
+    show("Type yes to create a private, unencrypted copy at " + ascii(str(dest)) + " or press Return to cancel.")
+    return sys.stdin.readline().strip() == "yes"
+
+
 def migrate(args):
     """Review a directory selection and stage exactly the bytes bound to that review."""
     root, dest = args.source, args.destination
     new_target(dest)
     require(not dest.resolve().is_relative_to(root.resolve()), "stage outside the selected project")
-    options = set(args.include)
+    workspace = args.cmd == "workspace"
+    if workspace:
+        require(root.resolve() not in (Path.home().resolve(), Path("/")),
+                "select one project, not a home or system folder")
+    options = {"."} if workspace else set(args.include)
     require(all(n == "." or safe(n) for n in options), "unsafe selection")
     inventory = plan(root)
+    if workspace:
+        excluded = [name for name in inventory["files"] if workspace_excluded(name)]
+        for name in excluded:
+            del inventory["files"][name]
+        if excluded:
+            inventory["skipped"]["assistant or private path"] = len(excluded)
     paths = set()
     for item in options:
         matches = {path for path in inventory["files"]
@@ -345,11 +401,23 @@ def migrate(args):
               "bytes": size, "sha256": digest(wire), "skipped": inventory["skipped"],
               "reinstall": inventory["reinstall"], "environment": inventory["environment"],
               "authorization": inventory["authorization"]}
+    if workspace:
+        stage, report["assistant"] = workspace_material(root)
     binding = [str(root.resolve()), str(dest.resolve()), sorted(options), report]
     report["approval"] = digest(json.dumps(binding, sort_keys=True).encode())
+    if workspace and args.review and review_workspace(dest, report):
+        # Re-read everything after user review. A changed selection invalidates consent.
+        args.review, args.approve = False, report["approval"]
+        return migrate(args)
     report["staged"] = args.approve is not None
     if args.approve is not None:
         require(args.approve == report["approval"], "review expired, preview again")
+        if workspace:
+            selected = {"project/" + name: data for name, data in selected.items()}
+            selected.update({"assistant/" + name: data for name, data in stage.items()})
+            selected["workspace.json"] = harness.encoded({
+                "version": 1, "project": report["sha256"],
+                "assistant": report["assistant"]["sha256"] if stage else None})
         publish_tree(dest, {"work/" + name: data for name, data in selected.items()}, False)
     return report
 
@@ -564,15 +632,19 @@ def vault_demo():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
-    for cmd in ("scan", "plan", "migrate", "sync", "restore", "export", "verify", "transfer", "import", "demo", "vault-demo"):
+    for cmd in ("scan", "plan", "migrate", "workspace", "sync", "restore", "export", "verify", "transfer", "import", "demo", "vault-demo"):
         p = sub.add_parser(cmd)
         if cmd == "demo":
             p.add_argument("action", choices=("init", "validate"))
             p.add_argument("--approve", action="store_true")
         if cmd != "vault-demo":
             p.add_argument("source", type=Path)
-        if cmd in ("migrate", "sync", "restore", "export", "transfer", "import"):
+        if cmd in ("migrate", "workspace", "sync", "restore", "export", "transfer", "import"):
             p.add_argument("destination", type=Path)
+        if cmd == "workspace":
+            consent = p.add_mutually_exclusive_group()
+            consent.add_argument("--review", action="store_true", help="review and confirm interactively")
+            consent.add_argument("--approve", metavar="PREVIEW_DIGEST")
         if cmd == "migrate":
             p.add_argument("--include", action="append", required=True, metavar="FILE_OR_TREE",
                            help="select eligible working files recursively, use . for the project")
@@ -602,7 +674,7 @@ def main():
         return scan(args.source)
     if args.cmd == "plan":
         return plan(args.source)
-    if args.cmd == "migrate":
+    if args.cmd in ("migrate", "workspace"):
         return migrate(args)
     if args.cmd == "restore":
         return restore(args)

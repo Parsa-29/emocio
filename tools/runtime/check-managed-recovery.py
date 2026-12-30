@@ -60,7 +60,13 @@ def online(page):
     return page.locator('#status').get_attribute('data-live') == 'true'
 
 
-def attach(page, bookmark):
+def runtime_running(report):
+    return any('ServiceRecord{' in row and APP + '/dev.emocio.RuntimeService' in row
+               for row in report.splitlines())
+
+
+def attach(page, bookmark, after_boot=False):
+    start = time.monotonic()
     page.goto(bookmark)
     page.wait_for_selector('#trust[data-state=trusted]')
     def attempt():
@@ -70,7 +76,13 @@ def attach(page, bookmark):
             page.locator('#reconnect').click(timeout=3000)
             page.wait_for_timeout(1200)
         return online(page)
-    wait_for(attempt, 180)
+    # BOOT_COMPLETED delivery can lag sys.boot_completed. Start the guest
+    # budget only once Android actually starts our foreground service.
+    if after_boot:
+        wait_for(lambda: runtime_running(shell('dumpsys','activity','services',APP)), 200)
+        print('RuntimeService visible after', round(time.monotonic()-start,1), 's', flush=True)
+    wait_for(attempt, 480 if after_boot else 180)
+    print('Browser connected after', round(time.monotonic()-start,1), 's', flush=True)
     page.wait_for_selector('#status[data-always-on=true]')
     page.wait_for_selector('#dashboard[data-report=fresh]', timeout=60000)
     page.click('#dashboard')
@@ -235,7 +247,7 @@ def shutdown():
         time.sleep(1)
     else:
         raise RuntimeError('Stop control not found')
-    wait_for(lambda: 'ServiceRecord{' not in shell('dumpsys', 'activity', 'services', APP), 120)
+    wait_for(lambda: not runtime_running(shell('dumpsys', 'activity', 'services', APP)), 120)
 
 
 def workspace_check(page, bookmark):
@@ -377,11 +389,30 @@ def workspace_check(page, bookmark):
             (host/skill).parent.mkdir(parents=True)
             (host/skill).write_text('Review only')
             (host/'.mcp.json').write_text('{"mcpServers":{"fixture":{"command":"npx"}}}')
-            stage = root/'skills'
-            local('harness/migrate.py','stage',host,stage)
-            files = migrate.verify(stage)
+            # Exercise the actual Mac export and the separate controls in Dashboard.
+            export = root/'MacExport'
+            args = ('migration/cli.py','workspace',host,export)
+            preview = local(*args)
+            local(*args, '--approve',preview['approval'])
+            files = migrate.verify(export/'assistant')
             assert len(files)==2 and skill in files and '.mcp.json' not in files
-            transfer(stage)
+            assert set(preview['files']) == {'sample.py'}
+            page.click('#dashboard')
+            with page.expect_file_chooser() as chooser:
+                page.click('#dashboard-import')
+            chooser.value.set_files(export)
+            def accept_stage(pin):
+                page.wait_for_selector('#upload-review[open]')
+                assert pin in page.inner_text('#upload-summary')
+                page.click('#upload-send')
+                page.wait_for_function("pin => document.querySelector('.xterm-rows').textContent.includes(pin)",arg=pin)
+            accept_stage(preview['sha256'])
+            project += '_mac'
+            command(page,'emocio receive '+project+' && echo MAC$((4*9))','MAC36')
+            command(page,'emocio where','/projects/'+project)
+            page.click('#workspace-next')
+            accept_stage(preview['assistant']['sha256'])
+            print('Dashboard imported the reviewed Mac project and separately received skills',flush=True)
             token = migrate.digest(migrate.encoded(['import','/run/incoming','/projects/'+project,'',
                 migrate.digest(migrate.manifest(files)),migrate.digest(migrate.manifest({})),None,
                 {name:'write right' for name in files}]))
@@ -416,7 +447,7 @@ def run():
         reboot()
         browser = launch()
         page = browser.new_page()
-        attach(page, bookmark)
+        attach(page, bookmark, after_boot=True)
         fresh = browser.browser.new_context()
         new_tab = fresh.new_page()
         new_tab.goto(bookmark)
@@ -440,7 +471,7 @@ def disabled_boot():
                          + re.escape(APP), report, re.S) is not None
     wait_for(delivered, 200)
     time.sleep(10)
-    assert 'ServiceRecord{' not in shell('dumpsys', 'activity', 'services', APP)
+    assert not runtime_running(shell('dumpsys', 'activity', 'services', APP))
     print('Stop prevented automatic startup on second reboot', flush=True)
 
 

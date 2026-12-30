@@ -1359,3 +1359,123 @@ test('workspace preserves CRLF and commits only the saved path and content hash'
   await byId('desk-commit').onclick();
   assert.equal(requests.at(-1).base,sha());
 });
+
+async function workspacePage() {
+  const p = page();
+  await p.prove();
+  p.stream.enqueue(p.output(0, 0, [22]));
+  await until(() => p.sends().length === 2);
+  p.el('dashboard').onclick();
+  return p;
+}
+
+test('dashboard shows guidance from current readings only and opens files without shell input', async () => {
+  const p = await workspacePage();
+  assert.equal(p.el('dashboard-actions').hidden, false);
+  const report = (seq, row) => p.stream.enqueue(p.output(seq, 7, JSON.stringify({time: Date.now(), ...row})));
+  report(1, {level: 9, charging: false, thermal: 3, diskMiB: 200});
+  await until(() => p.el('dashboard').dataset.report === 'fresh');
+  assert.match(p.el('dashboard-tip').textContent, /cool/i);
+  assert.match(p.el('dashboard-tip').textContent, /charger/i);
+  assert.match(p.el('dashboard-tip').textContent, /storage/i);
+  report(2, {time: Date.now()-100000});
+  await until(() => p.el('dashboard').dataset.report === 'stale');
+  assert.doesNotMatch(p.el('dashboard-tip').textContent, /cool|charger|storage/i);
+  assert.equal(p.sends().length, 2);
+  p.el('dashboard-files').onclick();
+  assert.equal(p.el('overview').open, false);
+  await until(() => p.sends().length === 3);
+  assert.equal(packet(p.client(), 'input', 2, p.sends()[2].body)[0], 8);
+  const old = await managedPage();
+  assert.equal(old.el('dashboard-actions').hidden, true);
+  old.el('dashboard-import').onclick?.();
+  assert.ok(!old.el('upload-folder').clicked);
+});
+
+test('dashboard history asks for the active project then jobs, never starts a job', async () => {
+  const p = await workspacePage();
+  assert.equal(typeof p.el('dashboard-history').onclick, 'function');
+  p.el('dashboard-history').onclick();
+  for (const [seq, op, data] of [[2,'list',{project:'demo',files:[]}],[3,'jobs',{health:'Idle',jobs:[]}]]) {
+    await until(() => p.sends().length === seq+1);
+    const bytes = packet(p.client(), 'input', seq, p.sends()[seq].body);
+    assert.equal(bytes[0], 8);
+    const q = JSON.parse(Buffer.from(bytes.subarray(1).toString(), 'base64url').toString());
+    assert.equal(q.op, op);
+    if (op === 'jobs') assert.equal(q.project, 'demo');
+    p.stream.enqueue(p.output(seq-1, 8, Buffer.from(JSON.stringify({id:q.id,ok:true,data})).toString('base64url')));
+  }
+  await until(() => p.el('desk-jobs').textContent === 'Idle');
+  assert.equal(p.sends().length, 4);
+});
+
+function macFolder() {
+  const hash = data => createHash('sha256').update(data).digest('hex');
+  const skill = 'Read the brief.';
+  const target = '.agents/skills/read/SKILL.md';
+  const manifest = JSON.stringify({version:1, files:{[target]:hash(skill)}});
+  const parts = {project:[['readme.md','Hello']],assistant:[['harness.json',manifest],['payload/'+hash(skill)+'.txt',skill]]};
+  const pins = {version:1};
+  const files = [];
+  for (const [key, rows] of Object.entries(parts)) {
+    pins[key] = hash(JSON.stringify(rows.map(([path,data])=>[path,btoa(data)])));
+    for (const [path,data] of rows) files.push(selected('copy/'+key+'/'+path, data));
+  }
+  files.push(selected('copy/workspace.json', JSON.stringify(pins)));
+  return {files,pins};
+}
+
+async function selectMac(p, files) {
+  assert.equal(typeof p.el('dashboard-import').onclick, 'function');
+  p.el('dashboard-import').onclick();
+  const picker = p.el('upload-folder');
+  picker.files = files;
+  await picker.onchange();
+}
+
+test('one Mac selection needs separate inbox consent for the project and the inert assistant stage', async () => {
+  const p = await workspacePage();
+  const {files,pins} = macFolder();
+  await selectMac(p, files);
+  assert.equal(p.el('upload-review').open, true);
+  assert.match(p.el('upload-summary').textContent, new RegExp(pins.project));
+  assert.equal(p.el('upload-files').textContent, 'readme.md');
+  assert.equal(p.sends().length, 2);
+  await p.el('upload-send').onclick();
+  assert.equal(p.sends().length, 3);
+  assert.equal(p.el('workspace-next').hidden, false);
+  p.el('workspace-next').onclick();
+  assert.equal(p.el('upload-review').open, true);
+  assert.match(p.el('upload-summary').textContent, new RegExp(pins.assistant));
+  assert.match(p.el('upload-files').textContent, /read\/SKILL.md/);
+  assert.equal(p.sends().length, 3);
+  await p.el('upload-send').onclick();
+  assert.match(p.el('hint').textContent, /emocio portable harness/);
+  assert.match(p.el('hint').textContent, /skip emocio receive/i);
+  assert.match(p.el('hint').textContent, /emocio discard --confirm/);
+  assert.equal(p.el('workspace-next').hidden, true);
+  for (const [seq,key] of [[2,'project'],[3,'assistant']]) {
+    const bytes = packet(p.client(), 'input', seq, p.sends()[seq].body);
+    assert.equal(bytes[0], 6);
+    assert.equal(bytes.subarray(1,33).toString('hex'), pins[key]);
+  }
+});
+
+test('Mac review rejects changed stages, extra paths and stale sessions before transfer', async () => {
+  const p = await workspacePage();
+  const {files} = macFolder();
+  for (const bad of [[...files,selected('copy/.env')], [...files,selected('copy/project/credentials.txt')],
+                     [files[0], files[1], selected(files[2].webkitRelativePath,'changed'), files[3]]]) {
+    p.el('dashboard').onclick();
+    await selectMac(p, bad);
+    assert.ok(!p.el('upload-review').open);
+    assert.equal(p.sends().length, 2);
+  }
+  p.el('dashboard').onclick();
+  await selectMac(p, files);
+  await p.el('upload-send').onclick();
+  await p.el('stop').onclick();
+  assert.equal(p.el('workspace-next').hidden, true);
+  p.el('workspace-next').onclick();
+  assert.ok(!p.el('upload-review').open);
+});

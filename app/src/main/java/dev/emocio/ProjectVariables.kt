@@ -30,13 +30,16 @@ internal object ProjectVariables {
     private val blocked = Regex("^(LD_|GIT_|PYTHON|NODE_|BASH|ENV$|SHELL$|USER$|HOME$|PATH$|IFS$|CDPATH$|TMP|PROXY|.*_PROXY$|LC_|LANG|XDG_|SSL_|GCONV_|PERL|RUBY|DYLD_|NPM_|SSH_|PWD$|TZ$)")
     private val variable = Regex("[A-Z][A-Z0-9_]{0,63}")
 
+    // Match project_env.py str.isprintable(): no Unicode Other or Separator except ASCII space.
+    private val nonPrintable = Regex("""[\p{C}\p{Z}&&[^ ]]""")
+
     fun valid(project: String, text: String): Boolean {
         if (!name.matches(project) || text.toByteArray().size > 8000) return false
         val seen = mutableSetOf<String>()
         return text.split('\n').all {
             val key = it.substringBefore('=')
             '=' in it && variable.matches(key) && !blocked.containsMatchIn(key) &&
-                it.none { c -> c.isISOControl() } && seen.add(key) && seen.size <= 64
+                !nonPrintable.containsMatchIn(it) && seen.add(key) && seen.size <= 64
         }
     }
 

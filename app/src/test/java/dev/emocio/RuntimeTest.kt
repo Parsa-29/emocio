@@ -149,6 +149,16 @@ class RuntimeTest {
         assertArrayEquals(sample, File(tmp.root, "Image").readBytes())
     }
 
+    @Test fun externalDiskPressureDuringExtractionRetainsTheReserve() {
+        var free = Long.MAX_VALUE
+        val files = RuntimeFiles(tmp.root) { free }
+        assertThrows(NoRuntimeSpace::class.java) {
+            files.install(spec, { free = 1L; pack(sample) }) {}
+        }
+        assertFalse(File(tmp.root, "Image").exists())
+        assertFalse(File(tmp.root, "install.part").exists())
+    }
+
     @Test fun noSpaceRejectedBeforeUnpacking() {
         assertThrows(NoRuntimeSpace::class.java) {
             RuntimeFiles(tmp.root) { 0L }.install(spec, { error("should not open the disk") }) {}

@@ -1,0 +1,27 @@
+<resources>
+    <string name="path_title">პირველი ნაბიჯები · %1$d / 4</string>
+    <string name="path_check">Linux-ის დაყენებამდე შეამოწმე მოწყობილობა.</string>
+    <string name="path_invite">მოწყობილობის დასარეგისტრირებლად ერთხელ შეიყვანე მოწვევის კოდი.</string>
+    <string name="path_install">Linux და ორივე აგენტი ერთად დაყენდება. შეინარჩუნე ინტერნეტთან კავშირი.</string>
+    <string name="path_detect">აგენტების სტატუსს ველოდებით. დაყენებული ხელსაწყოები შეგიძლია Studio-ში შეამოწმო.</string>
+    <string name="path_repair">აგენტი ვერ მოიძებნა. დააყენე Claude Code ან Codex-ისთვის განაახლე Linux.</string>
+    <string name="path_connect">აირჩიე ერთი აგენტი, გადაამოწმე ბრძანება და დაასრულე შესვლა პროვაიდერის გვერდზე.</string>
+    <string name="path_work">შეამოწმე შესვლა. აირჩიე პროექტი Studio-ში ან გადმოიტანე Dashboard-იდან და გაუშვი აგენტი ამ პროექტში.</string>
+    <string name="agent_manage">აგენტის მართვა</string>
+    <string name="updates">განახლებები</string>
+    <string name="update_runtime">Linux და Codex</string>
+    <string name="update_catalog">დაყენებული კატალოგი · %1$d</string>
+    <string name="update_catalog_note">Codex შედის Linux-ის ხელმოწერილ განახლებაში. ორივეს ერთად განსაახლებლად გააჩერე Linux.</string>
+    <string name="update_local">Claude Code-ის სამართავად გაუშვი Linux და გამორთე ბრაუზერით მართვა. განახლებამდე დაასრულე აქტიური დავალებები.</string>
+    <string name="update_claude">განაახლე Claude Code</string>
+    <string name="update_stop">განახლებამდე დაასრულე დავალებები და გააჩერე Remote Control.</string>
+    <string name="fix_title">დიაგნოსტიკა</string>
+    <string name="fix_clear">ბოლო შემოწმებისას მოწყობილობაზე პრობლემა არ გამოვლენილა.</string>
+    <string name="fix_storage">საცავის მართვა</string>
+    <string name="fix_cool">დატვირთვამდე გააგრილე მოწყობილობა. თუ ისევ ცხელი იქნება, შემდეგ გაშვებაზე ნაკლებ რესურსს გამოვიყენებთ.</string>
+    <string name="fix_notifications">შეტყობინებების პარამეტრები</string>
+    <string name="fix_network">ველოდებით ქსელს. კავშირის დაბრუნებისას Relay ავტომატურად დაგიკავშირდება.</string>
+    <string name="fix_wifi">ქსელის პარამეტრები</string>
+    <string name="fix_review">გადახედე ქვემოთ მოცემულ შემოწმებებს ან გახსენი პრობლემის ანგარიში.</string>
+    <string name="agent_busy">ტერმინალს აგენტი იყენებს. სხვა ბრძანების გაგზავნამდე დაბრუნდი ტერმინალში და დაასრულე ეს სესია.</string>
+</resources>

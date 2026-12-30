@@ -83,7 +83,7 @@ internal object TerminalIO {
     }
 
     @Synchronized fun enableWeb(endpoint: WebEndpoint): Boolean {
-        if (active == null || web != null) return false
+        if (active == null || web != null || variableResult != null) return false
         web = endpoint
         return true
     }
@@ -95,7 +95,9 @@ internal object TerminalIO {
     }
 
     @Synchronized fun fromWeb(endpoint: WebEndpoint, kind: Int, bytes: ByteArray): Boolean {
-        if (endpoint !== web) return false
+        // Input, resize, reviewed file transfer and workspace requests only.
+        // In particular, kind 9 is reserved for local project secrets.
+        if (endpoint !== web || (kind !in 1..2 && kind != 6 && kind != 8)) return false
         active?.send(kind, bytes)
         return true
     }

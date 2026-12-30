@@ -113,6 +113,68 @@ class Migration(unittest.TestCase):
         self.assertEqual(self.cli("scan", self.root)["projects"], ["demo"])
         self.cli("export", self.project, self.archive, "--git-state", "--file", "source.py", fail=True)
 
+    def test_workspace_one_review_separates_project_skills_and_disabled_mcp(self):
+        skill = self.project / ".agents/skills/write"
+        (skill / "references").mkdir(parents=True)
+        (skill / "SKILL.md").write_text("[guide](references/demo.md)")
+        (skill / "references/demo.md").write_text("Use examples.")
+        (self.project / "AGENTS.md").write_text("Review changes.")
+        (self.project / ".mcp.json").write_text(json.dumps({"mcpServers": {
+            "demo": {"command": "npx", "args": ["fixture-private"], "env": {"FOO": "fixture-private"}}
+        }}))
+        for name in [".env", "MEMORY.md", "secrets.json", "mcp.json", "session.log", ".claude.json"]:
+            (self.project / name).write_text("fixture-private")
+        args = ("workspace", self.project, self.out)
+        preview = self.cli(*args)
+        self.assertFalse(self.out.exists())
+        self.assertEqual(list(preview["files"]), ["source.py"])
+        self.assertEqual(preview["assistant"]["integrations"][0]["enabled"], False)
+        self.assertEqual(preview["assistant"]["integrations"][0]["environment"], ["FOO"])
+        result = self.cli(*args, "--approve", preview["approval"])
+        self.assertTrue(result["staged"])
+        self.assertEqual((self.out / "project/source.py").read_bytes(), self.source.read_bytes())
+        self.assertEqual(json.loads((self.out / "workspace.json").read_bytes()),
+                         {"version": 1, "project": preview["sha256"], "assistant": preview["assistant"]["sha256"]})
+        self.assertNotIn(b"fixture-private", b"".join(p.read_bytes() for p in self.out.rglob("*") if p.is_file()))
+        check = self.cli("export", self.out / "assistant", self.root / "check", "--plain", "--harness")
+        self.assertEqual(check["sha256"], preview["assistant"]["sha256"])
+        names = json.loads((self.out / "assistant/harness.json").read_bytes())["files"]
+        self.assertIn("AGENTS.md", names)
+        self.assertIn(".agents/skills/write/references/demo.md", names)
+        self.assertTrue(any(name.startswith("emocio-review/mcp-") for name in names))
+        self.cli(*args, "--approve", preview["approval"], fail=True)
+
+    def test_workspace_rejects_stale_or_invalid_skills_without_partial_output(self):
+        args = ("workspace", self.project, self.out)
+        skill = self.project / "skills/verify"
+        skill.mkdir(parents=True)
+        source = skill / "SKILL.md"
+        source.write_text("Check first")
+        preview = self.cli(*args)
+        source.write_text("Changed")
+        self.cli(*args, "--approve", preview["approval"], fail=True)
+        source.write_text("token=fixture-private")
+        self.cli(*args, fail=True)
+        source.unlink()
+        source.symlink_to(self.source)
+        self.cli(*args, fail=True)
+        self.assertFalse(self.out.exists())
+
+    def test_workspace_interactive_review_requires_explicit_consent(self):
+        args = [sys.executable, "-I", "-B", CLI, "workspace", self.project, self.out, "--review"]
+        for reply in (b"n\n", b"yes\n"):
+            proc = subprocess.run(args, input=reply, capture_output=True, env=ENV, timeout=10)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn(b"source.py", proc.stderr)
+            self.assertEqual(self.out.exists(), reply == b"yes\n")
+
+    def test_workspace_can_stage_without_assistant_files(self):
+        args = ("workspace", self.project, self.out)
+        preview = self.cli(*args)
+        self.assertIsNone(preview["assistant"])
+        self.cli(*args, "--approve", preview["approval"])
+        self.assertEqual({p.name for p in self.out.iterdir()}, {"project", "workspace.json"})
+
     def test_migrate_reports_receiver_exclusions_and_honors_guest_hash(self):
         (self.project / "auth.js").write_text("login code")
         args = ("migrate", self.project, self.out, "--include", ".")

@@ -98,7 +98,16 @@ internal class RuntimeInstaller(
         // Only the progress budget omits an existing mutable disk. Never alter signed input.
         plan(selected.map { if (it.name == disk && File(root, disk).isFile) it.copy(packed = 0) else it })
         files.verified = verified
-        files.install(manifest, { name -> open(selected.single { it.name + ".acimg" == name }) }, progress)
+        files.install(manifest, { name ->
+            val image = selected.single { it.name + ".acimg" == name }
+            // The expanded image and the archive coexist until verification. A resumed
+            // archive's prefix already counts against free space, so charge only its tail.
+            val part = root.resolve("downloads/${image.digest}.part")
+            val prefix = part.length().takeIf { it in 1..image.packed && part.isFile } ?: 0L
+            if (available() < RuntimeResources.reserveBytes + image.allocated + image.packed - prefix)
+                throw NoRuntimeSpace()
+            open(image)
+        }, progress)
         if (!marker.exists() && !marker.createNewFile()) throw IOException("Missing disk marker")
         return PreparedRuntime(images) {
             if (record != stored) {

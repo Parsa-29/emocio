@@ -35,3 +35,5 @@ For the online debug exercise see [lab/linux/APP.md](lab/linux/APP.md). Verify t
 For beta 2 setup, recovery, update and invitation checks, follow [the local validation guide](docs/beta2-local.md). Keep older signed repair catalogs available.
 
 For the Catalog 6 workspace, follow [beta.4 local checks](docs/beta4-local.md). Run the disposable workspace test before managed recovery. Verify the guest helpers after any runtime change.
+
+For [beta.5 local verification](docs/beta5-local.md), use the disposable Emocio_API_36 and the checkout-local journey runner. Keep the production registry and user profiles out of the rehearsal.

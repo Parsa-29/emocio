@@ -1,0 +1,27 @@
+<resources>
+    <string name="path_title">Getting started · %1$d of 4</string>
+    <string name="path_check">Check your device before installing Linux.</string>
+    <string name="path_invite">Have your invitation ready. Enter it once to register this device.</string>
+    <string name="path_install">Linux and the two agents install together. Keep your connection active.</string>
+    <string name="path_detect">Waiting for agent status. You can check installed tools in Studio.</string>
+    <string name="path_repair">No agent detected. Install Claude Code or update Linux for Codex.</string>
+    <string name="path_connect">Choose one agent below. Review the login command, then finish signing in with your provider.</string>
+    <string name="path_work">Check sign-in, then open Studio to select a project or import one from the Dashboard. Start your agent in that project.</string>
+    <string name="agent_manage">Manage agent</string>
+    <string name="updates">Update center</string>
+    <string name="update_runtime">Linux and Codex</string>
+    <string name="update_catalog">Installed catalog · %1$d</string>
+    <string name="update_catalog_note">Codex ships with the signed Linux update. Stop Linux to install both together.</string>
+    <string name="update_local">Start Linux and disconnect browser control to manage Claude Code. End active tasks before updating.</string>
+    <string name="update_claude">Update Claude Code</string>
+    <string name="update_stop">Finish active tasks and stop Remote Control before updating.</string>
+    <string name="fix_title">Diagnostics</string>
+    <string name="fix_clear">No device issues detected in the latest check.</string>
+    <string name="fix_storage">Manage storage</string>
+    <string name="fix_cool">Let the device cool before intensive work. The next start will use fewer resources if it is still hot.</string>
+    <string name="fix_notifications">Notification settings</string>
+    <string name="fix_network">Waiting for a connection. The relay will reconnect automatically.</string>
+    <string name="fix_wifi">Network settings</string>
+    <string name="fix_review">Review the device checks below or open the support report.</string>
+    <string name="agent_busy">An agent is using the terminal. Return to the terminal and finish that session before sending another command.</string>
+</resources>
