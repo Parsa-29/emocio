@@ -20,3 +20,10 @@ class PerformanceTest(unittest.TestCase):
             self.assertIsNone(load.sample())
             (root / 'stat').unlink()
             self.assertIsNone(load.sample())
+
+    def test_idle_metadata_joins_next_heartbeat_after_one_quiet_minute(self):
+        from terminal import next_probe
+        self.assertEqual(65, next_probe(60, 1, 80))
+        self.assertEqual(80, next_probe(60, 0, 80))
+        self.assertEqual(80, next_probe(79, 0, 80))
+        self.assertEqual(84, next_probe(79, 78, 80))

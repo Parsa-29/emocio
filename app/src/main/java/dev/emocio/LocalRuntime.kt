@@ -43,6 +43,27 @@ object LocalRuntime {
 
     internal fun serverStatus() = current?.serverStatus()
 
+    internal fun appliedBudget() = current?.budget?.applied
+
+    internal fun protect(context: Context, level: Int) {
+        val session = current
+        val unregulated = session?.isTerminal != true || state.phase != LocalPhase.READY
+        if (level >= 3 || (unregulated && level >= 2)) {
+            if (state.phase != LocalPhase.STOPPING) stop(context)
+            session?.boundShutdown(level == 4)
+        } else if (!unregulated && session != null && !session.cancelled) {
+            session.applyBudget(level)
+        }
+    }
+
+    internal fun checkBudget(context: Context, budget: GuestBudget) {
+        val session = current ?: return
+        if (session.budget === budget && !session.cancelled && budget.expired(SystemClock.elapsedRealtime())) {
+            stop(context)
+            session.boundShutdown(false)
+        }
+    }
+
     internal fun guestLoad() = current?.load?.fresh(SystemClock.elapsedRealtime())
 
     fun installed(context: Context) = File(context.noBackupFilesDir,
@@ -93,6 +114,10 @@ object LocalRuntime {
     private fun requestStart(context: Context, terminal: Boolean, update: Boolean, interrupted: Resume?) {
         if (current != null || state.serviceActive || !available(context)) return
         disarm(context)
+        if (ThermalGuard.refresh(context) >= 2) {
+            if (auto != null || AlwaysOn.enabled(context)) disableAuto(context)
+            return
+        }
         checkpoint = if (terminal && interrupted == null && auto == null)
             RuntimeCheckpoint(context.noBackupFilesDir.resolve("runtime")) else null
         resume = interrupted
@@ -121,7 +146,9 @@ object LocalRuntime {
 
     private fun launchSession(context: Context, terminal: Boolean, recovery: TerminalRecovery,
                               disk: TerminalDisk?, update: Boolean = false, resumeSetup: Boolean = false) {
-        if (state.phase == LocalPhase.STOPPING) {
+        if (ThermalGuard.refresh(context) >= 2 || state.phase == LocalPhase.STOPPING) {
+            checkpoint?.clear()
+            if (auto != null || AlwaysOn.enabled(context)) disableAuto(context)
             publish(LocalState(LocalPhase.STOPPED, terminal = terminal))
             return
         }
@@ -137,7 +164,10 @@ object LocalRuntime {
                     if (current !== session || session.cancelled) return@post
                     if (terminal && next.phase == LocalPhase.READY) latestBenchmark = session.benchmark
                     publish(next.copy(terminal = terminal))
-                    if (terminal && next.phase == LocalPhase.READY) auto?.start()
+                    if (next.phase == LocalPhase.READY) {
+                        protect(context, ThermalGuard.level)
+                        if (terminal && !session.cancelled) auto?.start()
+                    }
                 }
             }
             main.post {
@@ -185,6 +215,7 @@ object LocalRuntime {
     fun send(command: String) {
         val session = current ?: return
         if (state.terminal || state.phase != LocalPhase.READY || state.project.busy || !state.agent.allows(command)) return
+        if (command == "RUN" && ThermalGuard.level >= 2) return
         publish(state.copy(agent = state.agent.request(command)))
         session.send(command)
     }
@@ -193,6 +224,7 @@ object LocalRuntime {
         val session = current ?: return false
         if (state.terminal || state.phase != LocalPhase.READY || !state.agent.canBrowse ||
             !state.project.allows(op, state.agent.allows("LOGOUT"))) return false
+        if (ThermalGuard.level >= 2 && op in setOf("open", "run")) return false
         val next = state.project.start(op)
         val wire = next.command(args)
         if (wire.length > 16000) return false
@@ -210,6 +242,15 @@ object LocalRuntime {
 
     private fun guest(session: Session, line: String, fixture: String) {
         if (session.isTerminal) {
+            if (line.startsWith("EMOCIO_PERF ")) {
+                val load = session.load
+                val busy = load?.busy == true
+                main.post {
+                    if (session === current && !session.cancelled && state.phase == LocalPhase.READY &&
+                        busy != state.terminalBusy) publish(state.copy(terminalBusy = busy))
+                }
+                return
+            }
             val info = AgentDashboard.parse(line) ?: return
             main.post {
                 if (session === current && !session.cancelled && state.phase == LocalPhase.READY)
@@ -290,7 +331,12 @@ object LocalRuntime {
     }
 
     private fun prepareAuto(context: Context, boot: Boolean, done: (Boolean) -> Unit) {
-        if (!available(context) || !canEnable() || pendingAuto != null) return done(false)
+        fun tooHot(): Boolean {
+            if (ThermalGuard.refresh(context) < 2) return false
+            if (boot) disableAuto(context)
+            return true
+        }
+        if (tooHot() || !available(context) || !canEnable() || pendingAuto != null) return done(false)
         val attempt = Any()
         pendingAuto = attempt
         trustWorker.execute {
@@ -305,7 +351,7 @@ object LocalRuntime {
             main.post {
                 if (pendingAuto !== attempt) return@post done(false)
                 pendingAuto = null
-                if (identity == null || !canEnable() || (boot && !AlwaysOn.enabled(context))) {
+                if (tooHot() || identity == null || !canEnable() || (boot && !AlwaysOn.enabled(context))) {
                     if (boot && identity == null) AlwaysOn.set(context, false)
                     return@post done(false)
                 }
@@ -530,7 +576,7 @@ private class Session(private val context: android.app.Application, private val 
         val now = SystemClock.elapsedRealtime()
         val reading = DeviceReport.reading(context, load?.fresh(now))
         val disk = runCatching { android.os.StatFs(root.path).availableBytes / 1048576 }.getOrNull()
-        return reading.serverStatus(disk, (now - readyAt) / 1000)
+        return reading.serverStatus(disk, (now - readyAt) / 1000, ThermalGuard.level)
     }
 
     @Volatile private var child: Process? = null
@@ -588,6 +634,19 @@ private class Session(private val context: android.app.Application, private val 
         } catch (_: java.util.concurrent.RejectedExecutionException) {
             // Already exiting.
         }
+    }
+
+    val budget = GuestBudget()
+
+    fun applyBudget(level: Int) {
+        budget.request(level, SystemClock.elapsedRealtime())?.let(::send)
+    }
+
+    // Permit normal unmount first. This deadline is independent of serial heartbeats.
+    @Volatile private var shutdownBy = Long.MAX_VALUE
+    fun boundShutdown(critical: Boolean) {
+        val delay = if (critical) 5_000L else 20_000L
+        shutdownBy = minOf(shutdownBy, SystemClock.elapsedRealtime() + delay)
     }
 
     fun abort() { child?.destroyForcibly() }
@@ -661,6 +720,8 @@ private class Session(private val context: android.app.Application, private val 
                     arm(if (update) RecoveryMode.UPDATE else RecoveryMode.INSTALL, disk)
                 else arm(RecoveryMode.TERMINAL, disk)
             }
+            checkRunning()
+            if (ThermalGuard.level >= 2) return LocalState(LocalPhase.STOPPED)
             val process = launch(limits, prepared.images)
             child = process
             tunnel.start()
@@ -671,7 +732,13 @@ private class Session(private val context: android.app.Application, private val 
             // Leave room for boot, both bounded checks and a clean shutdown.
             deadline = SystemClock.uptimeMillis() + if (setup) 780_000 else 480_000
             timer.scheduleWithFixedDelay({
-                if (SystemClock.uptimeMillis() > deadline) {
+                val now = SystemClock.elapsedRealtime()
+                if (budget.expired(now) && !cancelled) {
+                    Handler(Looper.getMainLooper()).post {
+                        LocalRuntime.checkBudget(context, budget)
+                    }
+                }
+                if (SystemClock.uptimeMillis() > deadline || now >= shutdownBy) {
                     timedOut = true
                     process.destroyForcibly()
                 }
@@ -682,6 +749,9 @@ private class Session(private val context: android.app.Application, private val 
                     // Optional numeric side channel. Never log it or treat it as proof of liveness.
                     if (terminal && ready && line.startsWith("EMOCIO_PERF ")) {
                         load = GuestLoad.parse(line, SystemClock.elapsedRealtime())
+                        guest(line, fixture)
+                    } else if (terminal && ready && line.startsWith("EMOCIO_POWER ")) {
+                        budget.reply(line)
                     } else if (line == "AC STOPPED" && (cancelled || terminal)) {
                         acknowledged = true
                         Log.i(TAG, "Workspace unmounted")

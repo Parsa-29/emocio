@@ -18,6 +18,7 @@ class Containers(unittest.TestCase):
 
     def test_restrictions(self):
         args = check.command()
+        self.assertEqual('0.35', args[args.index('--cpus') + 1])
         for flag in ('--read-only', 'none','--cap-drop','ALL','--pull','never','--memory','--pids-limit'):
             self.assertIn(flag,args)
         self.assertFalse(any('mount' in arg or 'volume' in arg for arg in args))

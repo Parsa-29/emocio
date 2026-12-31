@@ -11,8 +11,6 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 
-from playwright.sync_api import sync_playwright
-
 ROOT = Path(__file__).resolve().parents[2]
 APP = 'dev.emocio.enrollmentlab'
 UI = 'https://127.0.0.1:19444'
@@ -425,6 +423,8 @@ def workspace_check(page, bookmark):
 
 
 def run():
+    from playwright.sync_api import sync_playwright
+
     guard()
     subprocess.run(['tools/sealed-browser.command', '--check'], check=True)
     folder = ROOT / 'build/remote-lab'

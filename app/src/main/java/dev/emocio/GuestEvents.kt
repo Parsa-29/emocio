@@ -6,7 +6,7 @@ enum class LocalPhase {
 
 data class LocalState(val phase: LocalPhase, val percent: Int = 0, val detail: String = "",
                     val agent: AgentState = AgentState(), val project: ProjectState = ProjectState(),
-                    val terminal: Boolean = false, val webEnabled: Boolean = false,
+                    val terminal: Boolean = false, val terminalBusy: Boolean = false, val webEnabled: Boolean = false,
                     val browser: BrowserStatus = BrowserStatus.OFF, val remoteOrigin: String? = null,
                     val sealedAddress: String? = null, val alwaysOn: Boolean = false,
                     val waitingNetwork: Boolean = false, val retryUpdate: Boolean = false,

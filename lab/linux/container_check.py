@@ -35,7 +35,7 @@ def valid(data):
 def command():
     return ['docker','run','--name','ac-check','--rm','-i','--pull','never','--network','none',
             '--read-only','--user','65534:65534','--cap-drop','ALL','--security-opt','no-new-privileges',
-            '--memory','128m','--pids-limit','32','--log-driver','none',
+            '--memory','128m','--cpus','0.35','--pids-limit','32','--log-driver','none',
             IMAGE,'/usr/bin/python3.12','-I','-S','-B','-']
 
 

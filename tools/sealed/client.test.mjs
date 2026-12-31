@@ -1369,6 +1369,51 @@ async function workspacePage() {
   return p;
 }
 
+test('thermal alerts follow live protection, fall back to older phones and clear on expiry and disconnect', async () => {
+  const p = await managedPage();
+  const button = p.el('dashboard');
+  const tip = p.el('dashboard-tip');
+  let seq = 0;
+  async function sample(fields) {
+    const row = {time: Date.now(), cpu: ++seq, ...fields};
+    p.stream.enqueue(p.output(seq, 7, JSON.stringify(row)));
+    await until(() => p.el('server-cpu').textContent === seq + '%');
+  }
+  for (const [row, text] of [
+    [{protection: 1}, /reduced/i],
+    [{protection: 2, temperature: 350}, /restricted/i],
+    [{protection: 3, thermal: 0}, /cool/i],
+    [{protection: 4}, /critical/i],
+    [{temperature: 380}, /warm/i],
+    [{temperature: 400}, /hot/i],
+    [{temperature: 430}, /cool/i],
+    [{temperature: 450}, /critical/i],
+    [{thermal: 6, protection: '1'}, /critical/i],
+    [{thermal: 1, temperature: 440}, /cool/i]
+  ]) {
+    await sample(row);
+    assert.match(button.textContent, /heat/i);
+    assert.match(tip.textContent, text);
+  }
+  await sample({thermal: 9, temperature: null, protection: 5});
+  assert.equal(button.textContent, 'Dashboard');
+  assert.equal(tip.textContent, '');
+  await sample({thermal: 1, time: Date.now() - 30000});
+  assert.match(button.textContent, /heat/i);
+  const [expire] = [...p.timeouts].find(([, ms]) => ms > 55000 && ms <= 60000);
+  expire();
+  assert.equal(button.textContent, 'Dashboard');
+  assert.equal(tip.textContent, '');
+  await sample({protection: 2});
+  await sample({protection: 0, thermal: 0, temperature: 330, level: 8, charging: false});
+  assert.equal(button.textContent, 'Dashboard');
+  assert.match(tip.textContent, /charger/i);
+  await sample({protection: 4});
+  await p.el('stop').onclick();
+  assert.equal(button.textContent, 'Dashboard');
+  assert.equal(tip.textContent, '');
+});
+
 test('dashboard shows guidance from current readings only and opens files without shell input', async () => {
   const p = await workspacePage();
   assert.equal(p.el('dashboard-actions').hidden, false);
@@ -1376,7 +1421,7 @@ test('dashboard shows guidance from current readings only and opens files withou
   report(1, {level: 9, charging: false, thermal: 3, diskMiB: 200});
   await until(() => p.el('dashboard').dataset.report === 'fresh');
   assert.match(p.el('dashboard-tip').textContent, /cool/i);
-  assert.match(p.el('dashboard-tip').textContent, /charger/i);
+  assert.doesNotMatch(p.el('dashboard-tip').textContent, /charger/i);
   assert.match(p.el('dashboard-tip').textContent, /storage/i);
   report(2, {time: Date.now()-100000});
   await until(() => p.el('dashboard').dataset.report === 'stale');

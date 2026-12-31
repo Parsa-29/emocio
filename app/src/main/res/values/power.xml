@@ -1,0 +1,19 @@
+<resources>
+    <string name="power_title">Power and battery</string>
+    <string name="power_current">Power and battery · %1$s</string>
+    <string-array name="power_profiles">
+        <item>Eco</item>
+        <item>Balanced</item>
+        <item>Performance</item>
+    </string-array>
+    <string name="power_option">%1$s\n%2$s</string>
+    <string name="power_eco">1 virtual CPU · Default</string>
+    <string name="power_balanced">Up to 2 virtual CPUs · 1 GiB RAM</string>
+    <string name="power_performance">Up to 2 virtual CPUs · up to 1.5 GiB RAM</string>
+    <string name="power_next">Your choice applies the next time Linux starts. Heat protection stays on in every mode. After a heat shutdown, wait for the warning to clear and restart Linux yourself.</string>
+    <string name="power_battery">Battery protection</string>
+    <string name="power_guide" formatted="false">Use a hard, open surface away from direct sun. Avoid heavy tasks while charging. If your phone supports an 80% charge limit, you can enable it in Android battery settings. Emocio cannot control charging.</string>
+    <string name="power_warning">If the battery swells or the phone gets unusually hot, stop using it. Disconnect power only if safe and contact a repair service. If you see smoke or hear hissing, move away and call emergency services.</string>
+    <string name="power_settings">Battery settings</string>
+    <string name="power_fallback">Open Android settings and look for Battery.</string>
+</resources>

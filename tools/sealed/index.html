@@ -49,6 +49,7 @@
       <button id="overview-close" autofocus>Back to terminal</button>
     </div>
     <div id="session-kind"></div>
+    <p id="dashboard-tip" role="status"></p>
     <section id="dashboard-actions" hidden aria-label="Workspace actions">
       <div class="shortcuts">
         <button id="dashboard-import">Move from Mac<span>Choose a reviewed workspace</span></button>
@@ -67,7 +68,6 @@
     </section>
     <section id="server-status" hidden aria-label="Server status">
       <p id="report-time" role="status"></p>
-      <p id="dashboard-tip" role="status"></p>
       <h3>Linux server</h3>
       <dl class="metrics">
         <div><dt>Server uptime</dt><dd id="server-uptime">—</dd></div>
@@ -160,7 +160,7 @@
     <div id="status" role="status">Offline</div>
     <div class="actions">
       <button id="workspace-open" hidden>Workspace</button>
-      <button id="dashboard" hidden>Dashboard</button>
+      <button id="dashboard" aria-live="polite" hidden>Dashboard</button>
       <button id="preview-open" hidden>Preview</button>
       <button id="snapshot-save" hidden>Save snapshot</button>
       <button id="workspace-next" hidden>Continue with skills</button>

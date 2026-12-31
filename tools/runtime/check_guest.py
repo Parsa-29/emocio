@@ -23,11 +23,13 @@ def check_guest(feed, source):
     # Read the newc payload in memory. Never extract paths or execute the guest.
     pos = 0
     sources = {'terminal.py':source}
-    if rows[0] == 'emocio-1 6':
+    if rows[0] in ('emocio-1 6', 'emocio-1 7'):
         for name in ('terminal.sh','desk.py','project_env.py','portable.py','emocio',
                      'project-user.py','project_sync.py','supervisor.py'):
             sources[name] = source.parent / name
         sources['harness.py'] = source.parents[2] / 'tools/harness/migrate.py'
+    if rows[0] == 'emocio-1 7':
+        sources['container_check.py'] = source.parent / 'container_check.py'
     matches = {name:[] for name in sources}
     while True:
         header = data[pos:pos+110]

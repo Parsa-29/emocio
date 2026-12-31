@@ -1,0 +1,6 @@
+<resources>
+    <string name="thermal_reduced">Power saving · Reduced power mode</string>
+    <string name="thermal_restricted">Cooling down · Heavy task shortcuts are blocked</string>
+    <string name="thermal_held">Linux stopped due to heat. Keep this screen open while the device cools, then restart Linux manually once the warning clears.</string>
+    <string name="thermal_critical">Critical heat · Linux blocked. Stop using the device and disconnect power if safe. After cooling, reopen Emocio and wait for this warning to clear before restarting Linux.</string>
+</resources>

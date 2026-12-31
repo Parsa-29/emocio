@@ -1,0 +1,6 @@
+<resources>
+    <string name="thermal_reduced">ენერგიის დაზოგვა · Linux-ის დატვირთვა შეზღუდულია</string>
+    <string name="thermal_restricted">მოწყობილობა გრილდება · მძიმე დავალებების ღილაკები დაბლოკილია</string>
+    <string name="thermal_held">გახურების გამო Linux შეჩერებულია. გაგრილებისას ეს გვერდი ღია დატოვე. გაფრთხილების გაქრობის შემდეგ Linux ხელით გაუშვი.</string>
+    <string name="thermal_critical">კრიტიკული გახურება · Linux დაბლოკილია. შეწყვიტე გამოყენება და თუ უსაფრთხოა, გამორთე დამტენი. გაგრილების შემდეგ გახსენი Emocio და Linux ხელით გაუშვი, როცა გაფრთხილება გაქრება.</string>
+</resources>

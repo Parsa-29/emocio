@@ -24,7 +24,6 @@
     <string name="perf_agents_none">აგენტი არ დაფიქსირდა</string>
     <string name="perf_agents_both">Claude Code + Codex</string>
     <string name="perf_agent_note">ტერმინალის სესიისას Linux გვაწვდის CPU-ის დატვირთვას და აქტიური პროცესების სიიდან ამოცნობილ აგენტებს. გაშვებული აგენტი შესაძლოა დავალებას არ ასრულებდეს.</string>
-    <string name="perf_warning">გახურების გამო Android წარმადობას ზღუდავს.</string>
     <string name="perf_thermal">მაქს. თერმული სტატუსი · %1$s</string>
     <string name="perf_now">ახლა</string>
     <string name="perf_open">წარმადობის ისტორიის გახსნა</string>
