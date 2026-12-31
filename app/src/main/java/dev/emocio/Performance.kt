@@ -13,6 +13,7 @@ internal fun batteryPercent(level: Int, scale: Int): Int? =
     if (scale > 0 && level in 0..scale) (100.0 * level / scale).roundToInt() else null
 
 internal data class GuestLoad(val cpu: Int, val agents: Int, val elapsed: Long) {
+    val busy get() = cpu >= 10 || (agents != 0 && cpu > 0)
     fun fresh(now: Long) = takeIf { now - elapsed in 0..60_000L }
 
     companion object {
@@ -31,8 +32,10 @@ internal data class Reading(
 )
 
 /** Numeric and boolean fields only. Account metadata and shell output never enter a status packet. */
-internal fun Reading.serverStatus(diskMiB: Long?, uptimeSec: Long): ByteArray =
-    """{"time":$time,"temperature":$temperature,"level":$level,"charging":$charging,"thermal":$thermal,"availableMiB":$availableMiB,"cpu":$cpu,"agents":$agents,"diskMiB":$diskMiB,"uptimeSec":$uptimeSec}""".toByteArray()
+internal fun Reading.serverStatus(diskMiB: Long?, uptimeSec: Long, protection: Int? = null): ByteArray {
+    val extra = protection?.let { ""","protection":$it""" }.orEmpty()
+    return """{"time":$time,"temperature":$temperature,"level":$level,"charging":$charging,"thermal":$thermal,"availableMiB":$availableMiB,"cpu":$cpu,"agents":$agents,"diskMiB":$diskMiB,"uptimeSec":$uptimeSec$extra}""".toByteArray()
+}
 
 internal fun List<Reading>.window(now: Long, minutes: Int) =
     filter { now - it.time in 0 until minutes * MINUTE }

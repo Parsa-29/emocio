@@ -711,7 +711,14 @@
   const reportLifetime = 90000;
   const reportMetrics = ['uptime', 'cpu', 'agents', 'memory', 'disk', 'battery', 'temperature', 'thermal'];
   let reportTimer;
+  function heatAlert(level) {
+    const label = level ? 'Dashboard · Heat alert' : 'Dashboard';
+    if (dashboard.textContent !== label) dashboard.textContent = label;
+    dashboard.dataset.heat = level >= 3 ? 'high' : level ? 'warm' : '';
+  }
+
   function clearReport(state) {
+    heatAlert(0);
     clearTimeout(reportTimer);
     byId('dashboard-tip').textContent = '';
     dashboard.dataset.report = byId('report-time').dataset.report = state;
@@ -748,10 +755,23 @@
     metric('thermal', row.thermal, 6, n => ['Normal', 'Light', 'Moderate', 'Severe', 'Critical', 'Emergency', 'Shutdown'][n]);
     const tips = [];
     const valid = name => byId('server-' + name).textContent !== '—';
-    if (valid('thermal') && row.thermal >= 3) tips.push('Pause demanding tasks and let Android cool down.');
-    if (valid('battery') && row.level <= 20 && row.charging === false) tips.push('Connect a charger before a long task.');
+    // Older Android clients only report sensors. Never infer an automatic stop from a reading.
+    const protection = Number.isSafeInteger(row.protection) && row.protection >= 0 && row.protection <= 4
+      ? row.protection : 0;
+    const batteryHeat = valid('temperature') ? [380, 400, 430, 450].filter(t => row.temperature >= t).length : 0;
+    const heat = Math.max(protection, batteryHeat, valid('thermal') ? row.thermal : 0);
+    heatAlert(heat);
+    if (heat >= 4) tips.push('Critical heat alert. Stop work and check the phone before restarting.');
+    else if (heat === 3) tips.push('High heat alert. Pause demanding tasks and let the phone cool down.');
+    else if (heat === 2) tips.push(protection === 2 ? 'Thermal protection is active. New work is restricted.' :
+      'The phone is hot. Wait before starting more work.');
+    else if (heat === 1) tips.push(protection === 1 ? 'Thermal protection is active. Performance is reduced.' :
+      'The phone is warm. Keep tasks light.');
+    else if (valid('battery') && row.level <= 20 && row.charging === false) tips.push('Connect a charger before a long task.');
     if (valid('disk') && row.diskMiB < 1024) tips.push('Free up Android storage before moving files.');
-    byId('dashboard-tip').textContent = tips.join(' ');
+    const tip = byId('dashboard-tip');
+    const message = tips.join(' ');
+    if (tip.textContent !== message) tip.textContent = message;
   }
 
   function resetDashboard() {

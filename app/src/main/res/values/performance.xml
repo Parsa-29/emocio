@@ -24,7 +24,6 @@
     <string name="perf_agents_none">No agent detected</string>
     <string name="perf_agents_both">Claude Code + Codex</string>
     <string name="perf_agent_note">Linux reports CPU load and detected agent processes during terminal sessions. A running process may be idle.</string>
-    <string name="perf_warning">Android is limiting performance due to heat.</string>
     <string name="perf_thermal">Peak thermal status · %1$s</string>
     <string name="perf_now">Now</string>
     <string name="perf_open">Open performance history</string>

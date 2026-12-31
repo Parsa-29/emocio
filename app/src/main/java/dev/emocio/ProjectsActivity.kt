@@ -193,7 +193,9 @@ class ProjectsActivity : Activity() {
 
     private fun request(op: String, args: Map<String, Any> = emptyMap()) {
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(body.windowToken, 0)
-        if (!LocalRuntime.project(op, args)) invalid()
+        if (ThermalGuard.level >= 2 && op in setOf("open", "run"))
+            Toast.makeText(this, R.string.thermal_restricted, Toast.LENGTH_LONG).show()
+        else if (!LocalRuntime.project(op, args)) invalid()
     }
 
     private fun invalid() = Toast.makeText(this, R.string.project_bad, Toast.LENGTH_LONG).show()

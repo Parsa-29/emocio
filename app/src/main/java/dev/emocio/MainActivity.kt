@@ -31,7 +31,10 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.LinearLayout.LayoutParams
 import android.widget.ProgressBar
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
+import android.widget.Toast
 import android.widget.TextView
 import java.io.File
 import java.io.IOException
@@ -64,6 +67,7 @@ class MainActivity : Activity() {
     private lateinit var report: DeviceReport
     private var freeStorage: TextView? = null
     private var readings: LinearLayout? = null
+    private var heatNotice: TextView? = null
     private var localAvailable = false
     private val runtimeInstaller = BuildConfig.RUNTIME_BASE.isNotEmpty()
     private var openWhenReady = false
@@ -155,6 +159,8 @@ class MainActivity : Activity() {
         super.onStart()
         foreground = true
         checkRecovery()
+        ThermalGuard.observe(::showProtection)
+        showProtection(ThermalGuard.level)
         PerformanceMonitor.watch(application, ::powerChanged)
         LocalRuntime.observe(::showRuntime)
         showRuntime(LocalRuntime.state)
@@ -171,6 +177,7 @@ class MainActivity : Activity() {
         claudeDialog?.dismiss()
         remoteDialog?.dismiss()
         if (!isChangingConfigurations) openWhenReady = false
+        ThermalGuard.detach(::showProtection)
         PerformanceMonitor.unwatch(::powerChanged)
         LocalRuntime.detach(::showRuntime)
         super.onStop()
@@ -340,6 +347,11 @@ class MainActivity : Activity() {
 
     private fun startMode(terminal: Boolean, update: Boolean = false) {
         if (changingClaude || LocalRuntime.state.serviceActive || registering) return
+        if (ThermalGuard.level >= 2) {
+            scroll.scrollTo(0, 0)
+            showProtection(ThermalGuard.level)
+            return
+        }
         if (BuildConfig.SELF_SERVICE && terminal && !installed && !SetupReadiness.check(report).ready) {
             deviceReport()
             return
@@ -532,6 +544,75 @@ class MainActivity : Activity() {
         track(dialog)
     }
 
+    private fun showProtection(level: Int) {
+        val notice = heatNotice ?: return
+        if (level == 0) {
+            notice.visibility = View.GONE
+            return
+        }
+        notice.setText(when (level) {
+            1 -> R.string.thermal_reduced
+            2 -> R.string.thermal_restricted
+            3 -> R.string.thermal_held
+            else -> R.string.thermal_critical
+        })
+        notice.visibility = View.VISIBLE
+    }
+
+    internal fun powerSettings(): AlertDialog {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(20.dp, 8.dp, 20.dp, 8.dp)
+        }
+        val modes = RadioGroup(this)
+        panel.addView(modes, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        val names = resources.getStringArray(R.array.power_profiles)
+        val selected = ThermalGuard.mode(this)
+        for (mode in PowerMode.entries) {
+            val detail = when (mode) {
+                PowerMode.ECO -> R.string.power_eco
+                PowerMode.BALANCED -> R.string.power_balanced
+                PowerMode.PERFORMANCE -> R.string.power_performance
+            }
+            val option = RadioButton(this).apply {
+                id = View.generateViewId()
+                text = getString(R.string.power_option, names[mode.ordinal], getString(detail))
+                setTextColor(WHITE)
+                minHeight = 56.dp
+                setPaddingRelative(8.dp, 6.dp, 0, 6.dp)
+                isChecked = mode == selected
+                setOnClickListener {
+                    ThermalGuard.select(this@MainActivity, mode)
+                    localCard?.bindMode()
+                }
+            }
+            modes.addView(option, RadioGroup.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+        panel.label(getString(R.string.power_next), 14, GRAY, top = 8)
+        panel.divider()
+        panel.label(getString(R.string.power_battery), 16, top = 12, bold = true)
+        panel.label(getString(R.string.power_guide), 14, GRAY, top = 8)
+        panel.label(getString(R.string.power_warning), 14, ALERT, top = 10)
+        return track(AlertDialog.Builder(this).setTitle(R.string.power_title)
+            .setView(ScrollView(this).apply { addView(panel) })
+            .setNeutralButton(R.string.power_settings) { _, _ -> batterySettings() }
+            .setPositiveButton(android.R.string.ok, null).show())
+    }
+
+    private fun batterySettings() {
+        for (action in listOf(Intent.ACTION_POWER_USAGE_SUMMARY, Settings.ACTION_SETTINGS)) {
+            try {
+                startActivity(Intent(action))
+                return
+            } catch (_: ActivityNotFoundException) {
+                // Some phones omit the battery panel.
+            } catch (_: SecurityException) {
+                // A device policy may restrict Settings.
+            }
+        }
+        Toast.makeText(this, R.string.power_fallback, Toast.LENGTH_LONG).show()
+    }
+
     internal fun updates(): AlertDialog {
         val state = LocalRuntime.state
         val panel = LinearLayout(this).apply {
@@ -607,6 +688,10 @@ class MainActivity : Activity() {
         readings = null
         content.removeAllViews()
         content.brand()
+        heatNotice = content.label("", 14, ALERT, top = 8).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        showProtection(ThermalGuard.level)
         if (AlwaysOn.supported(this)) {
             val row = content.block(horizontal = true)
             row.action(R.string.trusted_devices, primary = false, compact = true, click = ::manageTrust)
@@ -1265,7 +1350,7 @@ class MainActivity : Activity() {
         private val thermal: TextView
         private val level: TextView
         private val charge: TextView
-        private val warning: TextView
+        private val modeButton: Button
 
         init {
             val heading = if (screen == Screen.MANAGE) R.string.home_manage else R.string.home_title
@@ -1311,9 +1396,6 @@ class MainActivity : Activity() {
             battery.label(getString(R.string.perf_battery), 12, GRAY)
             level = battery.label("", 17, top = 4, bold = true)
             charge = battery.label("", 12, GRAY, top = 2)
-            warning = status.label(getString(R.string.perf_warning), 13, ALERT, top = 6).apply {
-                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            }
             fun openHistory() {
                 if (busy) return
                 reportOrigin = screen
@@ -1323,17 +1405,25 @@ class MainActivity : Activity() {
             power.isFocusable = true
             power.contentDescription = getString(R.string.perf_open)
             power.setOnClickListener { openHistory() }
-            status.action(R.string.perf_title, 6, primary = false, compact = true, click = ::openHistory).apply {
+            fun link(id: Int, click: () -> Unit) = status.action(id, primary = false, compact = true, click = click).apply {
                 gravity = Gravity.CENTER_VERTICAL or Gravity.START
                 setTextColor(ACCENT)
                 setPadding(0, 0, 0, 0)
-                layoutParams = LayoutParams(MATCH_PARENT, 48.dp)
+                layoutParams = LayoutParams(MATCH_PARENT, WRAP_CONTENT)
                 background = RippleDrawable(ColorStateList.valueOf(0x33ff820c), shape(CARD, 8), null)
                 setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.home_angle, 0)
             }
+            link(R.string.perf_title, ::openHistory)
+            modeButton = link(R.string.power_title) { powerSettings() }
+            bindMode()
             status.setPadding(18.dp, 17.dp, 18.dp, 4.dp)
             refreshMetrics()
             body = card.block()
+        }
+
+        fun bindMode() {
+            val mode = ThermalGuard.mode(this@MainActivity)
+            modeButton.text = getString(R.string.power_current, resources.getStringArray(R.array.power_profiles)[mode.ordinal])
         }
 
         fun refreshMetrics() {
@@ -1352,7 +1442,6 @@ class MainActivity : Activity() {
             temperature.text = temp?.let { getString(R.string.check_temperature, it / 10.0) } ?: unknown
             thermal.text = heat?.let { resources.getStringArray(R.array.thermal_levels).getOrNull(it) } ?: unknown
             thermal.setTextColor(thermalColor(heat))
-            warning.visibility = if ((heat ?: 0) >= 3) View.VISIBLE else View.GONE
             level.text = row?.level?.let { getString(R.string.perf_percent, it) } ?: unknown
             charge.setText(when {
                 charging == false -> R.string.perf_power

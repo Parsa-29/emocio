@@ -95,7 +95,8 @@
   background: currentColor;
   border-radius: 50%;
 }
-#dashboard[data-report=stale] { border-color: #916d35; color: #efc887; }
+#dashboard[data-heat=high] { color: #ffaaa6; border-color: #a45453; background: #2b1e29; }
+#dashboard[data-heat=warm], #dashboard[data-report=stale] { border-color: #916d35; color: #efc887; }
 #server-status #report-time[data-report=fresh] { color: var(--mint); }
 
 #workspace { width: min(790px, 100% - 16px); color-scheme: dark; }

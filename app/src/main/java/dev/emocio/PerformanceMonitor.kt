@@ -41,7 +41,9 @@ internal object PerformanceMonitor {
 
     private fun schedule() {
         main.removeCallbacks(tick)
-        if (running || observers.isNotEmpty()) main.post(tick)
+        val active = running || observers.isNotEmpty()
+        app?.let { ThermalGuard.listen(it, active) }
+        if (active) main.post(tick)
         else latest = null
     }
 
@@ -49,6 +51,8 @@ internal object PerformanceMonitor {
         override fun run() {
             val context = app ?: return
             if (pending) return
+            ThermalGuard.refresh(context)
+            if (!running && observers.isEmpty()) return
             pending = true
             val guest = LocalRuntime.guestLoad()
             io.execute {
@@ -78,7 +82,7 @@ internal object PerformanceMonitor {
                         observers.toList().forEach { it(row) }
                     }
                     main.removeCallbacks(this)
-                    main.postDelayed(this, if (observers.isEmpty()) MINUTE else 15_000L)
+                    main.postDelayed(this, if (observers.isEmpty() && ThermalGuard.level == 0) MINUTE else 15_000L)
                 }
             }
         }

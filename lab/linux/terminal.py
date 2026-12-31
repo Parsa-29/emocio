@@ -126,7 +126,41 @@ class Inbox:
         return len(files)
 
 
-def desk_request(data, proxy):
+def attach_jobs(pid, root=Path('/sys/fs/cgroup')):
+    """Move the blocked shell before login. Keep the serial bridge and PID 1 unrestricted."""
+    try:
+        if 'cpu' not in (root / 'cgroup.controllers').read_text().split():
+            return None
+        (root / 'cgroup.subtree_control').write_text('+cpu\n')
+        jobs = root / 'emocio-jobs'
+        jobs.mkdir()
+        members = jobs / 'cgroup.procs'
+        members.write_text(f'{pid}\n')
+        if str(pid) in members.read_text().split():
+            return jobs
+    except OSError:
+        pass
+    return None
+
+
+def set_power(jobs, line):
+    """Only typed lifecycle messages may change this guest's aggregate workload budget."""
+    budget = {b'POWER 0': 'max', b'POWER 1': '70000', b'POWER 2': '35000'}.get(line)
+    if budget is None:
+        return None
+    if jobs is not None:
+        try:
+            limit = jobs / 'cpu.max'
+            value = budget + ' 100000'
+            limit.write_text(value + '\n')
+            if limit.read_text().strip() == value:
+                return chr(line[-1])
+        except OSError:
+            pass
+    return 'unavailable'
+
+
+def desk_request(data, proxy, jobs=None):
     # The first 16 bytes are an Android-generated reply route, never shell text.
     import re
     try:
@@ -135,8 +169,13 @@ def desk_request(data, proxy):
             raise ValueError()
         env = environment(proxy)
         env['PATH'] = '/run/emocio:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'
-        result = subprocess.run(['/bin/busybox','chroot',
-            '/workspace','/run/emocio/python3','-I','-S','-B','/run/emocio/desk.py','--stdin'],
+        args = ['/bin/busybox', 'chroot', '/workspace', '/run/emocio/python3',
+                '-I', '-S', '-B', '/run/emocio/desk.py', '--stdin']
+        if jobs is not None:
+            # Join before exec. The static wrapper sees no request data in its arguments.
+            args = ['/bin/busybox', 'sh', '-c', 'echo $$ > "$0" || exit 1; exec "$@"',
+                    str(jobs / 'cgroup.procs'), *args]
+        result = subprocess.run(args,
             env=env,input=request,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=35)
         encoded = result.stdout.strip()
         if result.returncode or not re.fullmatch(rb'EMOCIO-DESK:[A-Za-z0-9_-]{1,16360}',encoded):
@@ -214,6 +253,11 @@ def quiesce(timeout=1.0):
         return False
 
 
+def next_probe(now, active, heartbeat):
+    """After a quiet minute, piggyback on the existing liveness check."""
+    return heartbeat if now - active >= 60 else now + 5
+
+
 def agent_snapshot(root):
     """Only non-secret metadata. A local session file or transport lease does not imply online access."""
     import fcntl
@@ -283,7 +327,7 @@ class GuestLoad:
             return None
 
 
-def relay(serial, port, master, exited, dashboard=False, workspace=False, proxy=None):
+def relay(serial, port, master, exited, dashboard=False, workspace=False, proxy=None, jobs=None):
     for fd in (serial, port, master):
         os.set_blocking(fd, False)
     inbox = Inbox(Path("/workspace/run"))
@@ -301,7 +345,7 @@ def relay(serial, port, master, exited, dashboard=False, workspace=False, proxy=
                 result = 0
             to_android.extend(HEADER.pack(9,1) + bytes([result]))
         elif task is None:
-            task = pool.submit(desk_request, payload, proxy)
+            task = pool.submit(desk_request, payload, proxy, jobs)
         else:
             to_android.extend(HEADER.pack(8,17) + payload[:16] + b'!')
 
@@ -314,6 +358,7 @@ def relay(serial, port, master, exited, dashboard=False, workspace=False, proxy=
     drain_until = None
     print("AC READY", flush=True)
     next_sample, previous = 0, None
+    active = time.monotonic()
     load = GuestLoad()
     load.sample()
     heartbeat = time.monotonic() + HEARTBEAT
@@ -343,7 +388,8 @@ def relay(serial, port, master, exited, dashboard=False, workspace=False, proxy=
                 if current != previous:
                     print(current, flush=True)
                     previous = current
-                next_sample = now + 5
+                    active = now
+                next_sample = next_probe(now, active, heartbeat)
             deadline = min(deadline, next_sample)
         if drain_until is None:
             reads.append(exited)
@@ -368,6 +414,10 @@ def relay(serial, port, master, exited, dashboard=False, workspace=False, proxy=
             lines = (control + chunk).split(b"\n")
             if not chunk or any(line.strip() == b"STOP" for line in lines[:-1]):
                 return
+            for line in lines[:-1]:
+                result = set_power(jobs, line.removesuffix(b'\r'))
+                if result is not None:
+                    print("EMOCIO_POWER", result, flush=True)
             control = lines[-1]
             if len(control) > 256:
                 raise ValueError("invalid control line")
@@ -384,6 +434,8 @@ def relay(serial, port, master, exited, dashboard=False, workspace=False, proxy=
                 if not chunk:
                     raise OSError(errno.EIO, "terminal port closed")
                 connected = True
+                active = time.monotonic()
+                next_sample = min(next_sample, active + 5)
                 buffer.extend(chunk)
                 consume(buffer, master, to_shell, inbox, to_android, dispatch if workspace else None)
         except BlockingIOError:
@@ -521,12 +573,13 @@ def run(serial, port):
         try:
             claude_sync.start(cleanup, quiesce)
             proxy = tunnel.start(setup=setup_agents)
+            jobs = attach_jobs(pid)
             parent.sendall(proxy.encode("ascii") + b"\n")
             if parent.recv(1):
                 raise RuntimeError("terminal login failed")
             exited = os.pidfd_open(pid)
             try:
-                relay(serial, port, master, exited, proxy=proxy,
+                relay(serial, port, master, exited, proxy=proxy, jobs=jobs,
                       workspace="emocio.workspace=1" in Path("/proc/cmdline").read_text().split(),
                       dashboard="emocio.dashboard=1" in Path("/proc/cmdline").read_text().split())
             finally:

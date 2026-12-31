@@ -18,7 +18,7 @@
     <string name="fix_title">დიაგნოსტიკა</string>
     <string name="fix_clear">ბოლო შემოწმებისას მოწყობილობაზე პრობლემა არ გამოვლენილა.</string>
     <string name="fix_storage">საცავის მართვა</string>
-    <string name="fix_cool">დატვირთვამდე გააგრილე მოწყობილობა. თუ ისევ ცხელი იქნება, შემდეგ გაშვებაზე ნაკლებ რესურსს გამოვიყენებთ.</string>
+    <string name="fix_cool">დაელოდე გახურების გაფრთხილების გაქრობას და Linux ხელით გაუშვი.</string>
     <string name="fix_notifications">შეტყობინებების პარამეტრები</string>
     <string name="fix_network">ველოდებით ქსელს. კავშირის დაბრუნებისას Relay ავტომატურად დაგიკავშირდება.</string>
     <string name="fix_wifi">ქსელის პარამეტრები</string>

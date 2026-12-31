@@ -1,0 +1,19 @@
+<resources>
+    <string name="power_title">ენერგია და ბატარეა</string>
+    <string name="power_current">ენერგია და ბატარეა · %1$s</string>
+    <string-array name="power_profiles">
+        <item>ეკო</item>
+        <item>ბალანსი</item>
+        <item>წარმადობა</item>
+    </string-array>
+    <string name="power_option">%1$s\n%2$s</string>
+    <string name="power_eco">1 ვირტუალური ბირთვი · ნაგულისხმევი</string>
+    <string name="power_balanced">მაქსიმუმ 2 ვირტუალური ბირთვი · 1 GiB RAM</string>
+    <string name="power_performance">მაქსიმუმ 2 ბირთვი · 1.5 GiB-მდე RAM</string>
+    <string name="power_next">რეჟიმი Linux-ის შემდეგი გაშვებისას შეიცვლება. გადახურებისგან დაცვა ყველა რეჟიმში მოქმედებს. თუ Linux გახურების გამო გაჩერდა, დაელოდე გაფრთხილების გაქრობას და თავიდან გაუშვი.</string>
+    <string name="power_battery">ბატარეის დაცვა</string>
+    <string name="power_guide" formatted="false">ტელეფონი მყარ ზედაპირზე, განიავებულ ადგილას დადე, მზის პირდაპირ სხივებს მოარიდე. დატენვისას მძიმე დავალებებს ერიდე. თუ ტელეფონს აქვს დატენვის 80%-მდე შეზღუდვის ფუნქცია, შეგიძლია ბატარეის პარამეტრებში ჩართო. Emocio დატენვას ვერ მართავს.</string>
+    <string name="power_warning">თუ ბატარეა გაიბერა ან ტელეფონი უჩვეულოდ გაცხელდა, აღარ გამოიყენო. თუ უსაფრთხოა, გამორთე დამტენი დენის წყაროდან და მიმართე სერვისცენტრს. თუ კვამლს ან შიშინს შენიშნავ, მოშორდი და დარეკე საგანგებო სამსახურში.</string>
+    <string name="power_settings">ბატარეის პარამეტრები</string>
+    <string name="power_fallback">გახსენი Android-ის პარამეტრები და მოძებნე ბატარეა.</string>
+</resources>

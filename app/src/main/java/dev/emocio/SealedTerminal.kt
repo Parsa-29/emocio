@@ -1,6 +1,9 @@
 package dev.emocio
 
 import android.os.SystemClock
+import android.util.JsonReader
+import android.util.JsonToken
+import java.util.Base64
 import java.io.DataInputStream
 import java.net.CookieHandler
 import java.net.HttpURLConnection
@@ -322,7 +325,10 @@ internal class SealedTerminal(
                     current.route == null && current.reply == null && plain.size in 2..3073)
                 current.route = route
             }
-            check(live() && TerminalIO.fromWeb(this, kind, route + plain.copyOfRange(1, plain.size)))
+            val request = plain.copyOfRange(1, plain.size)
+            val refused = workspaceHeatReply(request, ThermalGuard.level)
+            if (refused != null) workspaceReply(route + refused)
+            else check(live() && TerminalIO.fromWeb(this, kind, route + request))
             return
         }
         if (kind == 6) {
@@ -531,5 +537,45 @@ internal class SealedTerminal(
     private fun revoke() {
         val secret = token.getAndSet(null) ?: return
         runCatching { post("close", secret, byteArrayOf()) { it.responseCode } }
+    }
+}
+
+/** Answer a blocked managed request on its normal reply route. Never inspect interactive input. */
+internal fun workspaceHeatReply(request: ByteArray, level: Int): ByteArray? {
+    if (level < 2) return null
+    // Use the guest protocol's invalid-request sentinel for ambiguous frames.
+    val invalid = byteArrayOf(33)
+    return try {
+        val json = Base64.getUrlDecoder().decode(request).decodeToString(throwOnInvalidSequence = true)
+        var id: String? = null
+        var op: String? = null
+        JsonReader(json.reader()).use { reader ->
+            reader.beginObject()
+            while (reader.hasNext()) {
+                when (reader.nextName()) {
+                    "op" -> {
+                        if (op != null || reader.peek() != JsonToken.STRING) return invalid
+                        op = reader.nextString()
+                    }
+                    "id" -> {
+                        if (id != null || reader.peek() != JsonToken.STRING) return invalid
+                        id = reader.nextString()
+                    }
+                    else -> reader.skipValue()
+                }
+            }
+            reader.endObject()
+            if (reader.peek() != JsonToken.END_DOCUMENT) return invalid
+        }
+        if (op == null || !Regex("[A-Za-z0-9_-]{1,64}").matches(id.orEmpty())) return invalid
+        if (op != "start") return null
+        val error = """{"id":"$id","ok":false,"error":"Cooling down. Wait before starting new jobs."}"""
+        Base64.getUrlEncoder().withoutPadding().encode(error.toByteArray())
+    } catch (_: java.io.IOException) {
+        invalid
+    } catch (_: IllegalArgumentException) {
+        invalid
+    } catch (_: IllegalStateException) {
+        invalid
     }
 }

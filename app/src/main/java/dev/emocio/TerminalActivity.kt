@@ -282,7 +282,11 @@ internal class StudioPalette(private val host: Activity, private val send: (Stri
 class TerminalActivity : Activity() {
     internal val studio = StudioPalette(this) { command ->
         val state = LocalRuntime.state
-        if (attached && !isFinishing && state.terminal && state.phase == LocalPhase.READY && !state.webEnabled) {
+        if (ThermalGuard.level >= 2 && command.substringBeforeLast(" ", command) !in
+            setOf("emocio status", "emocio logout", "emocio unpair") && command !in
+            setOf("emocio where", "emocio list", "emocio health", "emocio overview")) {
+            toast(R.string.thermal_restricted)
+        } else if (attached && !isFinishing && state.terminal && state.phase == LocalPhase.READY && !state.webEnabled) {
             TerminalIO.write((command + "\r").toByteArray())
         } else toast(R.string.terminal_error)
     }

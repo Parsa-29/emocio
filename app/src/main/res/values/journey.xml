@@ -18,7 +18,7 @@
     <string name="fix_title">Diagnostics</string>
     <string name="fix_clear">No device issues detected in the latest check.</string>
     <string name="fix_storage">Manage storage</string>
-    <string name="fix_cool">Let the device cool before intensive work. The next start will use fewer resources if it is still hot.</string>
+    <string name="fix_cool">Wait for the heat warning to clear, then start Linux manually.</string>
     <string name="fix_notifications">Notification settings</string>
     <string name="fix_network">Waiting for a connection. The relay will reconnect automatically.</string>
     <string name="fix_wifi">Network settings</string>
